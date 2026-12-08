@@ -1,29 +1,25 @@
 package com.example.ui.screens
 
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -32,14 +28,11 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.DirectionsWalk
 import androidx.compose.material.icons.automirrored.filled.VolumeOff
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.CenterFocusStrong
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Group
 import androidx.compose.material.icons.filled.LocalFireDepartment
 import androidx.compose.material.icons.filled.MedicalServices
 import androidx.compose.material.icons.filled.NotificationsActive
-import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.ReportProblem
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material3.AlertDialog
@@ -49,7 +42,6 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -69,31 +61,30 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.PathEffect
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import com.example.R
 import com.example.data.BarrioStats
 import com.example.data.EmergencyType
 import com.example.data.GeoUtils
 import com.example.data.IncidentReport
-import com.example.data.PANIC_RADIUS_METERS
 import com.example.data.PanicAlert
 import com.example.data.TrafficLightStatus
 import com.example.data.UserProfile
 import com.example.data.WalkSession
+import com.example.ui.components.BarrioStreetMap
+import com.example.ui.components.MapPinItem
 import com.example.ui.theme.CautionAmber
 import com.example.ui.theme.CivicSky
 import com.example.ui.theme.NightCanvas
-import com.example.ui.theme.NightOutline
 import com.example.ui.theme.NightSurface
 import com.example.ui.theme.PanicCrimson
 import com.example.ui.theme.PanicCrimsonDark
@@ -101,19 +92,6 @@ import com.example.ui.theme.SafeEmerald
 import com.example.utils.EmergencyActions
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import kotlin.math.cos
-import kotlin.math.hypot
-
-private data class MapPinItem(
-    val id: String,
-    val title: String,
-    val subtitle: String,
-    val lat: Double,
-    val lng: Double,
-    val isAlert: Boolean,
-    val isOpen: Boolean,
-    val alertRef: PanicAlert? = null
-)
 
 @Composable
 fun MapRadarScreen(
@@ -144,9 +122,7 @@ fun MapRadarScreen(
     var pendingPanicType by remember { mutableStateOf<EmergencyType?>(null) }
     var showPlusGateDialog by remember { mutableStateOf(false) }
     var selectedPin by remember { mutableStateOf<MapPinItem?>(null) }
-
-    var mapScale by remember { mutableFloatStateOf(1f) }
-    var mapOffset by remember { mutableStateOf(Offset.Zero) }
+    var isMapFullscreen by remember { mutableStateOf(false) }
 
     LaunchedEffect(cancelWindowSeconds) {
         if (cancelWindowSeconds > 0) {
@@ -310,257 +286,32 @@ fun MapRadarScreen(
             }
         }
 
-        // 2. Mapa Semáforo Amplio del Barrio + Radio de 5 Cuadras
+        // 2. Mapa Semáforo Amplio del Barrio con calles reales + Radio de 5 Cuadras
         Card(
             colors = CardDefaults.cardColors(containerColor = NightSurface),
             shape = RoundedCornerShape(22.dp),
             modifier = Modifier
                 .fillMaxWidth()
-                .height(280.dp)
+                .height(330.dp)
                 .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(22.dp))
                 .testTag("barrio_traffic_map")
         ) {
-            Box(modifier = Modifier.fillMaxSize()) {
-                val pulseTransition = rememberInfiniteTransition(label = "radarPulse")
-                val pulseFactor by pulseTransition.animateFloat(
-                    initialValue = 0.85f,
-                    targetValue = 1.05f,
-                    animationSpec = infiniteRepeatable(
-                        animation = tween(1600),
-                        repeatMode = RepeatMode.Reverse
-                    ),
-                    label = "pulse"
-                )
-
-                val metersPerPixelBase = 8.0 // ~2.2km visibles en todo el lienzo del barrio
-
-                Canvas(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .pointerInput(Unit) {
-                            detectTransformGestures { _, pan, zoom, _ ->
-                                val newScale = (mapScale * zoom).coerceIn(0.65f, 3.2f)
-                                mapScale = newScale
-                                mapOffset = Offset(
-                                    x = (mapOffset.x + pan.x).coerceIn(-350f, 350f),
-                                    y = (mapOffset.y + pan.y).coerceIn(-350f, 350f)
-                                )
-                            }
-                        }
-                        .pointerInput(mapPins, mapScale, mapOffset) {
-                            detectTapGestures { tapOffset ->
-                                val center = Offset(size.width / 2f, size.height / 2f) + mapOffset
-                                val pxPerMeter = (1f / metersPerPixelBase.toFloat()) * mapScale
-                                val latFactor = 111_320.0
-                                val lngFactor = 111_320.0 * cos(Math.toRadians(profile.latitude))
-
-                                val hit = mapPins.firstOrNull { pin ->
-                                    val dxMeters = (pin.lng - profile.longitude) * lngFactor
-                                    val dyMeters = -(pin.lat - profile.latitude) * latFactor
-                                    val pinPos = center + Offset(dxMeters.toFloat() * pxPerMeter, dyMeters.toFloat() * pxPerMeter)
-                                    hypot((tapOffset.x - pinPos.x).toDouble(), (tapOffset.y - pinPos.y).toDouble()) <= 44.0
-                                }
-                                selectedPin = hit
-                            }
-                        }
-                ) {
-                    val center = Offset(size.width / 2f, size.height / 2f) + mapOffset
-                    val pxPerMeter = (1f / metersPerPixelBase.toFloat()) * mapScale
-                    val latFactor = 111_320.0
-                    val lngFactor = 111_320.0 * cos(Math.toRadians(profile.latitude))
-
-                    // Fondo de cuadrícula de manzanas porteñas / bonaerenses (~110m por cuadra)
-                    val blockPx = 110f * pxPerMeter
-                    if (blockPx >= 8f) {
-                        var gx = (center.x % blockPx) - blockPx
-                        while (gx < size.width) {
-                            drawLine(
-                                color = NightOutline.copy(alpha = 0.42f),
-                                start = Offset(gx, 0f),
-                                end = Offset(gx, size.height),
-                                strokeWidth = 1f
-                            )
-                            gx += blockPx
-                        }
-                        var gy = (center.y % blockPx) - blockPx
-                        while (gy < size.height) {
-                            drawLine(
-                                color = NightOutline.copy(alpha = 0.42f),
-                                start = Offset(0f, gy),
-                                end = Offset(size.width, gy),
-                                strokeWidth = 1f
-                            )
-                            gy += blockPx
-                        }
-                    }
-
-                    // Manchas de calor semáforo del barrio amplio
-                    val zoneColor = when (trafficLightStatus) {
-                        TrafficLightStatus.GREEN -> SafeEmerald
-                        TrafficLightStatus.ORANGE -> CautionAmber
-                        TrafficLightStatus.RED -> PanicCrimson
-                    }
-                    drawCircle(
-                        brush = Brush.radialGradient(
-                            colors = listOf(zoneColor.copy(alpha = 0.22f), Color.Transparent),
-                            center = center,
-                            radius = (1100f * pxPerMeter).coerceAtLeast(80f)
-                        ),
-                        center = center,
-                        radius = (1100f * pxPerMeter).coerceAtLeast(80f)
-                    )
-
-                    // Anillo de 5 cuadras a la redonda (~550m)
-                    val radius5BlocksPx = (PANIC_RADIUS_METERS.toFloat() * pxPerMeter)
-                    drawCircle(
-                        color = CivicSky.copy(alpha = 0.10f),
-                        radius = radius5BlocksPx,
-                        center = center
-                    )
-                    drawCircle(
-                        color = CivicSky.copy(alpha = 0.85f),
-                        radius = radius5BlocksPx,
-                        center = center,
-                        style = Stroke(
-                            width = 2.2f,
-                            pathEffect = PathEffect.dashPathEffect(floatArrayOf(14f, 10f), 0f)
-                        )
-                    )
-
-                    // Pines de reportes y alertas en todo el barrio
-                    mapPins.forEach { pin ->
-                        val dxMeters = (pin.lng - profile.longitude) * lngFactor
-                        val dyMeters = -(pin.lat - profile.latitude) * latFactor
-                        val pos = center + Offset(dxMeters.toFloat() * pxPerMeter, dyMeters.toFloat() * pxPerMeter)
-
-                        val pinColor = when {
-                            pin.isAlert && pin.isOpen -> PanicCrimson
-                            pin.isAlert -> CautionAmber
-                            pin.isOpen -> CautionAmber
-                            else -> SafeEmerald
-                        }
-                        if (pin.isAlert && pin.isOpen) {
-                            drawCircle(
-                                color = PanicCrimson.copy(alpha = 0.28f),
-                                radius = 26f * pulseFactor,
-                                center = pos
-                            )
-                        }
-                        drawCircle(
-                            color = pinColor,
-                            radius = if (pin.isAlert) 12f else 9f,
-                            center = pos
-                        )
-                        drawCircle(
-                            color = Color.White,
-                            radius = if (pin.isAlert) 4.5f else 3f,
-                            center = pos
-                        )
-                    }
-
-                    // Pin central: Mi Domicilio
-                    drawCircle(color = CivicSky.copy(alpha = 0.25f), radius = 18f, center = center)
-                    drawCircle(color = CivicSky, radius = 8.5f, center = center)
-                    drawCircle(color = NightCanvas, radius = 3.5f, center = center)
-                }
-
-                // Leyenda superior izquierda
-                Surface(
-                    color = NightCanvas.copy(alpha = 0.84f),
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier
-                        .align(Alignment.TopStart)
-                        .padding(10.dp)
-                ) {
-                    Text(
-                        text = "Barrio ${profile.barrioName} · Anillo 5 cuadras (550m)",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = Color.White,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
-                    )
-                }
-
-                // Controles de zoom derecha
-                Column(
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .padding(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    Surface(
-                        color = NightCanvas.copy(alpha = 0.85f),
-                        shape = RoundedCornerShape(10.dp)
-                    ) {
-                        Column {
-                            IconButton(
-                                onClick = { mapScale = (mapScale * 1.25f).coerceAtMost(3.2f) },
-                                modifier = Modifier.size(38.dp)
-                            ) {
-                                Icon(Icons.Filled.Add, contentDescription = "Acercar mapa", tint = Color.White)
-                            }
-                            IconButton(
-                                onClick = { mapScale = (mapScale / 1.25f).coerceAtLeast(0.65f) },
-                                modifier = Modifier.size(38.dp)
-                            ) {
-                                Icon(Icons.Filled.Remove, contentDescription = "Alejar mapa", tint = Color.White)
-                            }
-                            IconButton(
-                                onClick = {
-                                    mapScale = 1f
-                                    mapOffset = Offset.Zero
-                                },
-                                modifier = Modifier.size(38.dp)
-                            ) {
-                                Icon(Icons.Filled.CenterFocusStrong, contentDescription = "Centrar en mi casa", tint = CivicSky)
-                            }
-                        }
-                    }
-                }
-
-                // Chip inferior al tocar un pin
-                selectedPin?.let { pin ->
-                    val dist = GeoUtils.distanceMeters(profile.latitude, profile.longitude, pin.lat, pin.lng)
-                    Surface(
-                        color = NightCanvas.copy(alpha = 0.94f),
-                        shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier
-                            .align(Alignment.BottomCenter)
-                            .fillMaxWidth()
-                            .padding(10.dp)
-                            .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(14.dp))
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = "${pin.title} · ${GeoUtils.formatDistanceAndBlocks(dist)}",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = if (pin.isAlert) PanicCrimson else CautionAmber
-                                )
-                                Text(
-                                    text = pin.subtitle,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = Color.White
-                                )
-                            }
-                            if (pin.alertRef != null) {
-                                TextButton(onClick = { onOpenAlert(pin.alertRef) }) {
-                                    Text("Abrir")
-                                }
-                            } else {
-                                TextButton(onClick = {
-                                    EmergencyActions.openExternalMap(context, pin.lat, pin.lng, pin.title)
-                                }) {
-                                    Text("Maps")
-                                }
-                            }
-                        }
-                    }
-                }
-            }
+            BarrioStreetMap(
+                homeLat = profile.latitude,
+                homeLng = profile.longitude,
+                barrioName = profile.barrioName,
+                trafficLightStatus = trafficLightStatus,
+                mapPins = mapPins,
+                selectedPin = selectedPin,
+                onSelectPin = { selectedPin = it },
+                onOpenAlert = onOpenAlert,
+                onOpenExternalMap = { pin ->
+                    EmergencyActions.openExternalMap(context, pin.lat, pin.lng, pin.title)
+                },
+                isFullscreen = false,
+                onToggleFullscreen = { isMapFullscreen = true },
+                modifier = Modifier.fillMaxSize()
+            )
         }
 
         // 3. Selector de Tipo de Emergencia + Modo Silencioso
@@ -862,5 +613,39 @@ fun MapRadarScreen(
                 }
             }
         )
+    }
+
+    if (isMapFullscreen) {
+        Dialog(
+            onDismissRequest = { isMapFullscreen = false },
+            properties = DialogProperties(usePlatformDefaultWidth = false)
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(NightCanvas)
+                    .windowInsetsPadding(WindowInsets.safeDrawing)
+            ) {
+                BarrioStreetMap(
+                    homeLat = profile.latitude,
+                    homeLng = profile.longitude,
+                    barrioName = profile.barrioName,
+                    trafficLightStatus = trafficLightStatus,
+                    mapPins = mapPins,
+                    selectedPin = selectedPin,
+                    onSelectPin = { selectedPin = it },
+                    onOpenAlert = { alert ->
+                        isMapFullscreen = false
+                        onOpenAlert(alert)
+                    },
+                    onOpenExternalMap = { pin ->
+                        EmergencyActions.openExternalMap(context, pin.lat, pin.lng, pin.title)
+                    },
+                    isFullscreen = true,
+                    onToggleFullscreen = { isMapFullscreen = false },
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
+        }
     }
 }

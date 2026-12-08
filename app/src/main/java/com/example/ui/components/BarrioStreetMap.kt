@@ -1,0 +1,617 @@
+package com.example.ui.components
+
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.calculateZoom
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.CenterFocusStrong
+import androidx.compose.material.icons.filled.CloseFullscreen
+import androidx.compose.material.icons.filled.Layers
+import androidx.compose.material.icons.filled.OpenInFull
+import androidx.compose.material.icons.filled.Remove
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableDoubleStateOf
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChanged
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import coil.compose.AsyncImage
+import coil.request.CachePolicy
+import coil.request.ImageRequest
+import com.example.data.GeoUtils
+import com.example.data.PANIC_RADIUS_METERS
+import com.example.data.PanicAlert
+import com.example.data.TrafficLightStatus
+import com.example.ui.theme.CautionAmber
+import com.example.ui.theme.CivicSky
+import com.example.ui.theme.NightCanvas
+import com.example.ui.theme.NightOutline
+import com.example.ui.theme.NightSurface
+import com.example.ui.theme.PanicCrimson
+import com.example.ui.theme.SafeEmerald
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.atan
+import kotlin.math.cos
+import kotlin.math.floor
+import kotlin.math.hypot
+import kotlin.math.ln
+import kotlin.math.roundToInt
+import kotlin.math.sinh
+import kotlin.math.tan
+
+data class MapPinItem(
+    val id: String,
+    val title: String,
+    val subtitle: String,
+    val lat: Double,
+    val lng: Double,
+    val isAlert: Boolean,
+    val isOpen: Boolean,
+    val alertRef: PanicAlert? = null
+)
+
+private enum class StreetTileStyle(val pathSegment: String) {
+    STREETS("rastertiles/voyager"),
+    DARK("dark_all")
+}
+
+private const val MIN_ZOOM = 9
+private const val MAX_ZOOM = 18
+private const val DEFAULT_ZOOM = 15
+private const val EARTH_CIRCUMFERENCE_METERS = 40_075_016.686
+
+private fun lngToTileX(lng: Double, zoom: Int): Double {
+    return (lng + 180.0) / 360.0 * (1 shl zoom)
+}
+
+private fun latToTileY(lat: Double, zoom: Int): Double {
+    val clamped = lat.coerceIn(-85.0511, 85.0511)
+    val rad = Math.toRadians(clamped)
+    return (1.0 - ln(tan(rad) + 1.0 / cos(rad)) / PI) / 2.0 * (1 shl zoom)
+}
+
+private fun tileXToLng(tileX: Double, zoom: Int): Double {
+    return tileX / (1 shl zoom) * 360.0 - 180.0
+}
+
+private fun tileYToLat(tileY: Double, zoom: Int): Double {
+    val n = PI - 2.0 * PI * tileY / (1 shl zoom)
+    return Math.toDegrees(atan(sinh(n)))
+}
+
+@Composable
+fun BarrioStreetMap(
+    homeLat: Double,
+    homeLng: Double,
+    barrioName: String,
+    trafficLightStatus: TrafficLightStatus,
+    mapPins: List<MapPinItem>,
+    selectedPin: MapPinItem?,
+    onSelectPin: (MapPinItem?) -> Unit,
+    onOpenAlert: (PanicAlert) -> Unit,
+    onOpenExternalMap: (MapPinItem) -> Unit,
+    isFullscreen: Boolean = false,
+    onToggleFullscreen: (() -> Unit)? = null,
+    modifier: Modifier = Modifier
+) {
+    val context = LocalContext.current
+    val density = LocalDensity.current
+
+    var mapSizePx by remember { mutableStateOf(IntSize.Zero) }
+    var zoom by remember { mutableIntStateOf(DEFAULT_ZOOM) }
+    var gestureScale by remember { mutableFloatStateOf(1f) }
+    var viewLat by remember { mutableDoubleStateOf(homeLat) }
+    var viewLng by remember { mutableDoubleStateOf(homeLng) }
+    var hasUserPanned by remember { mutableStateOf(false) }
+    var tileStyle by remember { mutableStateOf(StreetTileStyle.STREETS) }
+
+    val currentMapPins by rememberUpdatedState(mapPins)
+    val currentOnSelectPin by rememberUpdatedState(onSelectPin)
+    val currentMapSize by rememberUpdatedState(mapSizePx)
+
+    LaunchedEffect(homeLat, homeLng) {
+        if (!hasUserPanned) {
+            viewLat = homeLat
+            viewLng = homeLng
+        }
+    }
+
+    val baseTilePx = with(density) { 256.dp.toPx() }
+    val tilePx = baseTilePx * gestureScale
+
+    val pulseTransition = rememberInfiniteTransition(label = "radarPulse")
+    val pulseFactor by pulseTransition.animateFloat(
+        initialValue = 0.85f,
+        targetValue = 1.08f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(1600),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "pulse"
+    )
+
+    Box(
+        modifier = modifier
+            .background(if (tileStyle == StreetTileStyle.STREETS) Color(0xFF1F2937) else NightSurface)
+            .onSizeChanged { mapSizePx = it }
+            .clipToBounds()
+    ) {
+        if (mapSizePx.width > 0 && mapSizePx.height > 0) {
+            val widthPx = mapSizePx.width.toFloat()
+            val heightPx = mapSizePx.height.toFloat()
+            val cx = widthPx / 2f
+            val cy = heightPx / 2f
+
+            val centerWorldX = lngToTileX(viewLng, zoom)
+            val centerWorldY = latToTileY(viewLat, zoom)
+            val maxTiles = 1 shl zoom
+
+            val halfTilesX = cx / tilePx
+            val halfTilesY = cy / tilePx
+            val minTx = floor(centerWorldX - halfTilesX).toInt()
+            val maxTx = floor(centerWorldX + halfTilesX).toInt()
+            val minTy = floor(centerWorldY - halfTilesY).toInt()
+            val maxTy = floor(centerWorldY + halfTilesY).toInt()
+
+            val tileSizeDp = with(density) { (tilePx + 1.5f).toDp() }
+
+            // Capa interactiva navegable por todo Buenos Aires (arrastre libre + pellizco + toque en pines)
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .pointerInput(Unit) {
+                        awaitEachGesture {
+                            val down = awaitFirstDown(requireUnconsumed = false)
+                            val downPos = down.position
+                            var isDragging = false
+                            var maxDistFromDown = 0f
+
+                            do {
+                                val event = awaitPointerEvent()
+                                val pan = event.calculatePan()
+                                val zoomChange = event.calculateZoom()
+
+                                event.changes.forEach { change ->
+                                    val dist = hypot(
+                                        change.position.x - downPos.x,
+                                        change.position.y - downPos.y
+                                    )
+                                    if (dist > maxDistFromDown) maxDistFromDown = dist
+                                }
+
+                                if (!isDragging &&
+                                    (maxDistFromDown > 6f ||
+                                        event.changes.size > 1 ||
+                                        abs(zoomChange - 1f) > 0.01f)
+                                ) {
+                                    isDragging = true
+                                }
+
+                                if (isDragging) {
+                                    hasUserPanned = true
+                                    val curZoom = zoom
+                                    val curCenterX = lngToTileX(viewLng, curZoom)
+                                    val curCenterY = latToTileY(viewLat, curZoom)
+                                    val curTilePx = baseTilePx * gestureScale
+
+                                    viewLng = tileXToLng(curCenterX - pan.x / curTilePx, curZoom)
+                                        .coerceIn(-179.9, 179.9)
+                                    viewLat = tileYToLat(curCenterY - pan.y / curTilePx, curZoom)
+                                        .coerceIn(-85.0, 85.0)
+
+                                    if (zoomChange != 1f) {
+                                        var nextScale = gestureScale * zoomChange
+                                        if (nextScale >= 1.65f && zoom < MAX_ZOOM) {
+                                            zoom += 1
+                                            nextScale /= 2f
+                                        } else if (nextScale <= 0.65f && zoom > MIN_ZOOM) {
+                                            zoom -= 1
+                                            nextScale *= 2f
+                                        }
+                                        gestureScale = when {
+                                            zoom >= MAX_ZOOM -> nextScale.coerceIn(0.8f, 1.35f)
+                                            zoom <= MIN_ZOOM -> nextScale.coerceIn(0.8f, 1.35f)
+                                            else -> nextScale.coerceIn(0.6f, 1.7f)
+                                        }
+                                    }
+
+                                    event.changes.forEach { change ->
+                                        if (change.positionChanged()) {
+                                            change.consume()
+                                        }
+                                    }
+                                }
+                            } while (event.changes.any { it.pressed })
+
+                            if (!isDragging) {
+                                val sizeNow = currentMapSize
+                                if (sizeNow.width > 0 && sizeNow.height > 0) {
+                                    val curZoom = zoom
+                                    val curTilePx = baseTilePx * gestureScale
+                                    val curCx = sizeNow.width / 2f
+                                    val curCy = sizeNow.height / 2f
+                                    val cX = lngToTileX(viewLng, curZoom)
+                                    val cY = latToTileY(viewLat, curZoom)
+                                    val hit = currentMapPins.firstOrNull { pin ->
+                                        val px = curCx + ((lngToTileX(pin.lng, curZoom) - cX) * curTilePx).toFloat()
+                                        val py = curCy + ((latToTileY(pin.lat, curZoom) - cY) * curTilePx).toFloat()
+                                        hypot((downPos.x - px).toDouble(), (downPos.y - py).toDouble()) <= 52.0
+                                    }
+                                    currentOnSelectPin(hit)
+                                }
+                            }
+                        }
+                    }
+            ) {
+                for (tx in minTx..maxTx) {
+                    val wrappedTx = ((tx % maxTiles) + maxTiles) % maxTiles
+                    for (ty in minTy..maxTy) {
+                        if (ty < 0 || ty >= maxTiles) continue
+                        val leftPx = (cx + (tx - centerWorldX) * tilePx).roundToInt()
+                        val topPx = (cy + (ty - centerWorldY) * tilePx).roundToInt()
+                        val subdomain = 'a' + ((wrappedTx + ty) and 3)
+                        val url = "https://$subdomain.basemaps.cartocdn.com/${tileStyle.pathSegment}/$zoom/$wrappedTx/$ty@2x.png"
+
+                        key(tileStyle, zoom, wrappedTx, ty) {
+                            val request = remember(url) {
+                                ImageRequest.Builder(context)
+                                    .data(url)
+                                    .addHeader("User-Agent", "RedActiva/1.0 (Android; Buenos Aires)")
+                                    .diskCachePolicy(CachePolicy.ENABLED)
+                                    .memoryCachePolicy(CachePolicy.ENABLED)
+                                    .crossfade(false)
+                                    .build()
+                            }
+                            AsyncImage(
+                                model = request,
+                                contentDescription = null,
+                                contentScale = ContentScale.FillBounds,
+                                modifier = Modifier
+                                    .offset { IntOffset(leftPx, topPx) }
+                                    .size(tileSizeDp)
+                            )
+                        }
+                    }
+                }
+
+                // Capa vectorial encima: semáforo del barrio, anillo destacado de 5 cuadras (550m) y pines
+                Canvas(modifier = Modifier.fillMaxSize()) {
+                    val metersPerTile = EARTH_CIRCUMFERENCE_METERS * cos(Math.toRadians(homeLat)) / maxTiles
+                    val pxPerMeter = (tilePx / metersPerTile).toFloat()
+
+                    val homeX = cx + ((lngToTileX(homeLng, zoom) - centerWorldX) * tilePx).toFloat()
+                    val homeY = cy + ((latToTileY(homeLat, zoom) - centerWorldY) * tilePx).toFloat()
+                    val homeCenter = Offset(homeX, homeY)
+
+                    // Halo del semáforo barrial
+                    val zoneColor = when (trafficLightStatus) {
+                        TrafficLightStatus.GREEN -> SafeEmerald
+                        TrafficLightStatus.ORANGE -> CautionAmber
+                        TrafficLightStatus.RED -> PanicCrimson
+                    }
+                    val barrioGlowRadius = (1100f * pxPerMeter).coerceAtLeast(18f)
+                    drawCircle(
+                        brush = Brush.radialGradient(
+                            colors = listOf(zoneColor.copy(alpha = 0.16f), Color.Transparent),
+                            center = homeCenter,
+                            radius = barrioGlowRadius
+                        ),
+                        center = homeCenter,
+                        radius = barrioGlowRadius
+                    )
+
+                    // Anillo geográfico destacado de 5 cuadras a la redonda (~550m) alrededor de tu casa
+                    val radius5BlocksPx = (PANIC_RADIUS_METERS.toFloat() * pxPerMeter).coerceAtLeast(12f)
+                    drawCircle(
+                        color = CivicSky.copy(alpha = 0.11f),
+                        radius = radius5BlocksPx,
+                        center = homeCenter
+                    )
+                    drawCircle(
+                        color = NightCanvas.copy(alpha = 0.78f),
+                        radius = radius5BlocksPx,
+                        center = homeCenter,
+                        style = Stroke(
+                            width = 5.5f,
+                            pathEffect = PathEffect.dashPathEffect(floatArrayOf(16f, 10f), 0f)
+                        )
+                    )
+                    drawCircle(
+                        color = CivicSky,
+                        radius = radius5BlocksPx,
+                        center = homeCenter,
+                        style = Stroke(
+                            width = 2.8f,
+                            pathEffect = PathEffect.dashPathEffect(floatArrayOf(16f, 10f), 0f)
+                        )
+                    )
+
+                    // Pines de alertas y reportes en coordenadas exactas
+                    mapPins.forEach { pin ->
+                        val px = cx + ((lngToTileX(pin.lng, zoom) - centerWorldX) * tilePx).toFloat()
+                        val py = cy + ((latToTileY(pin.lat, zoom) - centerWorldY) * tilePx).toFloat()
+                        val pos = Offset(px, py)
+
+                        val pinColor = when {
+                            pin.isAlert && pin.isOpen -> PanicCrimson
+                            pin.isAlert -> CautionAmber
+                            pin.isOpen -> CautionAmber
+                            else -> SafeEmerald
+                        }
+                        if (pin.isAlert && pin.isOpen) {
+                            drawCircle(
+                                color = PanicCrimson.copy(alpha = 0.30f),
+                                radius = 26f * pulseFactor,
+                                center = pos
+                            )
+                        }
+                        drawCircle(
+                            color = NightCanvas.copy(alpha = 0.88f),
+                            radius = if (pin.isAlert) 15f else 11.5f,
+                            center = pos
+                        )
+                        drawCircle(
+                            color = pinColor,
+                            radius = if (pin.isAlert) 12f else 9f,
+                            center = pos
+                        )
+                        drawCircle(
+                            color = Color.White,
+                            radius = if (pin.isAlert) 4.5f else 3f,
+                            center = pos
+                        )
+                    }
+
+                    // Pin de Mi Domicilio
+                    drawCircle(color = CivicSky.copy(alpha = 0.28f), radius = 20f, center = homeCenter)
+                    drawCircle(color = NightCanvas, radius = 11f, center = homeCenter)
+                    drawCircle(color = CivicSky, radius = 8.5f, center = homeCenter)
+                    drawCircle(color = Color.White, radius = 3.2f, center = homeCenter)
+                }
+            }
+        }
+
+        // Leyenda superior izquierda
+        Surface(
+            color = NightCanvas.copy(alpha = 0.86f),
+            shape = RoundedCornerShape(12.dp),
+            modifier = Modifier
+                .align(Alignment.TopStart)
+                .padding(10.dp)
+        ) {
+            Text(
+                text = "Bs. As. · $barrioName · Anillo 5 cuadras (550m)",
+                style = MaterialTheme.typography.labelSmall,
+                color = Color.White,
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+            )
+        }
+
+        // Botón rápido para volver al anillo de 5 cuadras si el usuario se desplazó por el mapa
+        if ((hasUserPanned || zoom != DEFAULT_ZOOM) && selectedPin == null) {
+            Surface(
+                color = NightCanvas.copy(alpha = 0.9f),
+                shape = RoundedCornerShape(999.dp),
+                onClick = {
+                    hasUserPanned = false
+                    viewLat = homeLat
+                    viewLng = homeLng
+                    zoom = DEFAULT_ZOOM
+                    gestureScale = 1f
+                },
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = 10.dp)
+                    .border(1.dp, CivicSky.copy(alpha = 0.7f), RoundedCornerShape(999.dp))
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.CenterFocusStrong,
+                        contentDescription = null,
+                        tint = CivicSky,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = "Volver a mis 5 cuadras",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = Color.White
+                    )
+                }
+            }
+        }
+
+        // Atribución compacta del mapa base
+        if (selectedPin == null) {
+            Surface(
+                color = NightCanvas.copy(alpha = 0.72f),
+                shape = RoundedCornerShape(8.dp),
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .padding(8.dp)
+            ) {
+                Text(
+                    text = "© OSM · CARTO",
+                    fontSize = 9.sp,
+                    color = Color.White.copy(alpha = 0.85f),
+                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                )
+            }
+        }
+
+        // Controles de zoom, centrado, estilo y pantalla completa
+        Column(
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .padding(8.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            Surface(
+                color = NightCanvas.copy(alpha = 0.88f),
+                shape = RoundedCornerShape(10.dp)
+            ) {
+                Column {
+                    if (onToggleFullscreen != null) {
+                        IconButton(
+                            onClick = onToggleFullscreen,
+                            modifier = Modifier.size(40.dp)
+                        ) {
+                            Icon(
+                                imageVector = if (isFullscreen) Icons.Filled.CloseFullscreen else Icons.Filled.OpenInFull,
+                                contentDescription = if (isFullscreen) "Salir de pantalla completa" else "Ampliar mapa de Buenos Aires",
+                                tint = Color.White
+                            )
+                        }
+                    }
+                    IconButton(
+                        onClick = {
+                            if (zoom < MAX_ZOOM) {
+                                zoom += 1
+                                gestureScale = 1f
+                            }
+                        },
+                        modifier = Modifier.size(40.dp)
+                    ) {
+                        Icon(Icons.Filled.Add, contentDescription = "Acercar mapa", tint = Color.White)
+                    }
+                    IconButton(
+                        onClick = {
+                            if (zoom > MIN_ZOOM) {
+                                zoom -= 1
+                                gestureScale = 1f
+                            }
+                        },
+                        modifier = Modifier.size(40.dp)
+                    ) {
+                        Icon(Icons.Filled.Remove, contentDescription = "Alejar mapa", tint = Color.White)
+                    }
+                    IconButton(
+                        onClick = {
+                            hasUserPanned = false
+                            viewLat = homeLat
+                            viewLng = homeLng
+                            zoom = DEFAULT_ZOOM
+                            gestureScale = 1f
+                        },
+                        modifier = Modifier.size(40.dp)
+                    ) {
+                        Icon(Icons.Filled.CenterFocusStrong, contentDescription = "Centrar en mi casa", tint = CivicSky)
+                    }
+                    IconButton(
+                        onClick = {
+                            tileStyle = if (tileStyle == StreetTileStyle.STREETS) {
+                                StreetTileStyle.DARK
+                            } else {
+                                StreetTileStyle.STREETS
+                            }
+                        },
+                        modifier = Modifier.size(40.dp)
+                    ) {
+                        Icon(
+                            Icons.Filled.Layers,
+                            contentDescription = "Cambiar vista de calles",
+                            tint = if (tileStyle == StreetTileStyle.STREETS) SafeEmerald else CautionAmber
+                        )
+                    }
+                }
+            }
+        }
+
+        // Chip inferior al tocar un pin
+        selectedPin?.let { pin ->
+            val dist = GeoUtils.distanceMeters(homeLat, homeLng, pin.lat, pin.lng)
+            Surface(
+                color = NightCanvas.copy(alpha = 0.94f),
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .padding(10.dp)
+                    .border(1.dp, NightOutline, RoundedCornerShape(14.dp))
+            ) {
+                Row(
+                    modifier = Modifier.padding(10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "${pin.title} · ${GeoUtils.formatDistanceAndBlocks(dist)}",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = if (pin.isAlert) PanicCrimson else CautionAmber
+                        )
+                        Text(
+                            text = pin.subtitle,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = Color.White
+                        )
+                    }
+                    if (pin.alertRef != null) {
+                        TextButton(onClick = { onOpenAlert(pin.alertRef) }) {
+                            Text("Abrir")
+                        }
+                    } else {
+                        TextButton(onClick = { onOpenExternalMap(pin) }) {
+                            Text("Maps")
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
