@@ -87,6 +87,12 @@ jobs:
           EOF
           fi
 
+      - name: Cache CI debug keystore
+        uses: actions/cache@v4
+        with:
+          path: debug.keystore
+          key: red-activa-debug-keystore-v1
+
       - name: Prepare debug keystore
         run: |
           if [ ! -f debug.keystore ] && [ -f debug.keystore.base64 ]; then
@@ -98,7 +104,15 @@ jobs:
               -keyalg RSA -keysize 2048 -validity 10000 \
               -dname "CN=Android Debug,O=Android,C=US"
           fi
-          keytool -list -v -keystore debug.keystore -alias androiddebugkey -storepass android -keypass android | grep -E "SHA1:|SHA256:"
+          SHA1=$(keytool -list -v -keystore debug.keystore -alias androiddebugkey -storepass android -keypass android | awk '/SHA1:/ {print $2; exit}')
+          SHA256=$(keytool -list -v -keystore debug.keystore -alias androiddebugkey -storepass android -keypass android | awk '/SHA256:/ {print $2; exit}')
+          echo "SHA1: $SHA1"
+          echo "SHA256: $SHA256"
+          {
+            echo "### Huellas del APK (para Google Sign-In en Firebase)"
+            echo "- **SHA-1:** \`$SHA1\`"
+            echo "- **SHA-256:** \`$SHA256\`"
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Accept Android SDK licenses
         run: |

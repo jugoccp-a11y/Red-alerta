@@ -294,7 +294,7 @@ fun ActiveAlertScreen(
             item {
                 // Respuestas operativas en 1 toque
                 Text(
-                    text = "Chat operativo (sin chismes · máx. $CHAT_MAX_CHARS caract.):",
+                    text = "Chat operativo:",
                     style = MaterialTheme.typography.labelLarge,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -357,7 +357,7 @@ fun ActiveAlertScreen(
             Column(modifier = Modifier.padding(12.dp)) {
                 if (cooldownSeconds > 0) {
                     Text(
-                        text = "Enfriamiento anti-charla activo: podés volver a escribir en ${cooldownSeconds}s (las respuestas rápidas siguen habilitadas).",
+                        text = "Podés volver a escribir en ${cooldownSeconds}s (las respuestas rápidas siguen habilitadas).",
                         style = MaterialTheme.typography.labelSmall,
                         color = CautionAmber,
                         modifier = Modifier.padding(bottom = 6.dp)
@@ -371,7 +371,7 @@ fun ActiveAlertScreen(
                     OutlinedTextField(
                         value = chatInput,
                         onValueChange = { if (it.length <= CHAT_MAX_CHARS) chatInput = it },
-                        placeholder = { Text("Dato concreto (${chatInput.length}/$CHAT_MAX_CHARS)") },
+                        placeholder = { Text("Escribí un dato concreto...") },
                         singleLine = true,
                         enabled = cooldownSeconds == 0 && (profile.hasPlusAccess || isSimulacro),
                         modifier = Modifier

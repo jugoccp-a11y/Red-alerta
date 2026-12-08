@@ -159,7 +159,7 @@ fun AuthScreen(
                     FeatureRow(
                         icon = Icons.Filled.Security,
                         tint = CautionAmber,
-                        title = "Chat operativo sin chismes",
+                        title = "Chat operativo vecinal",
                         subtitle = "Mensajes breves, respuestas en 1 toque y acceso rápido a 911, 100 y 107."
                     )
                 }
