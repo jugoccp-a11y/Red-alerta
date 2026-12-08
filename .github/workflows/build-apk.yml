@@ -24,6 +24,69 @@ jobs:
         with:
           gradle-version: '9.3.1'
 
+      - name: Prepare Firebase config if excluded by GitHub sync
+        run: |
+          if [ ! -f app/google-services.json ]; then
+            cat <<'EOF' > app/google-services.json
+          {
+            "project_info": {
+              "project_number": "648696595832",
+              "project_id": "gen-lang-client-0527414009",
+              "storage_bucket": "gen-lang-client-0527414009.firebasestorage.app"
+            },
+            "client": [
+              {
+                "client_info": {
+                  "mobilesdk_app_id": "1:648696595832:android:a0815d1f4f598914beb48d",
+                  "android_client_info": {
+                    "package_name": "com.aistudio.redactiva.mqtbrx"
+                  }
+                },
+                "oauth_client": [
+                  {
+                    "client_id": "648696595832-2if3ou0pbt7jbk2qn1cb7lh92b6v3vib.apps.googleusercontent.com",
+                    "client_type": 1,
+                    "android_info": {
+                      "package_name": "com.aistudio.redactiva.mqtbrx",
+                      "certificate_hash": "a7bba7b8efb170ce5adb717294dd7ab6aad7b11f"
+                    }
+                  },
+                  {
+                    "client_id": "648696595832-oe0gvjs059dpfk7brfec0ft5ah0jibsl.apps.googleusercontent.com",
+                    "client_type": 3
+                  }
+                ],
+                "api_key": [
+                  {
+                    "current_key": "AIzaSyA0XmAEuPRWv0a5eHufdb4n_4-K0bmcSc8"
+                  }
+                ],
+                "services": {
+                  "appinvite_service": {
+                    "other_platform_oauth_client": [
+                      {
+                        "client_id": "648696595832-oe0gvjs059dpfk7brfec0ft5ah0jibsl.apps.googleusercontent.com",
+                        "client_type": 3
+                      }
+                    ]
+                  }
+                }
+              }
+            ],
+            "configuration_version": "1"
+          }
+          EOF
+          fi
+          if [ ! -f app/src/main/res/values/firebase_applet_config.xml ]; then
+            mkdir -p app/src/main/res/values
+            cat <<'EOF' > app/src/main/res/values/firebase_applet_config.xml
+          <?xml version="1.0" encoding="utf-8" standalone="no"?>
+          <resources>
+              <string name="firestore_database_id" translatable="false">ai-studio-android-95db1a9a-edb7-4289-83ad-d8416ede9f0d</string>
+          </resources>
+          EOF
+          fi
+
       - name: Prepare debug keystore
         run: |
           if [ ! -f debug.keystore ] && [ -f debug.keystore.base64 ]; then
