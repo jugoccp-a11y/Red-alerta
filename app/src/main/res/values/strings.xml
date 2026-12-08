@@ -12,4 +12,5 @@
     <string name="panic_releasing">Soltá para cancelar</string>
     <string name="simulacro_badge">MODO SIMULACRO LOCAL · NO AVISA A VECINOS</string>
     <string name="la_reja_cam_brand">La Reja Cam</string>
+    <string name="footer_rights">Todos los derechos reservados \"La Reja Cam\"</string>
 </resources>

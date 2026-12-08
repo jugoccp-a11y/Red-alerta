@@ -8,9 +8,11 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ListAlt
 import androidx.compose.material.icons.automirrored.outlined.ListAlt
@@ -29,6 +31,7 @@ import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -45,6 +48,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.credentials.CredentialManager
 import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
@@ -363,57 +367,78 @@ private fun RedActivaMainContent(
         snackbarHost = { SnackbarHost(snackbarHostState) },
         contentWindowInsets = WindowInsets.safeDrawing,
         bottomBar = {
-            NavigationBar(
-                windowInsets = WindowInsets.navigationBars
+            Surface(
+                color = MaterialTheme.colorScheme.surface,
+                tonalElevation = 3.dp
             ) {
-                NavigationBarItem(
-                    selected = activeTab == MainTab.RADAR,
-                    onClick = { activeTab = MainTab.RADAR },
-                    icon = {
-                        Icon(
-                            if (activeTab == MainTab.RADAR) Icons.Filled.Map else Icons.Outlined.Map,
-                            contentDescription = null
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .windowInsetsPadding(WindowInsets.navigationBars)
+                ) {
+                    NavigationBar(
+                        windowInsets = WindowInsets(0, 0, 0, 0)
+                    ) {
+                        NavigationBarItem(
+                            selected = activeTab == MainTab.RADAR,
+                            onClick = { activeTab = MainTab.RADAR },
+                            icon = {
+                                Icon(
+                                    if (activeTab == MainTab.RADAR) Icons.Filled.Map else Icons.Outlined.Map,
+                                    contentDescription = null
+                                )
+                            },
+                            label = { Text(stringResource(R.string.nav_radar)) },
+                            modifier = Modifier.testTag("nav_radar")
                         )
-                    },
-                    label = { Text(stringResource(R.string.nav_radar)) },
-                    modifier = Modifier.testTag("nav_radar")
-                )
-                NavigationBarItem(
-                    selected = activeTab == MainTab.REPORTS,
-                    onClick = { activeTab = MainTab.REPORTS },
-                    icon = {
-                        Icon(
-                            if (activeTab == MainTab.REPORTS) Icons.AutoMirrored.Filled.ListAlt else Icons.AutoMirrored.Outlined.ListAlt,
-                            contentDescription = null
+                        NavigationBarItem(
+                            selected = activeTab == MainTab.REPORTS,
+                            onClick = { activeTab = MainTab.REPORTS },
+                            icon = {
+                                Icon(
+                                    if (activeTab == MainTab.REPORTS) Icons.AutoMirrored.Filled.ListAlt else Icons.AutoMirrored.Outlined.ListAlt,
+                                    contentDescription = null
+                                )
+                            },
+                            label = { Text(stringResource(R.string.nav_feed)) },
+                            modifier = Modifier.testTag("nav_feed")
                         )
-                    },
-                    label = { Text(stringResource(R.string.nav_feed)) },
-                    modifier = Modifier.testTag("nav_feed")
-                )
-                NavigationBarItem(
-                    selected = activeTab == MainTab.EMERGENCY,
-                    onClick = { activeTab = MainTab.EMERGENCY },
-                    icon = {
-                        Icon(
-                            if (activeTab == MainTab.EMERGENCY) Icons.Filled.Call else Icons.Outlined.Call,
-                            contentDescription = null
+                        NavigationBarItem(
+                            selected = activeTab == MainTab.EMERGENCY,
+                            onClick = { activeTab = MainTab.EMERGENCY },
+                            icon = {
+                                Icon(
+                                    if (activeTab == MainTab.EMERGENCY) Icons.Filled.Call else Icons.Outlined.Call,
+                                    contentDescription = null
+                                )
+                            },
+                            label = { Text(stringResource(R.string.nav_emergency)) },
+                            modifier = Modifier.testTag("nav_emergency")
                         )
-                    },
-                    label = { Text(stringResource(R.string.nav_emergency)) },
-                    modifier = Modifier.testTag("nav_emergency")
-                )
-                NavigationBarItem(
-                    selected = activeTab == MainTab.ACCOUNT,
-                    onClick = { activeTab = MainTab.ACCOUNT },
-                    icon = {
-                        Icon(
-                            if (activeTab == MainTab.ACCOUNT) Icons.Filled.AccountCircle else Icons.Outlined.AccountCircle,
-                            contentDescription = null
+                        NavigationBarItem(
+                            selected = activeTab == MainTab.ACCOUNT,
+                            onClick = { activeTab = MainTab.ACCOUNT },
+                            icon = {
+                                Icon(
+                                    if (activeTab == MainTab.ACCOUNT) Icons.Filled.AccountCircle else Icons.Outlined.AccountCircle,
+                                    contentDescription = null
+                                )
+                            },
+                            label = { Text(stringResource(R.string.nav_account)) },
+                            modifier = Modifier.testTag("nav_account")
                         )
-                    },
-                    label = { Text(stringResource(R.string.nav_account)) },
-                    modifier = Modifier.testTag("nav_account")
-                )
+                    }
+                    Text(
+                        text = stringResource(R.string.footer_rights),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 4.dp)
+                            .testTag("footer_rights")
+                    )
+                }
             }
         }
     ) { innerPadding ->

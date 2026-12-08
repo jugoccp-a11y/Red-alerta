@@ -77,7 +77,6 @@ import com.example.ui.theme.CautionAmber
 import com.example.ui.theme.CivicSky
 import com.example.ui.theme.NightCanvas
 import com.example.ui.theme.NightOutline
-import com.example.ui.theme.NightSurface
 import com.example.ui.theme.PanicCrimson
 import com.example.ui.theme.SafeEmerald
 import kotlin.math.PI
@@ -102,9 +101,10 @@ data class MapPinItem(
     val alertRef: PanicAlert? = null
 )
 
-private enum class StreetTileStyle(val pathSegment: String) {
-    STREETS("rastertiles/voyager"),
-    DARK("dark_all")
+private enum class StreetTileStyle(val label: String) {
+    OSM_STREETS("OSM"),
+    ESRI_STREETS("Esri"),
+    ESRI_SATELLITE("Satélite")
 }
 
 private const val MIN_ZOOM = 9
@@ -131,6 +131,17 @@ private fun tileYToLat(tileY: Double, zoom: Int): Double {
     return Math.toDegrees(atan(sinh(n)))
 }
 
+private fun buildTileUrls(style: StreetTileStyle, zoom: Int, x: Int, y: Int): Pair<String, String> {
+    val osmUrl = "https://tile.openstreetmap.org/$zoom/$x/$y.png"
+    val esriStreetUrl = "https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/$zoom/$y/$x"
+    val esriSatUrl = "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/$zoom/$y/$x"
+    return when (style) {
+        StreetTileStyle.OSM_STREETS -> osmUrl to esriStreetUrl
+        StreetTileStyle.ESRI_STREETS -> esriStreetUrl to osmUrl
+        StreetTileStyle.ESRI_SATELLITE -> esriSatUrl to esriStreetUrl
+    }
+}
+
 @Composable
 fun BarrioStreetMap(
     homeLat: Double,
@@ -155,7 +166,7 @@ fun BarrioStreetMap(
     var viewLat by remember { mutableDoubleStateOf(homeLat) }
     var viewLng by remember { mutableDoubleStateOf(homeLng) }
     var hasUserPanned by remember { mutableStateOf(false) }
-    var tileStyle by remember { mutableStateOf(StreetTileStyle.STREETS) }
+    var tileStyle by remember { mutableStateOf(StreetTileStyle.ESRI_STREETS) }
 
     val currentMapPins by rememberUpdatedState(mapPins)
     val currentOnSelectPin by rememberUpdatedState(onSelectPin)
@@ -184,7 +195,7 @@ fun BarrioStreetMap(
 
     Box(
         modifier = modifier
-            .background(if (tileStyle == StreetTileStyle.STREETS) Color(0xFF1F2937) else NightSurface)
+            .background(Color(0xFF1F2937))
             .onSizeChanged { mapSizePx = it }
             .clipToBounds()
     ) {
@@ -207,7 +218,7 @@ fun BarrioStreetMap(
 
             val tileSizeDp = with(density) { (tilePx + 1.5f).toDp() }
 
-            // Capa interactiva navegable por todo Buenos Aires (arrastre libre + pellizco + toque en pines)
+            // Capa interactiva navegable por todo Buenos Aires (sin API keys)
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -301,14 +312,15 @@ fun BarrioStreetMap(
                         if (ty < 0 || ty >= maxTiles) continue
                         val leftPx = (cx + (tx - centerWorldX) * tilePx).roundToInt()
                         val topPx = (cy + (ty - centerWorldY) * tilePx).roundToInt()
-                        val subdomain = 'a' + ((wrappedTx + ty) and 3)
-                        val url = "https://$subdomain.basemaps.cartocdn.com/${tileStyle.pathSegment}/$zoom/$wrappedTx/$ty@2x.png"
+                        val (primaryUrl, fallbackUrl) = buildTileUrls(tileStyle, zoom, wrappedTx, ty)
 
                         key(tileStyle, zoom, wrappedTx, ty) {
-                            val request = remember(url) {
+                            var useFallback by remember(primaryUrl) { mutableStateOf(false) }
+                            val activeUrl = if (useFallback) fallbackUrl else primaryUrl
+                            val request = remember(activeUrl) {
                                 ImageRequest.Builder(context)
-                                    .data(url)
-                                    .addHeader("User-Agent", "RedActiva/1.0 (Android; Buenos Aires)")
+                                    .data(activeUrl)
+                                    .addHeader("User-Agent", "RedActivaAndroid/1.0 (com.aistudio.redactiva.mqtbrx)")
                                     .diskCachePolicy(CachePolicy.ENABLED)
                                     .memoryCachePolicy(CachePolicy.ENABLED)
                                     .crossfade(false)
@@ -318,6 +330,11 @@ fun BarrioStreetMap(
                                 model = request,
                                 contentDescription = null,
                                 contentScale = ContentScale.FillBounds,
+                                onError = {
+                                    if (!useFallback) {
+                                        useFallback = true
+                                    }
+                                },
                                 modifier = Modifier
                                     .offset { IntOffset(leftPx, topPx) }
                                     .size(tileSizeDp)
@@ -486,7 +503,7 @@ fun BarrioStreetMap(
                     .padding(8.dp)
             ) {
                 Text(
-                    text = "© OSM · CARTO",
+                    text = if (tileStyle == StreetTileStyle.OSM_STREETS) "© OpenStreetMap" else "© Esri · ${tileStyle.label}",
                     fontSize = 9.sp,
                     color = Color.White.copy(alpha = 0.85f),
                     modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
@@ -554,18 +571,22 @@ fun BarrioStreetMap(
                     }
                     IconButton(
                         onClick = {
-                            tileStyle = if (tileStyle == StreetTileStyle.STREETS) {
-                                StreetTileStyle.DARK
-                            } else {
-                                StreetTileStyle.STREETS
+                            tileStyle = when (tileStyle) {
+                                StreetTileStyle.ESRI_STREETS -> StreetTileStyle.OSM_STREETS
+                                StreetTileStyle.OSM_STREETS -> StreetTileStyle.ESRI_SATELLITE
+                                StreetTileStyle.ESRI_SATELLITE -> StreetTileStyle.ESRI_STREETS
                             }
                         },
                         modifier = Modifier.size(40.dp)
                     ) {
                         Icon(
                             Icons.Filled.Layers,
-                            contentDescription = "Cambiar vista de calles",
-                            tint = if (tileStyle == StreetTileStyle.STREETS) SafeEmerald else CautionAmber
+                            contentDescription = "Cambiar tipo de mapa",
+                            tint = when (tileStyle) {
+                                StreetTileStyle.ESRI_STREETS -> SafeEmerald
+                                StreetTileStyle.OSM_STREETS -> CivicSky
+                                StreetTileStyle.ESRI_SATELLITE -> CautionAmber
+                            }
                         )
                     }
                 }
