@@ -97,12 +97,18 @@ import kotlinx.coroutines.launch
 fun MapRadarScreen(
     profile: UserProfile,
     barrioStats: BarrioStats?,
+    barrioMembersCount: Long,
+    municipalityBarrios: List<BarrioStats>,
+    municipalityMembersCount: Long,
     trafficLightStatus: TrafficLightStatus,
     alerts: List<PanicAlert>,
+    municipalityAlerts: List<PanicAlert>,
     reports: List<IncidentReport>,
+    municipalityReports: List<IncidentReport>,
     activeWalkSession: WalkSession?,
     walkRemainingSeconds: Long,
     onTriggerPanic: (EmergencyType, Boolean) -> Unit,
+    onUpdateHomeLocation: (Double, Double) -> Unit,
     onOpenAlert: (PanicAlert) -> Unit,
     onOpenReportDialog: () -> Unit,
     onStartLocalSimulacro: () -> Unit,
@@ -144,17 +150,27 @@ fun MapRadarScreen(
         TrafficLightStatus.RED -> PanicCrimson
     }
 
-    val registeredTotal = (barrioStats?.registeredCount ?: 1L).coerceAtLeast(1L)
+    val registeredTotal = maxOf(barrioMembersCount, barrioStats?.registeredCount ?: 0L, 1L)
+    val muniRegisteredTotal = maxOf(
+        municipalityMembersCount,
+        municipalityBarrios.sumOf { it.registeredCount },
+        registeredTotal
+    )
+    val effectiveMuniAlerts = municipalityAlerts.ifEmpty { alerts }
+    val effectiveMuniReports = municipalityReports.ifEmpty { reports }
+    val muniActiveAlertsCount = effectiveMuniAlerts.count { it.isAlertActive }
+    val muniOpenReportsCount = effectiveMuniReports.count { it.status == "OPEN" }
+
     val activeNearbyAlerts = alerts.filter {
         it.isAlertActive && GeoUtils.isWithinFiveBlocks(profile.latitude, profile.longitude, it.latitude, it.longitude)
     }
 
-    val mapPins = remember(alerts, reports) {
-        val alertPins = alerts.take(15).map { alert ->
+    val mapPins = remember(effectiveMuniAlerts, effectiveMuniReports) {
+        val alertPins = effectiveMuniAlerts.take(25).map { alert ->
             MapPinItem(
                 id = alert.id,
                 title = "Pánico · ${alert.typeEnum.shortLabel}",
-                subtitle = "${alert.senderName} · ${alert.senderAddress}",
+                subtitle = "${alert.senderName} · ${alert.senderAddress} (${alert.barrioName})",
                 lat = alert.latitude,
                 lng = alert.longitude,
                 isAlert = true,
@@ -162,11 +178,11 @@ fun MapRadarScreen(
                 alertRef = alert
             )
         }
-        val reportPins = reports.take(20).map { rep ->
+        val reportPins = effectiveMuniReports.take(30).map { rep ->
             MapPinItem(
                 id = rep.id,
                 title = rep.categoryEnum.label,
-                subtitle = "${rep.locationLabel} · ${rep.confirmCount} conf.",
+                subtitle = "${rep.locationLabel} (${rep.barrioName}) · ${rep.confirmCount} conf.",
                 lat = rep.latitude,
                 lng = rep.longitude,
                 isAlert = false,
@@ -239,9 +255,14 @@ fun MapRadarScreen(
                     }
                 }
                 Text(
-                    text = "${profile.municipality} · ${trafficLightStatus.subtitle}",
+                    text = "${profile.barrioName} (${profile.municipality}) · ${trafficLightStatus.subtitle}",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Text(
+                    text = "Todo ${profile.municipality}: $muniRegisteredTotal ${if (muniRegisteredTotal == 1L) "vecino" else "vecinos"} · $muniActiveAlertsCount ${if (muniActiveAlertsCount == 1) "alerta" else "alertas"} · $muniOpenReportsCount ${if (muniOpenReportsCount == 1) "reporte" else "reportes"}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = CivicSky
                 )
             }
         }
@@ -292,7 +313,7 @@ fun MapRadarScreen(
             shape = RoundedCornerShape(22.dp),
             modifier = Modifier
                 .fillMaxWidth()
-                .height(330.dp)
+                .height(340.dp)
                 .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(22.dp))
                 .testTag("barrio_traffic_map")
         ) {
@@ -308,6 +329,7 @@ fun MapRadarScreen(
                 onOpenExternalMap = { pin ->
                     EmergencyActions.openExternalMap(context, pin.lat, pin.lng, pin.title)
                 },
+                onSaveHomeLocation = onUpdateHomeLocation,
                 isFullscreen = false,
                 onToggleFullscreen = { isMapFullscreen = true },
                 modifier = Modifier.fillMaxSize()
@@ -641,6 +663,7 @@ fun MapRadarScreen(
                     onOpenExternalMap = { pin ->
                         EmergencyActions.openExternalMap(context, pin.lat, pin.lng, pin.title)
                     },
+                    onSaveHomeLocation = onUpdateHomeLocation,
                     isFullscreen = true,
                     onToggleFullscreen = { isMapFullscreen = false },
                     modifier = Modifier.fillMaxSize()

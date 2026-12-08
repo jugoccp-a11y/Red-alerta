@@ -111,7 +111,7 @@ fun RegistrationScreen(
     fun fetchCurrentGps() {
         val client = LocationServices.getFusedLocationProviderClient(context)
         gpsStatus = "Detectando ubicación GPS..."
-        client.getCurrentLocation(Priority.PRIORITY_BALANCED_POWER_ACCURACY, null)
+        client.getCurrentLocation(Priority.PRIORITY_HIGH_ACCURACY, null)
             .addOnSuccessListener { location ->
                 if (location != null) {
                     latitude = location.latitude

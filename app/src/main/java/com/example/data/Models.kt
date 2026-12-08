@@ -123,6 +123,18 @@ data class AlertMessage(
 
 @Keep
 @IgnoreExtraProperties
+data class BarrioChatMessage(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val authorName: String = "",
+    val text: String = "",
+    val barrioId: String = "",
+    val alertId: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
 data class IncidentReport(
     @DocumentId val id: String = "",
     val userId: String = "",

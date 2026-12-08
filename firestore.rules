@@ -56,6 +56,22 @@ service cloud.firestore {
              isValidTimestamp(data.updatedAt);
     }
 
+    function isValidBarrioMember(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             isValidId(data.barrioId) && data.barrioId.size() >= 2 && data.barrioId.size() <= 64 &&
+             data.municipality is string && data.municipality.size() >= 2 && data.municipality.size() <= 60 &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidBarrioChatMessage(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.authorName is string && data.authorName.size() >= 2 && data.authorName.size() <= 60 &&
+             data.text is string && data.text.size() >= 1 && data.text.size() <= 300 &&
+             isValidId(data.barrioId) && data.barrioId.size() >= 2 && data.barrioId.size() <= 64 &&
+             (!('alertId' in data) || (data.alertId is string && data.alertId.size() <= 128)) &&
+             isValidTimestamp(data.createdAt);
+    }
+
     function isValidAlert(data) {
       return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
              data.senderName is string && data.senderName.size() >= 2 && data.senderName.size() <= 60 &&
@@ -203,7 +219,8 @@ service cloud.firestore {
     }
 
     match /barrios/{barrioId} {
-      allow get, list: if isSignedIn() && resource.data.barrioId is string;
+      allow get: if isSignedIn() && (resource == null || resource.data.barrioId is string);
+      allow list: if isSignedIn() && (resource.data.barrioId is string || resource.data.municipality is string);
 
       allow create: if isSignedIn() &&
                        isValidId(barrioId) &&
@@ -227,10 +244,62 @@ service cloud.firestore {
                        incoming().registeredCount <= existing().registeredCount + 1;
 
       allow delete: if false;
+
+      match /chat_messages/{messageId} {
+        allow get, list: if isSignedIn() && resource.data.barrioId is string;
+
+        allow create: if isSignedIn() &&
+                         isValidId(barrioId) &&
+                         isValidId(messageId) &&
+                         incoming().userId == request.auth.uid &&
+                         incoming().barrioId == barrioId &&
+                         incoming().keys().hasAll([
+                           'userId', 'authorName', 'text', 'barrioId', 'createdAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'userId', 'authorName', 'text', 'barrioId', 'alertId', 'createdAt'
+                         ]) &&
+                         isValidBarrioChatMessage(incoming());
+
+        allow update: if false;
+        allow delete: if isSignedIn() && resource.data.userId == request.auth.uid;
+      }
+    }
+
+    match /barrio_members/{userId} {
+      allow get: if isSignedIn() && (resource == null || resource.data.barrioId is string);
+      allow list: if isSignedIn() && (resource.data.barrioId is string || resource.data.municipality is string);
+
+      allow create: if isSignedIn() &&
+                       request.auth.uid == userId &&
+                       isValidId(userId) &&
+                       incoming().userId == request.auth.uid &&
+                       incoming().keys().hasAll([
+                         'userId', 'barrioId', 'municipality', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'barrioId', 'municipality', 'updatedAt'
+                       ]) &&
+                       isValidBarrioMember(incoming());
+
+      allow update: if isSignedIn() &&
+                       request.auth.uid == userId &&
+                       isValidId(userId) &&
+                       incoming().userId == existing().userId &&
+                       incoming().keys().hasAll([
+                         'userId', 'barrioId', 'municipality', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'barrioId', 'municipality', 'updatedAt'
+                       ]) &&
+                       isValidBarrioMember(incoming());
+
+      allow delete: if isSignedIn() && request.auth.uid == userId;
     }
 
     match /alerts/{alertId} {
-      allow get, list: if isSignedIn() && resource.data.barrioId is string;
+      allow get: if isSignedIn() && (resource == null || resource.data.barrioId is string);
+      allow list: if isSignedIn() && (resource.data.barrioId is string || resource.data.municipality is string);
 
       allow create: if isSignedIn() &&
                        isValidId(alertId) &&
@@ -288,7 +357,8 @@ service cloud.firestore {
     }
 
     match /reports/{reportId} {
-      allow get, list: if isSignedIn() && resource.data.barrioId is string;
+      allow get: if isSignedIn() && (resource == null || resource.data.barrioId is string);
+      allow list: if isSignedIn() && (resource.data.barrioId is string || resource.data.municipality is string);
 
       allow create: if isSignedIn() &&
                        isValidId(reportId) &&

@@ -15,6 +15,7 @@ import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -27,13 +28,19 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CenterFocusStrong
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CloseFullscreen
+import androidx.compose.material.icons.filled.EditLocationAlt
 import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.OpenInFull
 import androidx.compose.material.icons.filled.Remove
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -153,6 +160,7 @@ fun BarrioStreetMap(
     onSelectPin: (MapPinItem?) -> Unit,
     onOpenAlert: (PanicAlert) -> Unit,
     onOpenExternalMap: (MapPinItem) -> Unit,
+    onSaveHomeLocation: (Double, Double) -> Unit,
     isFullscreen: Boolean = false,
     onToggleFullscreen: (() -> Unit)? = null,
     modifier: Modifier = Modifier
@@ -166,6 +174,7 @@ fun BarrioStreetMap(
     var viewLat by remember { mutableDoubleStateOf(homeLat) }
     var viewLng by remember { mutableDoubleStateOf(homeLng) }
     var hasUserPanned by remember { mutableStateOf(false) }
+    var isPickingHome by remember { mutableStateOf(false) }
     var tileStyle by remember { mutableStateOf(StreetTileStyle.ESRI_STREETS) }
 
     val currentMapPins by rememberUpdatedState(mapPins)
@@ -173,7 +182,7 @@ fun BarrioStreetMap(
     val currentMapSize by rememberUpdatedState(mapSizePx)
 
     LaunchedEffect(homeLat, homeLng) {
-        if (!hasUserPanned) {
+        if (!hasUserPanned && !isPickingHome) {
             viewLat = homeLat
             viewLng = homeLng
         }
@@ -286,7 +295,7 @@ fun BarrioStreetMap(
                                 }
                             } while (event.changes.any { it.pressed })
 
-                            if (!isDragging) {
+                            if (!isDragging && !isPickingHome) {
                                 val sizeNow = currentMapSize
                                 if (sizeNow.width > 0 && sizeNow.height > 0) {
                                     val curZoom = zoom
@@ -343,14 +352,20 @@ fun BarrioStreetMap(
                     }
                 }
 
-                // Capa vectorial encima: semáforo del barrio, anillo destacado de 5 cuadras (550m) y pines
+                // Capa vectorial encima: semáforo del barrio, anillo de 5 cuadras (550m), pines y mira de ajuste
                 Canvas(modifier = Modifier.fillMaxSize()) {
-                    val metersPerTile = EARTH_CIRCUMFERENCE_METERS * cos(Math.toRadians(homeLat)) / maxTiles
+                    val activeCenterLat = if (isPickingHome) viewLat else homeLat
+                    val activeCenterLng = if (isPickingHome) viewLng else homeLng
+                    val metersPerTile = EARTH_CIRCUMFERENCE_METERS * cos(Math.toRadians(activeCenterLat)) / maxTiles
                     val pxPerMeter = (tilePx / metersPerTile).toFloat()
 
-                    val homeX = cx + ((lngToTileX(homeLng, zoom) - centerWorldX) * tilePx).toFloat()
-                    val homeY = cy + ((latToTileY(homeLat, zoom) - centerWorldY) * tilePx).toFloat()
-                    val homeCenter = Offset(homeX, homeY)
+                    val ringCenter = if (isPickingHome) {
+                        Offset(cx, cy)
+                    } else {
+                        val homeX = cx + ((lngToTileX(homeLng, zoom) - centerWorldX) * tilePx).toFloat()
+                        val homeY = cy + ((latToTileY(homeLat, zoom) - centerWorldY) * tilePx).toFloat()
+                        Offset(homeX, homeY)
+                    }
 
                     // Halo del semáforo barrial
                     val zoneColor = when (trafficLightStatus) {
@@ -362,40 +377,40 @@ fun BarrioStreetMap(
                     drawCircle(
                         brush = Brush.radialGradient(
                             colors = listOf(zoneColor.copy(alpha = 0.16f), Color.Transparent),
-                            center = homeCenter,
+                            center = ringCenter,
                             radius = barrioGlowRadius
                         ),
-                        center = homeCenter,
+                        center = ringCenter,
                         radius = barrioGlowRadius
                     )
 
-                    // Anillo geográfico destacado de 5 cuadras a la redonda (~550m) alrededor de tu casa
+                    // Anillo geográfico destacado de 5 cuadras a la redonda (~550m)
                     val radius5BlocksPx = (PANIC_RADIUS_METERS.toFloat() * pxPerMeter).coerceAtLeast(12f)
                     drawCircle(
-                        color = CivicSky.copy(alpha = 0.11f),
+                        color = (if (isPickingHome) SafeEmerald else CivicSky).copy(alpha = 0.11f),
                         radius = radius5BlocksPx,
-                        center = homeCenter
+                        center = ringCenter
                     )
                     drawCircle(
                         color = NightCanvas.copy(alpha = 0.78f),
                         radius = radius5BlocksPx,
-                        center = homeCenter,
+                        center = ringCenter,
                         style = Stroke(
                             width = 5.5f,
                             pathEffect = PathEffect.dashPathEffect(floatArrayOf(16f, 10f), 0f)
                         )
                     )
                     drawCircle(
-                        color = CivicSky,
+                        color = if (isPickingHome) SafeEmerald else CivicSky,
                         radius = radius5BlocksPx,
-                        center = homeCenter,
+                        center = ringCenter,
                         style = Stroke(
                             width = 2.8f,
                             pathEffect = PathEffect.dashPathEffect(floatArrayOf(16f, 10f), 0f)
                         )
                     )
 
-                    // Pines de alertas y reportes en coordenadas exactas
+                    // Pines de alertas y reportes
                     mapPins.forEach { pin ->
                         val px = cx + ((lngToTileX(pin.lng, zoom) - centerWorldX) * tilePx).toFloat()
                         val py = cy + ((latToTileY(pin.lat, zoom) - centerWorldY) * tilePx).toFloat()
@@ -431,33 +446,110 @@ fun BarrioStreetMap(
                         )
                     }
 
-                    // Pin de Mi Domicilio
-                    drawCircle(color = CivicSky.copy(alpha = 0.28f), radius = 20f, center = homeCenter)
-                    drawCircle(color = NightCanvas, radius = 11f, center = homeCenter)
-                    drawCircle(color = CivicSky, radius = 8.5f, center = homeCenter)
-                    drawCircle(color = Color.White, radius = 3.2f, center = homeCenter)
+                    // Pin de Mi Domicilio o mira de precisión para ubicar tu casa exacta
+                    if (isPickingHome) {
+                        val crossRadius = 22f
+                        drawLine(
+                            color = NightCanvas,
+                            start = Offset(cx - crossRadius, cy),
+                            end = Offset(cx + crossRadius, cy),
+                            strokeWidth = 5f
+                        )
+                        drawLine(
+                            color = NightCanvas,
+                            start = Offset(cx, cy - crossRadius),
+                            end = Offset(cx, cy + crossRadius),
+                            strokeWidth = 5f
+                        )
+                        drawLine(
+                            color = SafeEmerald,
+                            start = Offset(cx - crossRadius, cy),
+                            end = Offset(cx + crossRadius, cy),
+                            strokeWidth = 2.5f
+                        )
+                        drawLine(
+                            color = SafeEmerald,
+                            start = Offset(cx, cy - crossRadius),
+                            end = Offset(cx, cy + crossRadius),
+                            strokeWidth = 2.5f
+                        )
+                        drawCircle(color = SafeEmerald, radius = 6f, center = Offset(cx, cy))
+                    } else {
+                        drawCircle(color = CivicSky.copy(alpha = 0.28f), radius = 20f, center = ringCenter)
+                        drawCircle(color = NightCanvas, radius = 11f, center = ringCenter)
+                        drawCircle(color = CivicSky, radius = 8.5f, center = ringCenter)
+                        drawCircle(color = Color.White, radius = 3.2f, center = ringCenter)
+                    }
                 }
             }
         }
 
         // Leyenda superior izquierda
         Surface(
-            color = NightCanvas.copy(alpha = 0.86f),
+            color = (if (isPickingHome) SafeEmerald else NightCanvas).copy(alpha = if (isPickingHome) 0.94f else 0.86f),
             shape = RoundedCornerShape(12.dp),
             modifier = Modifier
                 .align(Alignment.TopStart)
                 .padding(10.dp)
         ) {
             Text(
-                text = "Bs. As. · $barrioName · Anillo 5 cuadras (550m)",
+                text = if (isPickingHome) {
+                    "Deslizá hasta tu casa o esquina y guardá"
+                } else {
+                    "Bs. As. · $barrioName · Anillo 5 cuadras (550m)"
+                },
                 style = MaterialTheme.typography.labelSmall,
-                color = Color.White,
+                color = if (isPickingHome) NightCanvas else Color.White,
                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
             )
         }
 
-        // Botón rápido para volver al anillo de 5 cuadras si el usuario se desplazó por el mapa
-        if ((hasUserPanned || zoom != DEFAULT_ZOOM) && selectedPin == null) {
+        // Barra de confirmación cuando está ajustando el domicilio en el mapa
+        if (isPickingHome) {
+            Row(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                OutlinedButton(
+                    onClick = {
+                        isPickingHome = false
+                        hasUserPanned = false
+                        viewLat = homeLat
+                        viewLng = homeLng
+                    },
+                    colors = ButtonDefaults.outlinedButtonColors(
+                        containerColor = NightCanvas.copy(alpha = 0.92f),
+                        contentColor = Color.White
+                    ),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(Icons.Filled.Close, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("Cancelar")
+                }
+                Button(
+                    onClick = {
+                        onSaveHomeLocation(viewLat, viewLng)
+                        isPickingHome = false
+                        hasUserPanned = false
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = SafeEmerald,
+                        contentColor = NightCanvas
+                    ),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                    modifier = Modifier.weight(1.4f)
+                ) {
+                    Icon(Icons.Filled.Check, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("Fijar mi casa aquí")
+                }
+            }
+        } else if ((hasUserPanned || zoom != DEFAULT_ZOOM) && selectedPin == null) {
             Surface(
                 color = NightCanvas.copy(alpha = 0.9f),
                 shape = RoundedCornerShape(999.dp),
@@ -494,7 +586,7 @@ fun BarrioStreetMap(
         }
 
         // Atribución compacta del mapa base
-        if (selectedPin == null) {
+        if (selectedPin == null && !isPickingHome) {
             Surface(
                 color = NightCanvas.copy(alpha = 0.72f),
                 shape = RoundedCornerShape(8.dp),
@@ -511,7 +603,7 @@ fun BarrioStreetMap(
             }
         }
 
-        // Controles de zoom, centrado, estilo y pantalla completa
+        // Controles de zoom, centrado, estilo, ajustar ubicación y pantalla completa
         Column(
             modifier = Modifier
                 .align(Alignment.TopEnd)
@@ -571,6 +663,23 @@ fun BarrioStreetMap(
                     }
                     IconButton(
                         onClick = {
+                            onSelectPin(null)
+                            isPickingHome = !isPickingHome
+                            if (isPickingHome && zoom < 16) {
+                                zoom = 16
+                                gestureScale = 1f
+                            }
+                        },
+                        modifier = Modifier.size(40.dp)
+                    ) {
+                        Icon(
+                            Icons.Filled.EditLocationAlt,
+                            contentDescription = "Corregir ubicación de mi casa en el mapa",
+                            tint = if (isPickingHome) SafeEmerald else Color.White
+                        )
+                    }
+                    IconButton(
+                        onClick = {
                             tileStyle = when (tileStyle) {
                                 StreetTileStyle.ESRI_STREETS -> StreetTileStyle.OSM_STREETS
                                 StreetTileStyle.OSM_STREETS -> StreetTileStyle.ESRI_SATELLITE
@@ -595,40 +704,42 @@ fun BarrioStreetMap(
 
         // Chip inferior al tocar un pin
         selectedPin?.let { pin ->
-            val dist = GeoUtils.distanceMeters(homeLat, homeLng, pin.lat, pin.lng)
-            Surface(
-                color = NightCanvas.copy(alpha = 0.94f),
-                shape = RoundedCornerShape(14.dp),
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .fillMaxWidth()
-                    .padding(10.dp)
-                    .border(1.dp, NightOutline, RoundedCornerShape(14.dp))
-            ) {
-                Row(
-                    modifier = Modifier.padding(10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
+            if (!isPickingHome) {
+                val dist = GeoUtils.distanceMeters(homeLat, homeLng, pin.lat, pin.lng)
+                Surface(
+                    color = NightCanvas.copy(alpha = 0.94f),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .padding(10.dp)
+                        .border(1.dp, NightOutline, RoundedCornerShape(14.dp))
                 ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = "${pin.title} · ${GeoUtils.formatDistanceAndBlocks(dist)}",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = if (pin.isAlert) PanicCrimson else CautionAmber
-                        )
-                        Text(
-                            text = pin.subtitle,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = Color.White
-                        )
-                    }
-                    if (pin.alertRef != null) {
-                        TextButton(onClick = { onOpenAlert(pin.alertRef) }) {
-                            Text("Abrir")
+                    Row(
+                        modifier = Modifier.padding(10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "${pin.title} · ${GeoUtils.formatDistanceAndBlocks(dist)}",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = if (pin.isAlert) PanicCrimson else CautionAmber
+                            )
+                            Text(
+                                text = pin.subtitle,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = Color.White
+                            )
                         }
-                    } else {
-                        TextButton(onClick = { onOpenExternalMap(pin) }) {
-                            Text("Maps")
+                        if (pin.alertRef != null) {
+                            TextButton(onClick = { onOpenAlert(pin.alertRef) }) {
+                                Text("Abrir")
+                            }
+                        } else {
+                            TextButton(onClick = { onOpenExternalMap(pin) }) {
+                                Text("Maps")
+                            }
                         }
                     }
                 }

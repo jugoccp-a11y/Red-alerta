@@ -27,9 +27,11 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Map
 import androidx.compose.material.icons.filled.NotificationsOff
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -42,6 +44,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -81,10 +84,12 @@ fun ActiveAlertScreen(
     onStopSiren: () -> Unit,
     onMarkCalled911: () -> Unit,
     onResolveAlert: () -> Unit,
+    onDeleteAlert: () -> Unit,
     onSendMessage: (text: String, quickAction: Boolean) -> Unit
 ) {
     val context = LocalContext.current
     var chatInput by remember { mutableStateOf("") }
+    var showDeleteConfirmDialog by remember { mutableStateOf(false) }
 
     BackHandler(onBack = onBack)
 
@@ -286,6 +291,24 @@ fun ActiveAlertScreen(
                             ) {
                                 Text(if (isSimulacro) "Finalizar simulacro" else "Ya estoy a salvo · Cerrar alerta")
                             }
+                            if (!isSimulacro) {
+                                OutlinedButton(
+                                    onClick = { showDeleteConfirmDialog = true },
+                                    colors = ButtonDefaults.outlinedButtonColors(contentColor = PanicCrimson),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(48.dp)
+                                        .testTag("delete_alert_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Delete,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text("Eliminar alerta definitivamente")
+                                }
+                            }
                         }
                     }
                 }
@@ -373,7 +396,7 @@ fun ActiveAlertScreen(
                         onValueChange = { if (it.length <= CHAT_MAX_CHARS) chatInput = it },
                         placeholder = { Text("Escribí un dato concreto...") },
                         singleLine = true,
-                        enabled = cooldownSeconds == 0 && (profile.hasPlusAccess || isSimulacro),
+                        enabled = cooldownSeconds == 0,
                         modifier = Modifier
                             .weight(1f)
                             .testTag("operational_chat_input")
@@ -385,7 +408,7 @@ fun ActiveAlertScreen(
                                 chatInput = ""
                             }
                         },
-                        enabled = chatInput.isNotBlank() && cooldownSeconds == 0 && (profile.hasPlusAccess || isSimulacro),
+                        enabled = chatInput.isNotBlank() && cooldownSeconds == 0,
                         modifier = Modifier
                             .size(50.dp)
                             .testTag("chat_send_button")
@@ -399,6 +422,33 @@ fun ActiveAlertScreen(
                 }
             }
         }
+    }
+
+    if (showDeleteConfirmDialog) {
+        AlertDialog(
+            onDismissRequest = { showDeleteConfirmDialog = false },
+            title = { Text("¿Eliminar esta alerta?") },
+            text = {
+                Text("Se borrará del mapa y de la pantalla de los vecinos. Si la emergencia terminó y querés dejar registro, podés usar 'Cerrar alerta'.")
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showDeleteConfirmDialog = false
+                        onDeleteAlert()
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = PanicCrimson, contentColor = Color.White),
+                    modifier = Modifier.testTag("confirm_delete_alert_button")
+                ) {
+                    Text("Eliminar")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDeleteConfirmDialog = false }) {
+                    Text("Cancelar")
+                }
+            }
+        )
     }
 }
 

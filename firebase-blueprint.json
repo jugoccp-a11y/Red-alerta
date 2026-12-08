@@ -180,6 +180,32 @@
       },
       "required": ["userId", "fullName", "phone", "municipality", "barrioName", "propertyType", "notes", "status", "createdAt"]
     },
+    "BarrioMember": {
+      "title": "BarrioMember",
+      "description": "Membresia sin PII para conteo exacto de vecinos registrados por barrio y municipio.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "barrioId": { "type": "string" },
+        "municipality": { "type": "string" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Escrito con FieldValue.serverTimestamp()." }
+      },
+      "required": ["userId", "barrioId", "municipality", "updatedAt"]
+    },
+    "BarrioChatMessage": {
+      "title": "BarrioChatMessage",
+      "description": "Mensaje en tiempo real del chat vecinal del barrio.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "authorName": { "type": "string" },
+        "text": { "type": "string" },
+        "barrioId": { "type": "string" },
+        "alertId": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Escrito con FieldValue.serverTimestamp()." }
+      },
+      "required": ["userId", "authorName", "text", "barrioId", "createdAt"]
+    },
     "PlusRequest": {
       "title": "PlusRequest",
       "description": "Solicitud de alta o activacion del Plan Plus ($5.000 ARS/mes).",
@@ -204,6 +230,14 @@
     "/barrios/{barrioId}": {
       "schema": { "$ref": "#/entities/BarrioStats" },
       "description": "Contadores de vecinos registrados por barrio sin datos personales."
+    },
+    "/barrios/{barrioId}/chat_messages/{messageId}": {
+      "schema": { "$ref": "#/entities/BarrioChatMessage" },
+      "description": "Chat vecinal del barrio."
+    },
+    "/barrio_members/{userId}": {
+      "schema": { "$ref": "#/entities/BarrioMember" },
+      "description": "Membresia anonimizada por usuario para conteo exacto de vecinos."
     },
     "/alerts/{alertId}": {
       "schema": { "$ref": "#/entities/PanicAlert" },

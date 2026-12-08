@@ -94,10 +94,13 @@ test("User profile PII is isolated to owner and validates schema", async () => {
   );
 });
 
-test("Barrio registered neighbor counter allows +1 increment only", async () => {
+test("Barrio registered neighbor counter allows non-existent get and +1 increment only", async () => {
   const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
   const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
   const now = new Date(Date.now() - 2000);
+
+  // Reading a barrio before it exists must succeed (not fail with PERMISSION_DENIED)
+  await assertSucceeds(aliceDb.collection("barrios").doc(BARRIO_ID).get());
 
   await assertSucceeds(
     aliceDb.collection("barrios").doc(BARRIO_ID).set({
@@ -125,6 +128,38 @@ test("Barrio registered neighbor counter allows +1 increment only", async () => 
       registeredCount: 12,
       updatedAt: new Date(Date.now() - 500),
     })
+  );
+
+  // Self-healing membership records (non-PII) enforce owner-only writes and allow counting
+  await assertSucceeds(
+    aliceDb.collection("barrio_members").doc(ALICE_UID).set({
+      userId: ALICE_UID,
+      barrioId: BARRIO_ID,
+      municipality: "Moreno",
+      updatedAt: now,
+    })
+  );
+  await assertSucceeds(
+    bobDb.collection("barrio_members").doc(BOB_UID).set({
+      userId: BOB_UID,
+      barrioId: BARRIO_ID,
+      municipality: "Moreno",
+      updatedAt: now,
+    })
+  );
+  await assertFails(
+    bobDb.collection("barrio_members").doc(ALICE_UID).set({
+      userId: ALICE_UID,
+      barrioId: BARRIO_ID,
+      municipality: "Moreno",
+      updatedAt: now,
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("barrio_members").where("barrioId", "==", BARRIO_ID).get()
+  );
+  await assertSucceeds(
+    aliceDb.collection("barrio_members").where("municipality", "==", "Moreno").get()
   );
 });
 
@@ -154,9 +189,18 @@ test("Panic alert lifecycle, 911 neighbor coordination, terminal lock, and 120-c
     })
   );
 
-  // Filtered query matches Kotlin client
+  // Filtered queries (barrio & municipality) match Kotlin client
   await assertSucceeds(
     bobDb.collection("alerts").where("barrioId", "==", BARRIO_ID).get()
+  );
+  await assertSucceeds(
+    bobDb.collection("alerts").where("municipality", "==", "Moreno").get()
+  );
+  await assertSucceeds(
+    bobDb.collection("barrios").where("municipality", "==", "Moreno").get()
+  );
+  await assertSucceeds(
+    bobDb.collection("reports").where("municipality", "==", "Moreno").get()
   );
 
   // Neighbor Bob marks called 911
@@ -220,6 +264,9 @@ test("Panic alert lifecycle, 911 neighbor coordination, terminal lock, and 120-c
       .get()
   );
 
+  // Neighbor cannot delete Alice's alert; creator Alice can delete it
+  await assertFails(bobDb.collection("alerts").doc(alertId).delete());
+
   // Alice resolves alert; terminal state blocks further neighbor mutations
   await assertSucceeds(
     aliceDb.collection("alerts").doc(alertId).update({
@@ -234,6 +281,73 @@ test("Panic alert lifecycle, 911 neighbor coordination, terminal lock, and 120-c
       responderCount: 2,
       updatedAt: new Date(Date.now() - 100),
     })
+  );
+
+  // Creator Alice can delete her alert
+  await assertSucceeds(aliceDb.collection("alerts").doc(alertId).delete());
+});
+
+test("Neighborhood general chat enforces auth, barrio scoping, and author delete", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+  const now = new Date(Date.now() - 1000);
+
+  await assertFails(
+    unauthDb
+      .collection("barrios")
+      .doc(BARRIO_ID)
+      .collection("chat_messages")
+      .doc("chat_1")
+      .set({
+        userId: ALICE_UID,
+        authorName: "Juan",
+        text: "Hola",
+        barrioId: BARRIO_ID,
+        createdAt: now,
+      })
+  );
+
+  await assertSucceeds(
+    aliceDb
+      .collection("barrios")
+      .doc(BARRIO_ID)
+      .collection("chat_messages")
+      .doc("chat_1")
+      .set({
+        userId: ALICE_UID,
+        authorName: "Juan Pérez",
+        text: "Todo tranquilo en la cuadra",
+        barrioId: BARRIO_ID,
+        createdAt: now,
+      })
+  );
+
+  await assertSucceeds(
+    bobDb
+      .collection("barrios")
+      .doc(BARRIO_ID)
+      .collection("chat_messages")
+      .where("barrioId", "==", BARRIO_ID)
+      .get()
+  );
+
+  await assertFails(
+    bobDb
+      .collection("barrios")
+      .doc(BARRIO_ID)
+      .collection("chat_messages")
+      .doc("chat_1")
+      .delete()
+  );
+
+  await assertSucceeds(
+    aliceDb
+      .collection("barrios")
+      .doc(BARRIO_ID)
+      .collection("chat_messages")
+      .doc("chat_1")
+      .delete()
   );
 });
 

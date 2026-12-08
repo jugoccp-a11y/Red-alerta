@@ -123,6 +123,89 @@ class RedActivaRepository(
         )
     }
 
+    fun observeMunicipalityBarrios(municipality: String): Flow<List<BarrioStats>> = flow {
+        val uid = requireUserId()
+        val path = "barrios"
+        emitAll(
+            db.collection("barrios")
+                .whereEqualTo("municipality", municipality)
+                .snapshots()
+                .map { snapshot ->
+                    snapshot.toObjects(BarrioStats::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                }
+                .logFirestoreErrors(uid, OperationType.LIST, path)
+        )
+    }
+
+    fun observeMunicipalityAlerts(municipality: String): Flow<List<PanicAlert>> = flow {
+        val uid = requireUserId()
+        val path = "alerts"
+        emitAll(
+            db.collection("alerts")
+                .whereEqualTo("municipality", municipality)
+                .snapshots()
+                .map { snapshot ->
+                    snapshot.toObjects(PanicAlert::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        .sortedByDescending { it.createdAt?.seconds ?: Long.MAX_VALUE }
+                }
+                .logFirestoreErrors(uid, OperationType.LIST, path)
+        )
+    }
+
+    fun observeMunicipalityReports(municipality: String): Flow<List<IncidentReport>> = flow {
+        val uid = requireUserId()
+        val path = "reports"
+        emitAll(
+            db.collection("reports")
+                .whereEqualTo("municipality", municipality)
+                .snapshots()
+                .map { snapshot ->
+                    snapshot.toObjects(IncidentReport::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        .sortedByDescending { it.createdAt?.seconds ?: Long.MAX_VALUE }
+                }
+                .logFirestoreErrors(uid, OperationType.LIST, path)
+        )
+    }
+
+    fun observeBarrioMembersCount(barrioId: String): Flow<Long> = flow {
+        val uid = requireUserId()
+        val path = "barrio_members"
+        emitAll(
+            db.collection("barrio_members")
+                .whereEqualTo("barrioId", barrioId)
+                .snapshots()
+                .map { snapshot -> snapshot.size().toLong() }
+                .logFirestoreErrors(uid, OperationType.LIST, path)
+        )
+    }
+
+    fun observeMunicipalityMembersCount(municipality: String): Flow<Long> = flow {
+        val uid = requireUserId()
+        val path = "barrio_members"
+        emitAll(
+            db.collection("barrio_members")
+                .whereEqualTo("municipality", municipality)
+                .snapshots()
+                .map { snapshot -> snapshot.size().toLong() }
+                .logFirestoreErrors(uid, OperationType.LIST, path)
+        )
+    }
+
+    fun observeBarrioChatMessages(barrioId: String): Flow<List<BarrioChatMessage>> = flow {
+        val uid = requireUserId()
+        val path = "barrios/$barrioId/chat_messages"
+        emitAll(
+            db.collection("barrios").document(barrioId).collection("chat_messages")
+                .whereEqualTo("barrioId", barrioId)
+                .snapshots()
+                .map { snapshot ->
+                    snapshot.toObjects(BarrioChatMessage::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        .sortedBy { it.createdAt?.seconds ?: Long.MAX_VALUE }
+                }
+                .logFirestoreErrors(uid, OperationType.LIST, path)
+        )
+    }
+
     fun observeWalkSessions(userId: String): Flow<List<WalkSession>> = flow {
         val uid = requireUserId()
         check(uid == userId) { "Sesión cambiada; lectura bloqueada." }
@@ -216,6 +299,17 @@ class RedActivaRepository(
             if (!existingUser.exists()) {
                 userRef.set(payload.filterValues { it != null }).await()
 
+                val memberRef = db.collection("barrio_members").document(uid)
+                path = memberRef.path
+                memberRef.set(
+                    mapOf(
+                        "userId" to uid,
+                        "barrioId" to barrioId,
+                        "municipality" to cleanMunicipality,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+
                 val barrioRef = db.collection("barrios").document(barrioId)
                 path = barrioRef.path
                 val barrioSnap = barrioRef.get().await()
@@ -249,6 +343,54 @@ class RedActivaRepository(
         }
     }
 
+    suspend fun syncBarrioMembership(profile: UserProfile): Result<Unit> {
+        var path = "barrio_members/${auth.currentUser?.uid ?: "unauthenticated"}"
+        return try {
+            val uid = requireUserId()
+            if (profile.barrioId.isBlank() || profile.municipality.isBlank()) {
+                return Result.success(Unit)
+            }
+            val memberRef = db.collection("barrio_members").document(uid)
+            path = memberRef.path
+            val memberSnap = memberRef.get().await()
+            val prevBarrio = memberSnap.getString("barrioId")
+            val prevMuni = memberSnap.getString("municipality")
+            if (!memberSnap.exists() || prevBarrio != profile.barrioId || prevMuni != profile.municipality) {
+                memberRef.set(
+                    mapOf(
+                        "userId" to uid,
+                        "barrioId" to profile.barrioId,
+                        "municipality" to profile.municipality.take(60),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            }
+
+            val barrioRef = db.collection("barrios").document(profile.barrioId)
+            path = barrioRef.path
+            val barrioSnap = barrioRef.get().await()
+            if (!barrioSnap.exists()) {
+                barrioRef.set(
+                    mapOf(
+                        "barrioId" to profile.barrioId,
+                        "name" to profile.barrioName.take(60).ifBlank { "Barrio" },
+                        "municipality" to profile.municipality.take(60),
+                        "centerLat" to profile.latitude,
+                        "centerLng" to profile.longitude,
+                        "registeredCount" to 1L,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
     suspend fun updateTrustedContact(name: String, phone: String): Result<Unit> {
         var path = "users/${auth.currentUser?.uid ?: "unauthenticated"}"
         return try {
@@ -264,6 +406,31 @@ class RedActivaRepository(
                 mapOf(
                     "trustedContactName" to cleanName,
                     "trustedContactPhone" to cleanPhone,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updateHomeLocation(latitude: Double, longitude: Double): Result<Unit> {
+        var path = "users/${auth.currentUser?.uid ?: "unauthenticated"}"
+        return try {
+            val uid = requireUserId()
+            require(latitude in -90.0..90.0 && longitude in -180.0..180.0) {
+                "Coordenadas fuera de rango."
+            }
+            val ref = db.collection("users").document(uid)
+            path = ref.path
+            ref.update(
+                mapOf(
+                    "latitude" to latitude,
+                    "longitude" to longitude,
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
             ).await()
@@ -412,6 +579,77 @@ class RedActivaRepository(
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteAlert(alertId: String): Result<Unit> {
+        val path = "alerts/$alertId"
+        return try {
+            requireUserId()
+            require(alertId.isNotBlank())
+            db.collection("alerts").document(alertId).delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun sendBarrioChatMessage(
+        profile: UserProfile,
+        text: String,
+        alertId: String? = null
+    ): Result<Unit> {
+        var path = "barrios/${profile.barrioId}/chat_messages"
+        return try {
+            val uid = requireUserId()
+            val cleanText = text.trim().take(300)
+            require(cleanText.isNotEmpty()) { "Escribí un mensaje antes de enviar." }
+            val msgId = "chat_${UUID.randomUUID().toString().replace("-", "").take(16)}"
+            val ref = db.collection("barrios")
+                .document(profile.barrioId)
+                .collection("chat_messages")
+                .document(msgId)
+            path = ref.path
+            val payload = mutableMapOf<String, Any?>(
+                "userId" to uid,
+                "authorName" to profile.fullName.trim().take(60).ifBlank { "Vecino" },
+                "text" to cleanText,
+                "barrioId" to profile.barrioId,
+                "createdAt" to FieldValue.serverTimestamp()
+            )
+            if (!alertId.isNullOrBlank()) {
+                payload["alertId"] = alertId.take(128)
+            }
+            ref.set(payload.filterValues { it != null }).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteBarrioChatMessage(barrioId: String, messageId: String): Result<Unit> {
+        val path = "barrios/$barrioId/chat_messages/$messageId"
+        return try {
+            requireUserId()
+            require(barrioId.isNotBlank() && messageId.isNotBlank())
+            db.collection("barrios")
+                .document(barrioId)
+                .collection("chat_messages")
+                .document(messageId)
+                .delete()
+                .await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
             Result.failure(e)
         }
     }

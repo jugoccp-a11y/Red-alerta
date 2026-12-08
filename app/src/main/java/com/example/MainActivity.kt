@@ -18,9 +18,11 @@ import androidx.compose.material.icons.automirrored.filled.ListAlt
 import androidx.compose.material.icons.automirrored.outlined.ListAlt
 import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.Call
+import androidx.compose.material.icons.filled.ChatBubble
 import androidx.compose.material.icons.filled.Map
 import androidx.compose.material.icons.outlined.AccountCircle
 import androidx.compose.material.icons.outlined.Call
+import androidx.compose.material.icons.outlined.ChatBubbleOutline
 import androidx.compose.material.icons.outlined.Map
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -65,6 +67,7 @@ import com.example.data.UserProfile
 import com.example.ui.screens.AccountNetworkScreen
 import com.example.ui.screens.ActiveAlertScreen
 import com.example.ui.screens.AuthScreen
+import com.example.ui.screens.BarrioChatScreen
 import com.example.ui.screens.EmergencyDirectoryScreen
 import com.example.ui.screens.MapRadarScreen
 import com.example.ui.screens.RegistrationScreen
@@ -81,6 +84,7 @@ import com.google.firebase.firestore.FirebaseFirestore
 private enum class MainTab {
     RADAR,
     REPORTS,
+    CHAT,
     EMERGENCY,
     ACCOUNT
 }
@@ -187,8 +191,14 @@ private fun AuthenticatedShell(
 
     val profileState by viewModel.profileState.collectAsStateWithLifecycle()
     val barrioStatsState by viewModel.barrioStatsState.collectAsStateWithLifecycle()
+    val barrioMembersCountState by viewModel.barrioMembersCountState.collectAsStateWithLifecycle()
+    val municipalityBarriosState by viewModel.municipalityBarriosState.collectAsStateWithLifecycle()
+    val municipalityMembersCountState by viewModel.municipalityMembersCountState.collectAsStateWithLifecycle()
     val alertsState by viewModel.alertsState.collectAsStateWithLifecycle()
+    val municipalityAlertsState by viewModel.municipalityAlertsState.collectAsStateWithLifecycle()
     val reportsState by viewModel.reportsState.collectAsStateWithLifecycle()
+    val municipalityReportsState by viewModel.municipalityReportsState.collectAsStateWithLifecycle()
+    val barrioChatMessagesState by viewModel.barrioChatMessagesState.collectAsStateWithLifecycle()
     val walkSessionsState by viewModel.walkSessionsState.collectAsStateWithLifecycle()
     val cameraInquiriesState by viewModel.cameraInquiriesState.collectAsStateWithLifecycle()
     val alertMessagesState by viewModel.alertMessagesState.collectAsStateWithLifecycle()
@@ -255,9 +265,15 @@ private fun AuthenticatedShell(
                 RedActivaMainContent(
                     profile = profile,
                     barrioStats = (barrioStatsState as? UiState.Success)?.data,
+                    barrioMembersCount = (barrioMembersCountState as? UiState.Success)?.data ?: 0L,
+                    municipalityBarrios = (municipalityBarriosState as? UiState.Success)?.data.orEmpty(),
+                    municipalityMembersCount = (municipalityMembersCountState as? UiState.Success)?.data ?: 0L,
                     trafficLightStatus = trafficLightStatus,
                     alerts = (alertsState as? UiState.Success)?.data.orEmpty(),
+                    municipalityAlerts = (municipalityAlertsState as? UiState.Success)?.data.orEmpty(),
                     reports = (reportsState as? UiState.Success)?.data.orEmpty(),
+                    municipalityReports = (municipalityReportsState as? UiState.Success)?.data.orEmpty(),
+                    barrioChatMessages = (barrioChatMessagesState as? UiState.Success)?.data.orEmpty(),
                     walkSessions = (walkSessionsState as? UiState.Success)?.data.orEmpty(),
                     cameraInquiries = (cameraInquiriesState as? UiState.Success)?.data.orEmpty(),
                     alertMessages = (alertMessagesState as? UiState.Success)?.data.orEmpty(),
@@ -299,9 +315,15 @@ private fun AuthenticatedShell(
 private fun RedActivaMainContent(
     profile: UserProfile,
     barrioStats: com.example.data.BarrioStats?,
+    barrioMembersCount: Long,
+    municipalityBarrios: List<com.example.data.BarrioStats>,
+    municipalityMembersCount: Long,
     trafficLightStatus: TrafficLightStatus,
     alerts: List<PanicAlert>,
+    municipalityAlerts: List<PanicAlert>,
     reports: List<com.example.data.IncidentReport>,
+    municipalityReports: List<com.example.data.IncidentReport>,
+    barrioChatMessages: List<com.example.data.BarrioChatMessage>,
     walkSessions: List<com.example.data.WalkSession>,
     cameraInquiries: List<com.example.data.CameraInquiry>,
     alertMessages: List<com.example.data.AlertMessage>,
@@ -349,6 +371,10 @@ private fun RedActivaMainContent(
             onResolveAlert = {
                 onStopSiren()
                 viewModel.resolveAlert(openedAlert.id)
+            },
+            onDeleteAlert = {
+                onStopSiren()
+                viewModel.deleteAlert(openedAlert.id)
             },
             onSendMessage = { text, quick ->
                 viewModel.sendOperationalMessage(
@@ -400,8 +426,20 @@ private fun RedActivaMainContent(
                                     contentDescription = null
                                 )
                             },
-                            label = { Text(stringResource(R.string.nav_feed)) },
+                            label = { Text(stringResource(R.string.nav_feed), maxLines = 1) },
                             modifier = Modifier.testTag("nav_feed")
+                        )
+                        NavigationBarItem(
+                            selected = activeTab == MainTab.CHAT,
+                            onClick = { activeTab = MainTab.CHAT },
+                            icon = {
+                                Icon(
+                                    if (activeTab == MainTab.CHAT) Icons.Filled.ChatBubble else Icons.Outlined.ChatBubbleOutline,
+                                    contentDescription = null
+                                )
+                            },
+                            label = { Text(stringResource(R.string.nav_chat), maxLines = 1) },
+                            modifier = Modifier.testTag("nav_chat")
                         )
                         NavigationBarItem(
                             selected = activeTab == MainTab.EMERGENCY,
@@ -412,7 +450,7 @@ private fun RedActivaMainContent(
                                     contentDescription = null
                                 )
                             },
-                            label = { Text(stringResource(R.string.nav_emergency)) },
+                            label = { Text(stringResource(R.string.nav_emergency), maxLines = 1) },
                             modifier = Modifier.testTag("nav_emergency")
                         )
                         NavigationBarItem(
@@ -424,7 +462,7 @@ private fun RedActivaMainContent(
                                     contentDescription = null
                                 )
                             },
-                            label = { Text(stringResource(R.string.nav_account)) },
+                            label = { Text(stringResource(R.string.nav_account), maxLines = 1) },
                             modifier = Modifier.testTag("nav_account")
                         )
                     }
@@ -451,9 +489,14 @@ private fun RedActivaMainContent(
                 MainTab.RADAR -> MapRadarScreen(
                     profile = profile,
                     barrioStats = barrioStats,
+                    barrioMembersCount = barrioMembersCount,
+                    municipalityBarrios = municipalityBarrios,
+                    municipalityMembersCount = municipalityMembersCount,
                     trafficLightStatus = trafficLightStatus,
                     alerts = alerts,
+                    municipalityAlerts = municipalityAlerts,
                     reports = reports,
+                    municipalityReports = municipalityReports,
                     activeWalkSession = activeWalkSession,
                     walkRemainingSeconds = walkRemainingSeconds,
                     onTriggerPanic = { type, silent ->
@@ -464,6 +507,9 @@ private fun RedActivaMainContent(
                             latitude = profile.latitude,
                             longitude = profile.longitude
                         )
+                    },
+                    onUpdateHomeLocation = { lat, lng ->
+                        viewModel.updateHomeLocation(lat, lng)
                     },
                     onOpenAlert = onOpenAlert,
                     onOpenReportDialog = {
@@ -495,6 +541,20 @@ private fun RedActivaMainContent(
                     onResolveReport = { reportId -> viewModel.resolveReport(reportId) },
                     onActivatePlusTrial = {
                         viewModel.activatePlusOrRequest(profile, "PRUEBA-7-DIAS", true)
+                    }
+                )
+
+                MainTab.CHAT -> BarrioChatScreen(
+                    profile = profile,
+                    neighborsCount = maxOf(barrioMembersCount, barrioStats?.registeredCount ?: 0L, 1L),
+                    activeAlerts = alerts,
+                    messages = barrioChatMessages,
+                    onSendMessage = { text -> viewModel.sendBarrioChatMessage(profile, text) },
+                    onDeleteMessage = { msgId -> viewModel.deleteBarrioChatMessage(profile.barrioId, msgId) },
+                    onOpenAlert = onOpenAlert,
+                    onDeleteAlert = { alertId ->
+                        onStopSiren()
+                        viewModel.deleteAlert(alertId)
                     }
                 )
 

@@ -6,7 +6,8 @@
     <string name="auth_privacy_note">Tu domicilio exacto se resguarda y solo se comparte ante una alerta de pánico real dentro de 5 cuadras.</string>
     <string name="nav_radar">Mapa</string>
     <string name="nav_feed">Reportes</string>
-    <string name="nav_emergency">Emergencias</string>
+    <string name="nav_chat">Chat</string>
+    <string name="nav_emergency">Emerg.</string>
     <string name="nav_account">Mi Red</string>
     <string name="panic_hold_label">MANTENÉ 2s PARA PÁNICO</string>
     <string name="panic_releasing">Soltá para cancelar</string>
