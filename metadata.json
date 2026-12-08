@@ -1,0 +1,6 @@
+{
+  "name": "Red Activa",
+  "description": "Alarma vecinal en tiempo real, mapa semáforo y asistencia de emergencias para barrios de Buenos Aires.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

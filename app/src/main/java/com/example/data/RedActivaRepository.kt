@@ -1,0 +1,632 @@
+package com.example.data
+
+import android.content.Context
+import com.example.R
+import com.google.firebase.Firebase
+import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.auth.auth
+import com.google.firebase.firestore.DocumentSnapshot
+import com.google.firebase.firestore.FieldValue
+import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.FirebaseFirestoreException
+import com.google.firebase.firestore.snapshots
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.tasks.await
+import java.util.UUID
+
+class RedActivaRepository(
+    private val db: FirebaseFirestore,
+    private val auth: FirebaseAuth = Firebase.auth
+) {
+    constructor(context: Context) : this(
+        FirebaseFirestore.getInstance(
+            context.applicationContext.getString(R.string.firestore_database_id)
+        )
+    )
+
+    private fun requireUserId(): String {
+        return auth.currentUser?.uid
+            ?: throw IllegalStateException("Debes iniciar sesión con Google para operar en Red Activa.")
+    }
+
+    private fun <T> Flow<T>.logFirestoreErrors(uid: String, operationType: OperationType, path: String): Flow<T> =
+        catch { error ->
+            val firestoreError = generateSequence(error) { it.cause }
+                .filterIsInstance<FirebaseFirestoreException>()
+                .firstOrNull()
+            if (firestoreError == null && error is CancellationException) throw error
+            val exceptionToLog = firestoreError ?: (error as? Exception)
+            if (exceptionToLog != null && auth.currentUser?.uid == uid) {
+                handleFirestoreError(exceptionToLog, operationType, path)
+            }
+            throw error
+        }
+
+    fun observeUserProfile(userId: String): Flow<UserProfile?> = flow {
+        val uid = requireUserId()
+        check(uid == userId) { "Sesión cambiada; lectura bloqueada." }
+        val path = "users/$userId"
+        emitAll(
+            db.collection("users").document(userId)
+                .snapshots()
+                .map { snapshot ->
+                    if (snapshot.exists()) {
+                        snapshot.toObject(UserProfile::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                    } else null
+                }
+                .logFirestoreErrors(uid, OperationType.GET, path)
+        )
+    }
+
+    fun observeBarrioStats(barrioId: String): Flow<BarrioStats?> = flow {
+        val uid = requireUserId()
+        val path = "barrios/$barrioId"
+        emitAll(
+            db.collection("barrios").document(barrioId)
+                .snapshots()
+                .map { snapshot ->
+                    if (snapshot.exists()) {
+                        snapshot.toObject(BarrioStats::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                    } else null
+                }
+                .logFirestoreErrors(uid, OperationType.GET, path)
+        )
+    }
+
+    fun observeBarrioAlerts(barrioId: String): Flow<List<PanicAlert>> = flow {
+        val uid = requireUserId()
+        val path = "alerts"
+        emitAll(
+            db.collection("alerts")
+                .whereEqualTo("barrioId", barrioId)
+                .snapshots()
+                .map { snapshot ->
+                    snapshot.toObjects(PanicAlert::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        .sortedByDescending { it.createdAt?.seconds ?: Long.MAX_VALUE }
+                }
+                .logFirestoreErrors(uid, OperationType.LIST, path)
+        )
+    }
+
+    fun observeAlertMessages(alertId: String, barrioId: String): Flow<List<AlertMessage>> = flow {
+        val uid = requireUserId()
+        val path = "alerts/$alertId/messages"
+        emitAll(
+            db.collection("alerts").document(alertId).collection("messages")
+                .whereEqualTo("barrioId", barrioId)
+                .snapshots()
+                .map { snapshot ->
+                    snapshot.toObjects(AlertMessage::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        .sortedBy { it.createdAt?.seconds ?: Long.MAX_VALUE }
+                }
+                .logFirestoreErrors(uid, OperationType.LIST, path)
+        )
+    }
+
+    fun observeBarrioReports(barrioId: String): Flow<List<IncidentReport>> = flow {
+        val uid = requireUserId()
+        val path = "reports"
+        emitAll(
+            db.collection("reports")
+                .whereEqualTo("barrioId", barrioId)
+                .snapshots()
+                .map { snapshot ->
+                    snapshot.toObjects(IncidentReport::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        .sortedByDescending { it.createdAt?.seconds ?: Long.MAX_VALUE }
+                }
+                .logFirestoreErrors(uid, OperationType.LIST, path)
+        )
+    }
+
+    fun observeWalkSessions(userId: String): Flow<List<WalkSession>> = flow {
+        val uid = requireUserId()
+        check(uid == userId) { "Sesión cambiada; lectura bloqueada." }
+        val path = "users/$userId/walk_sessions"
+        emitAll(
+            db.collection("users").document(userId).collection("walk_sessions")
+                .snapshots()
+                .map { snapshot ->
+                    snapshot.toObjects(WalkSession::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        .sortedByDescending { it.createdAt?.seconds ?: Long.MAX_VALUE }
+                }
+                .logFirestoreErrors(uid, OperationType.LIST, path)
+        )
+    }
+
+    fun observeCameraInquiries(userId: String): Flow<List<CameraInquiry>> = flow {
+        val uid = requireUserId()
+        check(uid == userId) { "Sesión cambiada; lectura bloqueada." }
+        val path = "camera_inquiries"
+        emitAll(
+            db.collection("camera_inquiries")
+                .whereEqualTo("userId", userId)
+                .snapshots()
+                .map { snapshot ->
+                    snapshot.toObjects(CameraInquiry::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        .sortedByDescending { it.createdAt?.seconds ?: Long.MAX_VALUE }
+                }
+                .logFirestoreErrors(uid, OperationType.LIST, path)
+        )
+    }
+
+    suspend fun registerNeighborProfile(
+        fullName: String,
+        phone: String,
+        municipality: String,
+        barrioId: String,
+        barrioName: String,
+        address: String,
+        latitude: Double,
+        longitude: Double,
+        invitedByCode: String,
+        trustedContactName: String,
+        trustedContactPhone: String
+    ): Result<Unit> {
+        var path = "users/${auth.currentUser?.uid ?: "unauthenticated"}"
+        return try {
+            val uid = requireUserId()
+            val cleanName = fullName.trim().take(60)
+            val cleanPhone = phone.trim().take(25)
+            val cleanMunicipality = municipality.trim().take(60)
+            val cleanBarrioName = barrioName.trim().take(60)
+            val cleanAddress = address.trim().take(120)
+
+            require(cleanName.length >= 2) { "Ingresá tu nombre completo (mín. 2 caracteres)." }
+            require(cleanPhone.length >= 6) { "Ingresá un teléfono válido (mín. 6 dígitos)." }
+            require(cleanMunicipality.length >= 2) { "Seleccioná un municipio." }
+            require(cleanBarrioName.length >= 2) { "Seleccioná o escribí tu barrio." }
+            require(cleanAddress.length >= 4) { "Ingresá tu dirección completa." }
+
+            val ownInviteCode = ("RA-" + uid.take(4).uppercase() + (10..99).random()).take(16)
+            val userRef = db.collection("users").document(uid)
+            path = userRef.path
+            val existingUser = userRef.get().await()
+
+            val payload = mutableMapOf<String, Any?>(
+                "userId" to uid,
+                "fullName" to cleanName,
+                "phone" to cleanPhone,
+                "municipality" to cleanMunicipality,
+                "barrioId" to barrioId,
+                "barrioName" to cleanBarrioName,
+                "address" to cleanAddress,
+                "latitude" to latitude,
+                "longitude" to longitude,
+                "planTier" to PlanTier.FREE.name,
+                "inviteCode" to ownInviteCode,
+                "invitedNeighborsCount" to 0L,
+                "createdAt" to FieldValue.serverTimestamp(),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            if (invitedByCode.trim().isNotEmpty()) {
+                payload["invitedByCode"] = invitedByCode.trim().uppercase().take(16)
+            }
+            if (trustedContactName.trim().isNotEmpty()) {
+                payload["trustedContactName"] = trustedContactName.trim().take(60)
+            }
+            if (trustedContactPhone.trim().isNotEmpty()) {
+                payload["trustedContactPhone"] = trustedContactPhone.trim().take(25)
+            }
+
+            if (!existingUser.exists()) {
+                userRef.set(payload.filterValues { it != null }).await()
+
+                val barrioRef = db.collection("barrios").document(barrioId)
+                path = barrioRef.path
+                val barrioSnap = barrioRef.get().await()
+                if (barrioSnap.exists()) {
+                    barrioRef.update(
+                        mapOf(
+                            "registeredCount" to FieldValue.increment(1L),
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    ).await()
+                } else {
+                    barrioRef.set(
+                        mapOf(
+                            "barrioId" to barrioId,
+                            "name" to cleanBarrioName,
+                            "municipality" to cleanMunicipality,
+                            "centerLat" to latitude,
+                            "centerLng" to longitude,
+                            "registeredCount" to 1L,
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    ).await()
+                }
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updateTrustedContact(name: String, phone: String): Result<Unit> {
+        var path = "users/${auth.currentUser?.uid ?: "unauthenticated"}"
+        return try {
+            val uid = requireUserId()
+            val cleanName = name.trim().take(60)
+            val cleanPhone = phone.trim().take(25)
+            require(cleanName.length >= 2 && cleanPhone.length >= 6) {
+                "Completá nombre y teléfono del contacto familiar."
+            }
+            val ref = db.collection("users").document(uid)
+            path = ref.path
+            ref.update(
+                mapOf(
+                    "trustedContactName" to cleanName,
+                    "trustedContactPhone" to cleanPhone,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updatePlanTier(targetTier: PlanTier): Result<Unit> {
+        var path = "users/${auth.currentUser?.uid ?: "unauthenticated"}"
+        return try {
+            val uid = requireUserId()
+            val ref = db.collection("users").document(uid)
+            path = ref.path
+            ref.update(
+                mapOf(
+                    "planTier" to targetTier.name,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun submitPlusRequest(
+        profile: UserProfile,
+        transferReference: String,
+        activateTrialNow: Boolean
+    ): Result<Unit> {
+        var path = "plus_requests"
+        return try {
+            val uid = requireUserId()
+            val refText = transferReference.trim().take(80).ifBlank { "PRUEBA-7-DIAS" }
+            require(refText.length >= 2) { "Ingresá un comprobante o referencia." }
+            val docId = "plus_${UUID.randomUUID().toString().replace("-", "").take(16)}"
+            val docRef = db.collection("plus_requests").document(docId)
+            path = docRef.path
+            docRef.set(
+                mapOf(
+                    "userId" to uid,
+                    "fullName" to profile.fullName.take(60),
+                    "barrioId" to profile.barrioId,
+                    "transferReference" to refText,
+                    "amountArs" to 5000L,
+                    "status" to if (activateTrialNow) "TRIAL_ACTIVE" else "PENDING",
+                    "createdAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+
+            if (activateTrialNow) {
+                updatePlanTier(PlanTier.PLUS).getOrThrow()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun triggerPanicAlert(
+        profile: UserProfile,
+        emergencyType: EmergencyType,
+        silentMode: Boolean,
+        latitude: Double,
+        longitude: Double
+    ): Result<String> {
+        var path = "alerts"
+        return try {
+            val uid = requireUserId()
+            val alertId = "alert_${UUID.randomUUID().toString().replace("-", "").take(16)}"
+            val docRef = db.collection("alerts").document(alertId)
+            path = docRef.path
+            docRef.set(
+                mapOf(
+                    "userId" to uid,
+                    "senderName" to profile.fullName.take(60),
+                    "senderAddress" to profile.address.take(120),
+                    "barrioId" to profile.barrioId,
+                    "barrioName" to profile.barrioName.take(60),
+                    "municipality" to profile.municipality.take(60),
+                    "emergencyType" to emergencyType.name,
+                    "latitude" to latitude,
+                    "longitude" to longitude,
+                    "status" to "ACTIVE",
+                    "responderCount" to 0L,
+                    "silentMode" to silentMode,
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(alertId)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun markCalled911(alertId: String, callerName: String): Result<Unit> {
+        val path = "alerts/$alertId"
+        return try {
+            val uid = requireUserId()
+            require(alertId.isNotBlank())
+            db.collection("alerts").document(alertId).update(
+                mapOf(
+                    "callerUid" to uid,
+                    "callerName" to callerName.trim().take(60),
+                    "responderCount" to FieldValue.increment(1L),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun resolveAlert(alertId: String): Result<Unit> {
+        val path = "alerts/$alertId"
+        return try {
+            requireUserId()
+            require(alertId.isNotBlank())
+            db.collection("alerts").document(alertId).update(
+                mapOf(
+                    "status" to "RESOLVED",
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun sendAlertMessage(
+        alertId: String,
+        barrioId: String,
+        authorName: String,
+        text: String,
+        quickAction: Boolean
+    ): Result<Unit> {
+        var path = "alerts/$alertId/messages"
+        return try {
+            val uid = requireUserId()
+            val cleanText = text.trim().take(CHAT_MAX_CHARS)
+            require(cleanText.isNotEmpty()) { "Escribí un mensaje breve." }
+            val msgId = "msg_${UUID.randomUUID().toString().replace("-", "").take(16)}"
+            val ref = db.collection("alerts").document(alertId).collection("messages").document(msgId)
+            path = ref.path
+            ref.set(
+                mapOf(
+                    "userId" to uid,
+                    "authorName" to authorName.trim().take(60),
+                    "text" to cleanText,
+                    "quickAction" to quickAction,
+                    "barrioId" to barrioId,
+                    "createdAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun submitReport(
+        profile: UserProfile,
+        category: ReportCategory,
+        locationLabel: String,
+        description: String,
+        latitude: Double,
+        longitude: Double,
+        photoData: String?
+    ): Result<Unit> {
+        var path = "reports"
+        return try {
+            val uid = requireUserId()
+            val cleanLoc = locationLabel.trim().take(100)
+            val cleanDesc = description.trim().take(220)
+            require(cleanLoc.length >= 3) { "Indicá la esquina o altura aproximada (mín. 3 caracteres)." }
+            require(cleanDesc.length >= 4) { "Describí brevemente lo ocurrido (mín. 4 caracteres)." }
+
+            val reportId = "rep_${UUID.randomUUID().toString().replace("-", "").take(16)}"
+            val ref = db.collection("reports").document(reportId)
+            path = ref.path
+            val payload = mutableMapOf<String, Any?>(
+                "userId" to uid,
+                "authorName" to profile.fullName.take(60),
+                "barrioId" to profile.barrioId,
+                "barrioName" to profile.barrioName.take(60),
+                "municipality" to profile.municipality.take(60),
+                "category" to category.name,
+                "locationLabel" to cleanLoc,
+                "description" to cleanDesc,
+                "latitude" to latitude,
+                "longitude" to longitude,
+                "confirmCount" to 1L,
+                "confirmedByUids" to listOf(uid),
+                "status" to "OPEN",
+                "createdAt" to FieldValue.serverTimestamp(),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            if (!photoData.isNullOrBlank() && photoData.length <= 180_000) {
+                payload["photoData"] = photoData
+            }
+            ref.set(payload.filterValues { it != null }).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun confirmReport(reportId: String): Result<Unit> {
+        val path = "reports/$reportId"
+        return try {
+            val uid = requireUserId()
+            db.collection("reports").document(reportId).update(
+                mapOf(
+                    "confirmCount" to FieldValue.increment(1L),
+                    "confirmedByUids" to FieldValue.arrayUnion(uid),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun resolveReport(reportId: String): Result<Unit> {
+        val path = "reports/$reportId"
+        return try {
+            requireUserId()
+            db.collection("reports").document(reportId).update(
+                mapOf(
+                    "status" to "RESOLVED",
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun startWalkSession(
+        destinationLabel: String,
+        durationMinutes: Long,
+        notifyTargetName: String
+    ): Result<String> {
+        var path = "users/${auth.currentUser?.uid ?: "unauthenticated"}/walk_sessions"
+        return try {
+            val uid = requireUserId()
+            val cleanDest = destinationLabel.trim().take(80)
+            val cleanNotify = notifyTargetName.trim().take(60).ifBlank { "Contacto de confianza" }
+            require(cleanDest.length >= 2) { "Indicá el origen o trayecto." }
+            require(durationMinutes in 5L..120L) { "Elegí un tiempo entre 5 y 120 minutos." }
+
+            val sessionId = "walk_${UUID.randomUUID().toString().replace("-", "").take(16)}"
+            val ref = db.collection("users").document(uid).collection("walk_sessions").document(sessionId)
+            path = ref.path
+            ref.set(
+                mapOf(
+                    "userId" to uid,
+                    "destinationLabel" to cleanDest,
+                    "durationMinutes" to durationMinutes,
+                    "status" to "ACTIVE",
+                    "notifyTargetName" to cleanNotify,
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(sessionId)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updateWalkSessionStatus(sessionId: String, status: String): Result<Unit> {
+        val uidOrPlaceholder = auth.currentUser?.uid ?: "unauthenticated"
+        val path = "users/$uidOrPlaceholder/walk_sessions/$sessionId"
+        return try {
+            val uid = requireUserId()
+            require(status == "ARRIVED" || status == "OVERDUE")
+            db.collection("users").document(uid).collection("walk_sessions").document(sessionId)
+                .update(
+                    mapOf(
+                        "status" to status,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun submitCameraInquiry(
+        profile: UserProfile,
+        propertyType: String,
+        notes: String
+    ): Result<Unit> {
+        var path = "camera_inquiries"
+        return try {
+            val uid = requireUserId()
+            val inquiryId = "cam_${UUID.randomUUID().toString().replace("-", "").take(16)}"
+            val ref = db.collection("camera_inquiries").document(inquiryId)
+            path = ref.path
+            ref.set(
+                mapOf(
+                    "userId" to uid,
+                    "fullName" to profile.fullName.take(60),
+                    "phone" to profile.phone.take(25),
+                    "municipality" to profile.municipality.take(60),
+                    "barrioName" to profile.barrioName.take(60),
+                    "propertyType" to propertyType,
+                    "notes" to notes.trim().take(300),
+                    "status" to "PENDING",
+                    "createdAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+}

@@ -1,0 +1,367 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidTimestamp(ts) {
+      return ts is timestamp && ts <= request.time;
+    }
+
+    function isValidUserProfile(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.fullName is string && data.fullName.size() >= 2 && data.fullName.size() <= 60 &&
+             data.phone is string && data.phone.size() >= 6 && data.phone.size() <= 25 &&
+             data.municipality is string && data.municipality.size() >= 2 && data.municipality.size() <= 60 &&
+             isValidId(data.barrioId) && data.barrioId.size() >= 2 && data.barrioId.size() <= 64 &&
+             data.barrioName is string && data.barrioName.size() >= 2 && data.barrioName.size() <= 60 &&
+             data.address is string && data.address.size() >= 4 && data.address.size() <= 120 &&
+             data.latitude is number && data.latitude >= -90 && data.latitude <= 90 &&
+             data.longitude is number && data.longitude >= -180 && data.longitude <= 180 &&
+             data.planTier in ['FREE', 'PLUS'] &&
+             data.inviteCode is string && data.inviteCode.size() >= 4 && data.inviteCode.size() <= 16 &&
+             (!('invitedByCode' in data) || (data.invitedByCode is string && data.invitedByCode.size() <= 16)) &&
+             data.invitedNeighborsCount is int && data.invitedNeighborsCount >= 0 && data.invitedNeighborsCount <= 500 &&
+             (!('trustedContactName' in data) || (data.trustedContactName is string && data.trustedContactName.size() <= 60)) &&
+             (!('trustedContactPhone' in data) || (data.trustedContactPhone is string && data.trustedContactPhone.size() <= 25)) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidBarrio(data) {
+      return isValidId(data.barrioId) && data.barrioId.size() >= 2 && data.barrioId.size() <= 64 &&
+             data.name is string && data.name.size() >= 2 && data.name.size() <= 60 &&
+             data.municipality is string && data.municipality.size() >= 2 && data.municipality.size() <= 60 &&
+             data.centerLat is number && data.centerLat >= -90 && data.centerLat <= 90 &&
+             data.centerLng is number && data.centerLng >= -180 && data.centerLng <= 180 &&
+             data.registeredCount is int && data.registeredCount >= 0 && data.registeredCount <= 1000000 &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidAlert(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.senderName is string && data.senderName.size() >= 2 && data.senderName.size() <= 60 &&
+             data.senderAddress is string && data.senderAddress.size() >= 4 && data.senderAddress.size() <= 120 &&
+             isValidId(data.barrioId) && data.barrioId.size() >= 2 && data.barrioId.size() <= 64 &&
+             data.barrioName is string && data.barrioName.size() >= 2 && data.barrioName.size() <= 60 &&
+             data.municipality is string && data.municipality.size() >= 2 && data.municipality.size() <= 60 &&
+             data.emergencyType in ['SECURITY', 'FIRE', 'MEDICAL'] &&
+             data.latitude is number && data.latitude >= -90 && data.latitude <= 90 &&
+             data.longitude is number && data.longitude >= -180 && data.longitude <= 180 &&
+             data.status in ['ACTIVE', 'RESOLVED'] &&
+             (!('callerUid' in data) || (data.callerUid is string && data.callerUid.size() <= 128)) &&
+             (!('callerName' in data) || (data.callerName is string && data.callerName.size() <= 60)) &&
+             data.responderCount is int && data.responderCount >= 0 && data.responderCount <= 10000 &&
+             data.silentMode is bool &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidAlertMessage(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.authorName is string && data.authorName.size() >= 2 && data.authorName.size() <= 60 &&
+             data.text is string && data.text.size() >= 1 && data.text.size() <= 120 &&
+             data.quickAction is bool &&
+             isValidId(data.barrioId) && data.barrioId.size() >= 2 && data.barrioId.size() <= 64 &&
+             isValidTimestamp(data.createdAt);
+    }
+
+    function isValidReport(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.authorName is string && data.authorName.size() >= 2 && data.authorName.size() <= 60 &&
+             isValidId(data.barrioId) && data.barrioId.size() >= 2 && data.barrioId.size() <= 64 &&
+             data.barrioName is string && data.barrioName.size() >= 2 && data.barrioName.size() <= 60 &&
+             data.municipality is string && data.municipality.size() >= 2 && data.municipality.size() <= 60 &&
+             data.category in ['SUSPICIOUS', 'THEFT', 'OUTAGE', 'HAZARD'] &&
+             data.locationLabel is string && data.locationLabel.size() >= 3 && data.locationLabel.size() <= 100 &&
+             data.description is string && data.description.size() >= 4 && data.description.size() <= 220 &&
+             data.latitude is number && data.latitude >= -90 && data.latitude <= 90 &&
+             data.longitude is number && data.longitude >= -180 && data.longitude <= 180 &&
+             (!('photoData' in data) || (data.photoData is string && data.photoData.size() <= 180000)) &&
+             data.confirmCount is int && data.confirmCount >= 0 && data.confirmCount <= 10000 &&
+             data.confirmedByUids is list && data.confirmedByUids.size() <= 200 &&
+             (data.confirmedByUids.size() == 0 || data.confirmedByUids[0] is string) &&
+             data.status in ['OPEN', 'RESOLVED'] &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidWalkSession(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.destinationLabel is string && data.destinationLabel.size() >= 2 && data.destinationLabel.size() <= 80 &&
+             data.durationMinutes is int && data.durationMinutes >= 5 && data.durationMinutes <= 120 &&
+             data.status in ['ACTIVE', 'ARRIVED', 'OVERDUE'] &&
+             data.notifyTargetName is string && data.notifyTargetName.size() >= 2 && data.notifyTargetName.size() <= 60 &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidCameraInquiry(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.fullName is string && data.fullName.size() >= 2 && data.fullName.size() <= 60 &&
+             data.phone is string && data.phone.size() >= 6 && data.phone.size() <= 25 &&
+             data.municipality is string && data.municipality.size() >= 2 && data.municipality.size() <= 60 &&
+             data.barrioName is string && data.barrioName.size() >= 2 && data.barrioName.size() <= 60 &&
+             data.propertyType in ['CASA', 'COMERCIO', 'CUADRA'] &&
+             data.notes is string && data.notes.size() <= 300 &&
+             data.status == 'PENDING' &&
+             isValidTimestamp(data.createdAt);
+    }
+
+    function isValidPlusRequest(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.fullName is string && data.fullName.size() >= 2 && data.fullName.size() <= 60 &&
+             isValidId(data.barrioId) && data.barrioId.size() >= 2 && data.barrioId.size() <= 64 &&
+             data.transferReference is string && data.transferReference.size() >= 2 && data.transferReference.size() <= 80 &&
+             data.amountArs is int && data.amountArs == 5000 &&
+             data.status in ['PENDING', 'TRIAL_ACTIVE'] &&
+             isValidTimestamp(data.createdAt);
+    }
+
+    match /users/{userId} {
+      allow get, list: if isSignedIn() && request.auth.uid == userId;
+
+      allow create: if isSignedIn() &&
+                       request.auth.uid == userId &&
+                       isValidId(userId) &&
+                       incoming().userId == request.auth.uid &&
+                       incoming().keys().hasAll([
+                         'userId', 'fullName', 'phone', 'municipality', 'barrioId',
+                         'barrioName', 'address', 'latitude', 'longitude', 'planTier',
+                         'inviteCode', 'invitedNeighborsCount', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'fullName', 'phone', 'municipality', 'barrioId',
+                         'barrioName', 'address', 'latitude', 'longitude', 'planTier',
+                         'inviteCode', 'invitedByCode', 'invitedNeighborsCount',
+                         'trustedContactName', 'trustedContactPhone', 'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidUserProfile(incoming());
+
+      allow update: if isSignedIn() &&
+                       request.auth.uid == userId &&
+                       isValidId(userId) &&
+                       isValidUserProfile(incoming()) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'fullName', 'phone', 'municipality', 'barrioId', 'barrioName',
+                         'address', 'latitude', 'longitude', 'planTier',
+                         'invitedNeighborsCount', 'trustedContactName', 'trustedContactPhone',
+                         'updatedAt'
+                       ]);
+
+      allow delete: if isSignedIn() && request.auth.uid == userId;
+
+      match /walk_sessions/{sessionId} {
+        allow get, list: if isSignedIn() && request.auth.uid == userId;
+
+        allow create: if isSignedIn() &&
+                         request.auth.uid == userId &&
+                         isValidId(sessionId) &&
+                         incoming().userId == userId &&
+                         incoming().status == 'ACTIVE' &&
+                         incoming().keys().hasAll([
+                           'userId', 'destinationLabel', 'durationMinutes', 'status',
+                           'notifyTargetName', 'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'userId', 'destinationLabel', 'durationMinutes', 'status',
+                           'notifyTargetName', 'createdAt', 'updatedAt'
+                         ]) &&
+                         isValidWalkSession(incoming());
+
+        allow update: if isSignedIn() &&
+                         request.auth.uid == userId &&
+                         isValidId(sessionId) &&
+                         isValidWalkSession(incoming()) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         existing().status == 'ACTIVE' &&
+                         incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']);
+
+        allow delete: if isSignedIn() && request.auth.uid == userId;
+      }
+    }
+
+    match /barrios/{barrioId} {
+      allow get, list: if isSignedIn() && resource.data.barrioId is string;
+
+      allow create: if isSignedIn() &&
+                       isValidId(barrioId) &&
+                       incoming().barrioId == barrioId &&
+                       incoming().keys().hasAll([
+                         'barrioId', 'name', 'municipality', 'centerLat', 'centerLng',
+                         'registeredCount', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'barrioId', 'name', 'municipality', 'centerLat', 'centerLng',
+                         'registeredCount', 'updatedAt'
+                       ]) &&
+                       isValidBarrio(incoming());
+
+      allow update: if isSignedIn() &&
+                       isValidId(barrioId) &&
+                       isValidBarrio(incoming()) &&
+                       incoming().barrioId == existing().barrioId &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['registeredCount', 'updatedAt']) &&
+                       incoming().registeredCount >= existing().registeredCount &&
+                       incoming().registeredCount <= existing().registeredCount + 1;
+
+      allow delete: if false;
+    }
+
+    match /alerts/{alertId} {
+      allow get, list: if isSignedIn() && resource.data.barrioId is string;
+
+      allow create: if isSignedIn() &&
+                       isValidId(alertId) &&
+                       incoming().userId == request.auth.uid &&
+                       incoming().status == 'ACTIVE' &&
+                       incoming().keys().hasAll([
+                         'userId', 'senderName', 'senderAddress', 'barrioId', 'barrioName',
+                         'municipality', 'emergencyType', 'latitude', 'longitude', 'status',
+                         'responderCount', 'silentMode', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'senderName', 'senderAddress', 'barrioId', 'barrioName',
+                         'municipality', 'emergencyType', 'latitude', 'longitude', 'status',
+                         'callerUid', 'callerName', 'responderCount', 'silentMode',
+                         'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidAlert(incoming());
+
+      allow update: if isSignedIn() &&
+                       isValidId(alertId) &&
+                       isValidAlert(incoming()) &&
+                       incoming().userId == existing().userId &&
+                       incoming().barrioId == existing().barrioId &&
+                       incoming().createdAt == existing().createdAt &&
+                       existing().status == 'ACTIVE' &&
+                       (
+                         (existing().userId == request.auth.uid &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])) ||
+                         (incoming().status == existing().status &&
+                          incoming().diff(existing()).affectedKeys().hasOnly([
+                            'callerUid', 'callerName', 'responderCount', 'updatedAt'
+                          ]))
+                       );
+
+      allow delete: if isSignedIn() && resource.data.userId == request.auth.uid;
+
+      match /messages/{messageId} {
+        allow get, list: if isSignedIn() && resource.data.barrioId is string;
+
+        allow create: if isSignedIn() &&
+                         isValidId(alertId) &&
+                         isValidId(messageId) &&
+                         exists(/databases/$(database)/documents/alerts/$(alertId)) &&
+                         incoming().userId == request.auth.uid &&
+                         incoming().keys().hasAll([
+                           'userId', 'authorName', 'text', 'quickAction', 'barrioId', 'createdAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'userId', 'authorName', 'text', 'quickAction', 'barrioId', 'createdAt'
+                         ]) &&
+                         isValidAlertMessage(incoming());
+
+        allow update, delete: if false;
+      }
+    }
+
+    match /reports/{reportId} {
+      allow get, list: if isSignedIn() && resource.data.barrioId is string;
+
+      allow create: if isSignedIn() &&
+                       isValidId(reportId) &&
+                       incoming().userId == request.auth.uid &&
+                       incoming().status == 'OPEN' &&
+                       incoming().keys().hasAll([
+                         'userId', 'authorName', 'barrioId', 'barrioName', 'municipality',
+                         'category', 'locationLabel', 'description', 'latitude', 'longitude',
+                         'confirmCount', 'confirmedByUids', 'status', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'authorName', 'barrioId', 'barrioName', 'municipality',
+                         'category', 'locationLabel', 'description', 'latitude', 'longitude',
+                         'photoData', 'confirmCount', 'confirmedByUids', 'status',
+                         'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidReport(incoming());
+
+      allow update: if isSignedIn() &&
+                       isValidId(reportId) &&
+                       isValidReport(incoming()) &&
+                       incoming().userId == existing().userId &&
+                       incoming().barrioId == existing().barrioId &&
+                       incoming().createdAt == existing().createdAt &&
+                       existing().status == 'OPEN' &&
+                       (
+                         (existing().userId == request.auth.uid &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])) ||
+                         (incoming().diff(existing()).affectedKeys().hasOnly([
+                           'confirmCount', 'confirmedByUids', 'status', 'updatedAt'
+                         ]))
+                       );
+
+      allow delete: if isSignedIn() && resource.data.userId == request.auth.uid;
+    }
+
+    match /camera_inquiries/{inquiryId} {
+      allow get, list: if isSignedIn() && resource.data.userId == request.auth.uid;
+
+      allow create: if isSignedIn() &&
+                       isValidId(inquiryId) &&
+                       incoming().userId == request.auth.uid &&
+                       incoming().status == 'PENDING' &&
+                       incoming().keys().hasAll([
+                         'userId', 'fullName', 'phone', 'municipality', 'barrioName',
+                         'propertyType', 'notes', 'status', 'createdAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'fullName', 'phone', 'municipality', 'barrioName',
+                         'propertyType', 'notes', 'status', 'createdAt'
+                       ]) &&
+                       isValidCameraInquiry(incoming());
+
+      allow update, delete: if isSignedIn() && resource.data.userId == request.auth.uid;
+    }
+
+    match /plus_requests/{requestId} {
+      allow get, list: if isSignedIn() && resource.data.userId == request.auth.uid;
+
+      allow create: if isSignedIn() &&
+                       isValidId(requestId) &&
+                       incoming().userId == request.auth.uid &&
+                       incoming().keys().hasAll([
+                         'userId', 'fullName', 'barrioId', 'transferReference',
+                         'amountArs', 'status', 'createdAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'fullName', 'barrioId', 'transferReference',
+                         'amountArs', 'status', 'createdAt'
+                       ]) &&
+                       isValidPlusRequest(incoming());
+
+      allow update, delete: if isSignedIn() && resource.data.userId == request.auth.uid;
+    }
+  }
+}

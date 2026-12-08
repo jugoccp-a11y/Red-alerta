@@ -1,0 +1,391 @@
+package com.example.ui.screens
+
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Logout
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.GroupAdd
+import androidx.compose.material.icons.filled.NotificationsActive
+import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.Videocam
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import com.example.R
+import com.example.data.BarrioStats
+import com.example.data.CameraInquiry
+import com.example.data.PlanTier
+import com.example.data.UserProfile
+import com.example.ui.theme.CautionAmber
+import com.example.ui.theme.CivicSky
+import com.example.ui.theme.NightCanvas
+import com.example.ui.theme.SafeEmerald
+import com.example.utils.EmergencyActions
+
+@Composable
+fun AccountNetworkScreen(
+    profile: UserProfile,
+    barrioStats: BarrioStats?,
+    cameraInquiries: List<CameraInquiry>,
+    isBusy: Boolean,
+    onActivatePlusTrial: (transferRef: String, activateTrialNow: Boolean) -> Unit,
+    onSwitchPlanPreview: (PlanTier) -> Unit,
+    onUpdateTrustedContact: (name: String, phone: String) -> Unit,
+    onSubmitCameraInquiry: (propertyType: String, notes: String) -> Unit,
+    onStartLocalSimulacro: () -> Unit,
+    onSignOut: () -> Unit
+) {
+    val context = LocalContext.current
+    var transferRef by remember { mutableStateOf("") }
+    var trustedName by remember(profile.trustedContactName) { mutableStateOf(profile.trustedContactName) }
+    var trustedPhone by remember(profile.trustedContactPhone) { mutableStateOf(profile.trustedContactPhone) }
+    var propertyType by remember { mutableStateOf("CASA") }
+    var cameraNotes by remember { mutableStateOf("") }
+
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        // 1. Perfil y Domicilio
+        item {
+            Card(
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                shape = RoundedCornerShape(18.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(18.dp))
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Filled.Person, contentDescription = null, tint = CivicSky)
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(profile.fullName, style = MaterialTheme.typography.titleLarge)
+                    }
+                    Text(
+                        text = "${profile.address} · ${profile.barrioName}, ${profile.municipality}",
+                        style = MaterialTheme.typography.bodyLarge
+                    )
+                    Text(
+                        text = "Tel: ${profile.phone} · Vecinos en ${profile.barrioName}: ${(barrioStats?.registeredCount ?: 1L)}",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+        }
+
+        // 2. Plan Freemium vs Plan Plus ($5.000 ARS/mes)
+        item {
+            val isPlus = profile.hasPlusAccess
+            Card(
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                shape = RoundedCornerShape(18.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .border(1.dp, if (isPlus) SafeEmerald else CautionAmber, RoundedCornerShape(18.dp))
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                imageVector = Icons.Filled.Star,
+                                contentDescription = null,
+                                tint = if (isPlus) SafeEmerald else CautionAmber
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = profile.tierEnum.label,
+                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
+                            )
+                        }
+                    }
+
+                    Text(
+                        text = "• Plan Vecino ($0): Recibís alertas a 5 cuadras, ves mapa semáforo y llamás rápido al 911/100/107.\n• Plan Plus ($5.000 ARS/mes): Botón de Pánico, Reportes con foto, Chat operativo, Volviendo a Casa y grupo familiar.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+
+                    if (!isPlus) {
+                        Button(
+                            onClick = { onActivatePlusTrial("PRUEBA-7-DIAS", true) },
+                            enabled = !isBusy,
+                            colors = ButtonDefaults.buttonColors(containerColor = SafeEmerald, contentColor = NightCanvas),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .testTag("activate_plus_trial_button")
+                        ) {
+                            Text("Activar prueba Plus gratis (7 días)")
+                        }
+
+                        Surface(
+                            color = MaterialTheme.colorScheme.surfaceVariant,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(
+                                    text = "Suscripción mensual: $5.000 ARS · Alias: redactiva.vecinal.mp",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = CivicSky
+                                )
+                                OutlinedTextField(
+                                    value = transferRef,
+                                    onValueChange = { transferRef = it },
+                                    label = { Text("N° de comprobante / referencia") },
+                                    singleLine = true,
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                                OutlinedButton(
+                                    onClick = {
+                                        if (transferRef.trim().length >= 2) {
+                                            onActivatePlusTrial(transferRef, false)
+                                            transferRef = ""
+                                        }
+                                    },
+                                    enabled = transferRef.trim().length >= 2 && !isBusy,
+                                    modifier = Modifier.fillMaxWidth().height(48.dp)
+                                ) {
+                                    Text("Informar pago $5.000 ARS")
+                                }
+                            }
+                        }
+                    } else {
+                        OutlinedButton(
+                            onClick = { onSwitchPlanPreview(PlanTier.FREE) },
+                            modifier = Modifier.fillMaxWidth().height(48.dp)
+                        ) {
+                            Text("Probar vista de Plan Vecino (Gratis)")
+                        }
+                    }
+                }
+            }
+        }
+
+        // 3. Invitar Vecinos de la Cuadra
+        item {
+            Card(
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                shape = RoundedCornerShape(18.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(18.dp))
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Filled.GroupAdd, contentDescription = null, tint = CivicSky)
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Invitá a tu cuadra", style = MaterialTheme.typography.titleMedium)
+                    }
+                    Text(
+                        text = "Tu código de invitación: ${profile.inviteCode}",
+                        style = MaterialTheme.typography.titleLarge,
+                        color = CivicSky
+                    )
+                    Button(
+                        onClick = {
+                            EmergencyActions.shareInviteCode(context, profile.inviteCode, profile.barrioName)
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("share_invite_button")
+                    ) {
+                        Icon(Icons.Filled.Share, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Compartir invitación por WhatsApp")
+                    }
+                }
+            }
+        }
+
+        // 4. Contacto familiar de confianza + Simulacro Local
+        item {
+            Card(
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                shape = RoundedCornerShape(18.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(18.dp))
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text("Contacto familiar y Simulacro", style = MaterialTheme.typography.titleMedium)
+                    OutlinedTextField(
+                        value = trustedName,
+                        onValueChange = { trustedName = it },
+                        label = { Text("Nombre del familiar") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = trustedPhone,
+                        onValueChange = { trustedPhone = it },
+                        label = { Text("Teléfono familiar") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedButton(
+                        onClick = { onUpdateTrustedContact(trustedName, trustedPhone) },
+                        enabled = trustedName.trim().length >= 2 && trustedPhone.trim().length >= 6,
+                        modifier = Modifier.fillMaxWidth().height(48.dp)
+                    ) {
+                        Text("Guardar contacto familiar")
+                    }
+                    OutlinedButton(
+                        onClick = onStartLocalSimulacro,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("account_simulacro_button")
+                    ) {
+                        Icon(Icons.Filled.NotificationsActive, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Probar Simulacro Local (sin avisar a nadie)")
+                    }
+                }
+            }
+        }
+
+        // 5. Sección Futura: La Reja Cam - Instalación de Cámaras
+        item {
+            Card(
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                shape = RoundedCornerShape(18.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .border(1.dp, CivicSky.copy(alpha = 0.5f), RoundedCornerShape(18.dp))
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Filled.Videocam, contentDescription = null, tint = CivicSky)
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = "${stringResource(R.string.la_reja_cam_brand)} · Instalación de Cámaras",
+                            style = MaterialTheme.typography.titleMedium
+                        )
+                    }
+                    Text(
+                        text = "¿Querés reforzar tu vivienda, comercio o cuadra con cámaras de seguridad? Dejanos tu consulta para presupuestar.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf("CASA" to "Casa", "COMERCIO" to "Comercio", "CUADRA" to "Cuadra").forEach { (key, label) ->
+                            FilterChip(
+                                selected = propertyType == key,
+                                onClick = { propertyType = key },
+                                label = { Text(label) }
+                            )
+                        }
+                    }
+                    OutlinedTextField(
+                        value = cameraNotes,
+                        onValueChange = { if (it.length <= 300) cameraNotes = it },
+                        label = { Text("Cantidad aprox. de cámaras o consulta") },
+                        maxLines = 3,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Button(
+                        onClick = {
+                            onSubmitCameraInquiry(propertyType, cameraNotes)
+                            cameraNotes = ""
+                        },
+                        enabled = !isBusy,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("camera_inquiry_submit_button")
+                    ) {
+                        Text("Solicitar presupuesto La Reja Cam")
+                    }
+                    if (cameraInquiries.isNotEmpty()) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Filled.CheckCircle, contentDescription = null, tint = SafeEmerald, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = "Tenés ${cameraInquiries.size} consulta(s) registrada(s).",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = SafeEmerald
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // 6. Cerrar sesión
+        item {
+            OutlinedButton(
+                onClick = onSignOut,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(50.dp)
+                    .testTag("sign_out_button")
+            ) {
+                Icon(Icons.AutoMirrored.Filled.Logout, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(modifier = Modifier.width(8.dp))
+                Text("Cerrar sesión")
+            }
+            Spacer(modifier = Modifier.height(16.dp))
+        }
+    }
+}

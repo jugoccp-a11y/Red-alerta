@@ -1,0 +1,431 @@
+package com.example.ui.screens
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.filled.Call
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.LocationOn
+import androidx.compose.material.icons.filled.Map
+import androidx.compose.material.icons.filled.NotificationsOff
+import androidx.compose.material3.AssistChip
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import com.example.R
+import com.example.data.AlertMessage
+import com.example.data.CHAT_MAX_CHARS
+import com.example.data.GeoUtils
+import com.example.data.PanicAlert
+import com.example.data.UserProfile
+import com.example.ui.theme.CautionAmber
+import com.example.ui.theme.CivicSky
+import com.example.ui.theme.NightCanvas
+import com.example.ui.theme.PanicCrimson
+import com.example.ui.theme.PanicCrimsonDark
+import com.example.ui.theme.SafeEmerald
+import com.example.utils.EmergencyActions
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun ActiveAlertScreen(
+    alert: PanicAlert,
+    profile: UserProfile,
+    messages: List<AlertMessage>,
+    cooldownSeconds: Int,
+    isSimulacro: Boolean,
+    onBack: () -> Unit,
+    onStopSiren: () -> Unit,
+    onMarkCalled911: () -> Unit,
+    onResolveAlert: () -> Unit,
+    onSendMessage: (text: String, quickAction: Boolean) -> Unit
+) {
+    val context = LocalContext.current
+    var chatInput by remember { mutableStateOf("") }
+
+    BackHandler(onBack = onBack)
+
+    val distMeters = GeoUtils.distanceMeters(
+        profile.latitude,
+        profile.longitude,
+        alert.latitude,
+        alert.longitude
+    )
+    val isCreator = alert.userId == profile.userId
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+            .windowInsetsPadding(WindowInsets.safeDrawing)
+    ) {
+        // Cabecera de emergencia de alto contraste
+        Surface(
+            color = if (isSimulacro) CautionAmber else PanicCrimsonDark,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(
+                modifier = Modifier.padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    IconButton(onClick = onBack, modifier = Modifier.size(48.dp)) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                            contentDescription = "Volver al mapa",
+                            tint = if (isSimulacro) NightCanvas else Color.White
+                        )
+                    }
+                    Text(
+                        text = if (isSimulacro) stringResource(R.string.simulacro_badge) else "EMERGENCIA ACTIVA · ${alert.typeEnum.label.uppercase()}",
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                        color = if (isSimulacro) NightCanvas else Color.White,
+                        modifier = Modifier.weight(1f)
+                    )
+                    IconButton(onClick = onStopSiren, modifier = Modifier.size(48.dp)) {
+                        Icon(
+                            imageVector = Icons.Filled.NotificationsOff,
+                            contentDescription = "Silenciar sirena local",
+                            tint = if (isSimulacro) NightCanvas else Color.White
+                        )
+                    }
+                }
+
+                // Nombre y Dirección exacta del vecino en peligro
+                Text(
+                    text = alert.senderName,
+                    style = MaterialTheme.typography.headlineMedium,
+                    color = if (isSimulacro) NightCanvas else Color.White
+                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                        imageVector = Icons.Filled.LocationOn,
+                        contentDescription = null,
+                        tint = if (isSimulacro) NightCanvas else Color.White,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text(
+                        text = "${alert.senderAddress} · ${alert.barrioName} (${GeoUtils.formatDistanceAndBlocks(distMeters)})",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = if (isSimulacro) NightCanvas else Color.White
+                    )
+                }
+            }
+        }
+
+        // Contenido principal con llamadas, coordinación y chat operativo
+        LazyColumn(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp),
+            contentPadding = PaddingValues(vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            item {
+                // Botones gigantes de llamada rápida 911 / 100 / 107
+                Text(
+                    text = "Llamada rápida (dictá la dirección de arriba):",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    EmergencyDialButton(
+                        label = "911\nPolicía",
+                        color = CivicSky,
+                        tag = "call_911_button",
+                        modifier = Modifier.weight(1f),
+                        onClick = { EmergencyActions.dialPhoneNumber(context, "911") }
+                    )
+                    EmergencyDialButton(
+                        label = "100\nBomberos",
+                        color = CautionAmber,
+                        tag = "call_100_button",
+                        modifier = Modifier.weight(1f),
+                        onClick = { EmergencyActions.dialPhoneNumber(context, "100") }
+                    )
+                    EmergencyDialButton(
+                        label = "107\nSAME",
+                        color = SafeEmerald,
+                        tag = "call_107_button",
+                        modifier = Modifier.weight(1f),
+                        onClick = { EmergencyActions.dialPhoneNumber(context, "107") }
+                    )
+                }
+            }
+
+            item {
+                // Coordinación para no saturar el 911
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(16.dp))
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        if (alert.callerName.isNotBlank()) {
+                            Surface(
+                                color = SafeEmerald.copy(alpha = 0.16f),
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(10.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(Icons.Filled.CheckCircle, contentDescription = null, tint = SafeEmerald)
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text(
+                                        text = "${alert.callerName} ya llamó al 911 · ${alert.responderCount} vecinos atentos",
+                                        style = MaterialTheme.typography.titleMedium,
+                                        color = SafeEmerald
+                                    )
+                                }
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Button(
+                                onClick = {
+                                    onMarkCalled911()
+                                    onSendMessage("Ya llamé al 911 con la dirección.", true)
+                                },
+                                colors = ButtonDefaults.buttonColors(containerColor = SafeEmerald, contentColor = NightCanvas),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
+                                    .testTag("mark_called_911_button")
+                            ) {
+                                Text("Ya llamé al 911", maxLines = 1)
+                            }
+
+                            OutlinedButton(
+                                onClick = {
+                                    EmergencyActions.openExternalMap(
+                                        context,
+                                        alert.latitude,
+                                        alert.longitude,
+                                        alert.senderAddress
+                                    )
+                                },
+                                modifier = Modifier.height(48.dp)
+                            ) {
+                                Icon(Icons.Filled.Map, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Ver ruta")
+                            }
+                        }
+
+                        if (isCreator || isSimulacro) {
+                            OutlinedButton(
+                                onClick = onResolveAlert,
+                                colors = ButtonDefaults.outlinedButtonColors(contentColor = SafeEmerald),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(48.dp)
+                                    .testTag("resolve_alert_button")
+                            ) {
+                                Text(if (isSimulacro) "Finalizar simulacro" else "Ya estoy a salvo · Cerrar alerta")
+                            }
+                        }
+                    }
+                }
+            }
+
+            item {
+                // Respuestas operativas en 1 toque
+                Text(
+                    text = "Chat operativo (sin chismes · máx. $CHAT_MAX_CHARS caract.):",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Spacer(modifier = Modifier.height(6.dp))
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    listOf(
+                        "Estoy atento desde casa",
+                        "Salgo a la vereda",
+                        "Veo patrullero llegando",
+                        "Falsa alarma"
+                    ).forEach { quick ->
+                        AssistChip(
+                            onClick = { onSendMessage(quick, true) },
+                            label = { Text(quick) }
+                        )
+                    }
+                }
+            }
+
+            items(messages, key = { it.id.ifBlank { "${it.userId}_${it.text}" } }) { msg ->
+                val isMine = msg.userId == profile.userId
+                Surface(
+                    color = if (msg.quickAction) {
+                        MaterialTheme.colorScheme.surfaceVariant
+                    } else if (isMine) {
+                        CivicSky.copy(alpha = 0.16f)
+                    } else {
+                        MaterialTheme.colorScheme.surface
+                    },
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(12.dp))
+                ) {
+                    Column(modifier = Modifier.padding(10.dp)) {
+                        Text(
+                            text = msg.authorName,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = CivicSky
+                        )
+                        Text(
+                            text = msg.text,
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+                }
+            }
+        }
+
+        // Caja de texto limitada a 120 caracteres + cooldown 45s
+        Surface(
+            color = MaterialTheme.colorScheme.surface,
+            tonalElevation = 4.dp,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(modifier = Modifier.padding(12.dp)) {
+                if (cooldownSeconds > 0) {
+                    Text(
+                        text = "Enfriamiento anti-charla activo: podés volver a escribir en ${cooldownSeconds}s (las respuestas rápidas siguen habilitadas).",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = CautionAmber,
+                        modifier = Modifier.padding(bottom = 6.dp)
+                    )
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedTextField(
+                        value = chatInput,
+                        onValueChange = { if (it.length <= CHAT_MAX_CHARS) chatInput = it },
+                        placeholder = { Text("Dato concreto (${chatInput.length}/$CHAT_MAX_CHARS)") },
+                        singleLine = true,
+                        enabled = cooldownSeconds == 0 && (profile.hasPlusAccess || isSimulacro),
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("operational_chat_input")
+                    )
+                    IconButton(
+                        onClick = {
+                            if (chatInput.isNotBlank()) {
+                                onSendMessage(chatInput, false)
+                                chatInput = ""
+                            }
+                        },
+                        enabled = chatInput.isNotBlank() && cooldownSeconds == 0 && (profile.hasPlusAccess || isSimulacro),
+                        modifier = Modifier
+                            .size(50.dp)
+                            .testTag("chat_send_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.Send,
+                            contentDescription = "Enviar dato breve",
+                            tint = CivicSky
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun EmergencyDialButton(
+    label: String,
+    color: Color,
+    tag: String,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    Button(
+        onClick = onClick,
+        colors = ButtonDefaults.buttonColors(containerColor = color, contentColor = NightCanvas),
+        shape = RoundedCornerShape(16.dp),
+        contentPadding = PaddingValues(vertical = 12.dp, horizontal = 6.dp),
+        modifier = modifier
+            .height(74.dp)
+            .testTag(tag)
+    ) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Icon(Icons.Filled.Call, contentDescription = null, modifier = Modifier.size(18.dp))
+            Spacer(modifier = Modifier.height(2.dp))
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
+            )
+        }
+    }
+}

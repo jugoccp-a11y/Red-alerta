@@ -1,0 +1,233 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Perfil privado del vecino registrado en Red Activa con su domicilio y plan.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "UID de Firebase Auth del usuario." },
+        "fullName": { "type": "string", "description": "Nombre y apellido del vecino." },
+        "phone": { "type": "string", "description": "Telefono de contacto." },
+        "municipality": { "type": "string", "description": "Municipio o partido de Buenos Aires." },
+        "barrioId": { "type": "string", "description": "Identificador normalizado del barrio." },
+        "barrioName": { "type": "string", "description": "Nombre legible del barrio." },
+        "address": { "type": "string", "description": "Direccion declarada por el vecino." },
+        "latitude": { "type": "number", "description": "Latitud del domicilio." },
+        "longitude": { "type": "number", "description": "Longitud del domicilio." },
+        "planTier": { "type": "string", "enum": ["FREE", "PLUS"] },
+        "inviteCode": { "type": "string", "description": "Codigo propio para invitar vecinos." },
+        "invitedByCode": { "type": "string", "description": "Codigo de invitacion ingresado al registrarse." },
+        "invitedNeighborsCount": { "type": "integer", "description": "Cantidad de vecinos invitados." },
+        "trustedContactName": { "type": "string", "description": "Nombre del contacto familiar de confianza." },
+        "trustedContactPhone": { "type": "string", "description": "Telefono del contacto familiar de confianza." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Escrito con FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Escrito con FieldValue.serverTimestamp()." }
+      },
+      "required": [
+        "userId",
+        "fullName",
+        "phone",
+        "municipality",
+        "barrioId",
+        "barrioName",
+        "address",
+        "latitude",
+        "longitude",
+        "planTier",
+        "inviteCode",
+        "invitedNeighborsCount",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "BarrioStats": {
+      "title": "BarrioStats",
+      "description": "Estadistica agregada sin PII del total de vecinos registrados por barrio.",
+      "type": "object",
+      "properties": {
+        "barrioId": { "type": "string" },
+        "name": { "type": "string" },
+        "municipality": { "type": "string" },
+        "centerLat": { "type": "number" },
+        "centerLng": { "type": "number" },
+        "registeredCount": { "type": "integer" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Escrito con FieldValue.serverTimestamp()." }
+      },
+      "required": ["barrioId", "name", "municipality", "centerLat", "centerLng", "registeredCount", "updatedAt"]
+    },
+    "PanicAlert": {
+      "title": "PanicAlert",
+      "description": "Alerta de panico en tiempo real emitida a 5 cuadras a la redonda.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "senderName": { "type": "string" },
+        "senderAddress": { "type": "string" },
+        "barrioId": { "type": "string" },
+        "barrioName": { "type": "string" },
+        "municipality": { "type": "string" },
+        "emergencyType": { "type": "string", "enum": ["SECURITY", "FIRE", "MEDICAL"] },
+        "latitude": { "type": "number" },
+        "longitude": { "type": "number" },
+        "status": { "type": "string", "enum": ["ACTIVE", "RESOLVED"] },
+        "callerUid": { "type": "string" },
+        "callerName": { "type": "string" },
+        "responderCount": { "type": "integer" },
+        "silentMode": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Escrito con FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Escrito con FieldValue.serverTimestamp()." }
+      },
+      "required": [
+        "userId",
+        "senderName",
+        "senderAddress",
+        "barrioId",
+        "barrioName",
+        "municipality",
+        "emergencyType",
+        "latitude",
+        "longitude",
+        "status",
+        "responderCount",
+        "silentMode",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "AlertMessage": {
+      "title": "AlertMessage",
+      "description": "Mensaje operativo breve dentro de una alerta activa (max 120 caracteres).",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "authorName": { "type": "string" },
+        "text": { "type": "string" },
+        "quickAction": { "type": "boolean" },
+        "barrioId": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Escrito con FieldValue.serverTimestamp()." }
+      },
+      "required": ["userId", "authorName", "text", "quickAction", "barrioId", "createdAt"]
+    },
+    "IncidentReport": {
+      "title": "IncidentReport",
+      "description": "Reporte vecinal preventivo con categoria, ubicacion aproximada y foto opcional.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "authorName": { "type": "string" },
+        "barrioId": { "type": "string" },
+        "barrioName": { "type": "string" },
+        "municipality": { "type": "string" },
+        "category": { "type": "string", "enum": ["SUSPICIOUS", "THEFT", "OUTAGE", "HAZARD"] },
+        "locationLabel": { "type": "string" },
+        "description": { "type": "string" },
+        "latitude": { "type": "number" },
+        "longitude": { "type": "number" },
+        "photoData": { "type": "string" },
+        "confirmCount": { "type": "integer" },
+        "confirmedByUids": { "type": "array" },
+        "status": { "type": "string", "enum": ["OPEN", "RESOLVED"] },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Escrito con FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Escrito con FieldValue.serverTimestamp()." }
+      },
+      "required": [
+        "userId",
+        "authorName",
+        "barrioId",
+        "barrioName",
+        "municipality",
+        "category",
+        "locationLabel",
+        "description",
+        "latitude",
+        "longitude",
+        "confirmCount",
+        "confirmedByUids",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "WalkSession": {
+      "title": "WalkSession",
+      "description": "Temporizador Volviendo a Casa para seguimiento de llegada segura.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "destinationLabel": { "type": "string" },
+        "durationMinutes": { "type": "integer" },
+        "status": { "type": "string", "enum": ["ACTIVE", "ARRIVED", "OVERDUE"] },
+        "notifyTargetName": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Escrito con FieldValue.serverTimestamp()." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Escrito con FieldValue.serverTimestamp()." }
+      },
+      "required": ["userId", "destinationLabel", "durationMinutes", "status", "notifyTargetName", "createdAt", "updatedAt"]
+    },
+    "CameraInquiry": {
+      "title": "CameraInquiry",
+      "description": "Solicitud de presupuesto para instalacion de camaras La Reja Cam.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "fullName": { "type": "string" },
+        "phone": { "type": "string" },
+        "municipality": { "type": "string" },
+        "barrioName": { "type": "string" },
+        "propertyType": { "type": "string", "enum": ["CASA", "COMERCIO", "CUADRA"] },
+        "notes": { "type": "string" },
+        "status": { "type": "string", "enum": ["PENDING"] },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Escrito con FieldValue.serverTimestamp()." }
+      },
+      "required": ["userId", "fullName", "phone", "municipality", "barrioName", "propertyType", "notes", "status", "createdAt"]
+    },
+    "PlusRequest": {
+      "title": "PlusRequest",
+      "description": "Solicitud de alta o activacion del Plan Plus ($5.000 ARS/mes).",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "fullName": { "type": "string" },
+        "barrioId": { "type": "string" },
+        "transferReference": { "type": "string" },
+        "amountArs": { "type": "integer" },
+        "status": { "type": "string", "enum": ["PENDING", "TRIAL_ACTIVE"] },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Escrito con FieldValue.serverTimestamp()." }
+      },
+      "required": ["userId", "fullName", "barrioId", "transferReference", "amountArs", "status", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Perfil privado de cada vecino propietario de la cuenta."
+    },
+    "/barrios/{barrioId}": {
+      "schema": { "$ref": "#/entities/BarrioStats" },
+      "description": "Contadores de vecinos registrados por barrio sin datos personales."
+    },
+    "/alerts/{alertId}": {
+      "schema": { "$ref": "#/entities/PanicAlert" },
+      "description": "Alertas de panico geolocalizadas dentro del barrio."
+    },
+    "/alerts/{alertId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/AlertMessage" },
+      "description": "Mensajes operativos breves asociados a una alerta activa."
+    },
+    "/reports/{reportId}": {
+      "schema": { "$ref": "#/entities/IncidentReport" },
+      "description": "Reportes preventivos del barrio para el mapa semaforo y feed."
+    },
+    "/users/{userId}/walk_sessions/{sessionId}": {
+      "schema": { "$ref": "#/entities/WalkSession" },
+      "description": "Sesiones de acompanamiento Volviendo a Casa por usuario."
+    },
+    "/camera_inquiries/{inquiryId}": {
+      "schema": { "$ref": "#/entities/CameraInquiry" },
+      "description": "Consultas de presupuesto para instalacion de camaras La Reja Cam."
+    },
+    "/plus_requests/{requestId}": {
+      "schema": { "$ref": "#/entities/PlusRequest" },
+      "description": "Solicitudes de activacion Plan Plus $5.000 ARS/mes."
+    }
+  }
+}
