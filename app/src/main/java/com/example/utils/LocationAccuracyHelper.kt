@@ -1,0 +1,175 @@
+package com.example.utils
+
+import android.Manifest
+import android.annotation.SuppressLint
+import android.content.Context
+import android.content.pm.PackageManager
+import android.location.Geocoder
+import android.location.Location
+import android.os.Build
+import android.os.Looper
+import androidx.core.content.ContextCompat
+import com.google.android.gms.location.Granularity
+import com.google.android.gms.location.LocationCallback
+import com.google.android.gms.location.LocationRequest
+import com.google.android.gms.location.LocationResult
+import com.google.android.gms.location.LocationServices
+import com.google.android.gms.location.Priority
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.tasks.await
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import java.util.Locale
+import kotlin.coroutines.resume
+
+data class GpsFixResult(
+    val latitude: Double,
+    val longitude: Double,
+    val accuracyMeters: Float,
+    val addressLabel: String? = null
+)
+
+object LocationAccuracyHelper {
+
+    fun hasFineOrCoarsePermission(context: Context): Boolean {
+        val fine = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+        val coarse = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
+        return fine || coarse
+    }
+
+    /**
+     * Escucha lecturas reales de alta precisión hasta lograr <= 25 m de error
+     * (evita quedarse con una lectura vieja de Wi-Fi/antena corrida 2 cuadras).
+     */
+    @SuppressLint("MissingPermission")
+    suspend fun fetchBestGpsFix(
+        context: Context,
+        maxWaitMillis: Long = 6_000L,
+        desiredAccuracyMeters: Float = 25f
+    ): GpsFixResult? {
+        if (!hasFineOrCoarsePermission(context)) return null
+        val client = LocationServices.getFusedLocationProviderClient(context)
+
+        var bestLocation: Location? = runCatching { client.lastLocation.await() }.getOrNull()
+            ?.takeIf { it.accuracy <= 65f && (System.currentTimeMillis() - it.time) < 25_000L }
+
+        val freshBest = withTimeoutOrNull(maxWaitMillis) {
+            suspendCancellableCoroutine<Location?> { continuation ->
+                val request = LocationRequest.Builder(Priority.PRIORITY_HIGH_ACCURACY, 700L)
+                    .setGranularity(Granularity.GRANULARITY_FINE)
+                    .setMinUpdateIntervalMillis(400L)
+                    .setMinUpdateDistanceMeters(0f)
+                    .setMaxUpdates(10)
+                    .build()
+
+                var localBest: Location? = bestLocation
+                var resumed = false
+
+                val callback = object : LocationCallback() {
+                    override fun onLocationResult(result: LocationResult) {
+                        for (loc in result.locations) {
+                            if (localBest == null || loc.accuracy < localBest!!.accuracy) {
+                                localBest = loc
+                            }
+                            if (loc.accuracy <= desiredAccuracyMeters && !resumed) {
+                                resumed = true
+                                client.removeLocationUpdates(this)
+                                continuation.resume(localBest)
+                                return
+                            }
+                        }
+                    }
+                }
+
+                client.requestLocationUpdates(request, callback, Looper.getMainLooper())
+                    .addOnFailureListener {
+                        if (!resumed) {
+                            resumed = true
+                            continuation.resume(localBest)
+                        }
+                    }
+
+                continuation.invokeOnCancellation {
+                    client.removeLocationUpdates(callback)
+                }
+            }
+        }
+
+        val chosen = when {
+            freshBest != null && (bestLocation == null || freshBest.accuracy <= bestLocation.accuracy) -> freshBest
+            bestLocation != null -> bestLocation
+            else -> runCatching {
+                client.getCurrentLocation(Priority.PRIORITY_HIGH_ACCURACY, null).await()
+            }.getOrNull()
+        } ?: return null
+
+        val label = reverseGeocodeAddress(context, chosen.latitude, chosen.longitude)
+        return GpsFixResult(
+            latitude = chosen.latitude,
+            longitude = chosen.longitude,
+            accuracyMeters = chosen.accuracy,
+            addressLabel = label
+        )
+    }
+
+    suspend fun reverseGeocodeAddress(context: Context, lat: Double, lng: Double): String? =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                if (!Geocoder.isPresent()) return@runCatching null
+                val geocoder = Geocoder(context, Locale("es", "AR"))
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    withTimeoutOrNull(2500L) {
+                        suspendCancellableCoroutine { cont ->
+                            geocoder.getFromLocation(lat, lng, 1) { list ->
+                                val addr = list.firstOrNull()
+                                val text = listOfNotNull(
+                                    addr?.thoroughfare,
+                                    addr?.subThoroughfare
+                                ).joinToString(" ").trim()
+                                    .ifBlank { addr?.getAddressLine(0)?.substringBefore(",")?.trim().orEmpty() }
+                                cont.resume(text.ifBlank { null })
+                            }
+                        }
+                    }
+                } else {
+                    @Suppress("DEPRECATION")
+                    val list = geocoder.getFromLocation(lat, lng, 1)
+                    val addr = list?.firstOrNull()
+                    val text = listOfNotNull(addr?.thoroughfare, addr?.subThoroughfare)
+                        .joinToString(" ").trim()
+                        .ifBlank { addr?.getAddressLine(0)?.substringBefore(",")?.trim().orEmpty() }
+                    text.ifBlank { null }
+                }
+            }.getOrNull()
+        }
+
+    suspend fun geocodeStreetAddress(
+        context: Context,
+        streetAddress: String,
+        barrioName: String,
+        municipality: String
+    ): Pair<Double, Double>? = withContext(Dispatchers.IO) {
+        runCatching {
+            if (!Geocoder.isPresent()) return@runCatching null
+            val query = "${streetAddress.trim()}, $barrioName, $municipality, Buenos Aires, Argentina"
+            val geocoder = Geocoder(context, Locale("es", "AR"))
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                withTimeoutOrNull(3000L) {
+                    suspendCancellableCoroutine { cont ->
+                        geocoder.getFromLocationName(query, 1) { list ->
+                            val first = list.firstOrNull()
+                            cont.resume(if (first != null) first.latitude to first.longitude else null)
+                        }
+                    }
+                }
+            } else {
+                @Suppress("DEPRECATION")
+                val list = geocoder.getFromLocationName(query, 1)
+                val first = list?.firstOrNull()
+                if (first != null) first.latitude to first.longitude else null
+            }
+        }.getOrNull()
+    }
+}

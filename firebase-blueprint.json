@@ -20,6 +20,9 @@
         "invitedNeighborsCount": { "type": "integer", "description": "Cantidad de vecinos invitados." },
         "trustedContactName": { "type": "string", "description": "Nombre del contacto familiar de confianza." },
         "trustedContactPhone": { "type": "string", "description": "Telefono del contacto familiar de confianza." },
+        "medicalConditions": { "type": "string", "description": "Condiciones medicas declaradas para emergencias." },
+        "medications": { "type": "string", "description": "Medicacion habitual del vecino." },
+        "medicalNotes": { "type": "string", "description": "Notas medicas adicionales." },
         "createdAt": { "type": "string", "format": "date-time", "description": "Escrito con FieldValue.serverTimestamp()." },
         "updatedAt": { "type": "string", "format": "date-time", "description": "Escrito con FieldValue.serverTimestamp()." }
       },
@@ -74,6 +77,9 @@
         "callerName": { "type": "string" },
         "responderCount": { "type": "integer" },
         "silentMode": { "type": "boolean" },
+        "medicalConditions": { "type": "string" },
+        "medications": { "type": "string" },
+        "medicalNotes": { "type": "string" },
         "createdAt": { "type": "string", "format": "date-time", "description": "Escrito con FieldValue.serverTimestamp()." },
         "updatedAt": { "type": "string", "format": "date-time", "description": "Escrito con FieldValue.serverTimestamp()." }
       },
@@ -158,6 +164,13 @@
         "durationMinutes": { "type": "integer" },
         "status": { "type": "string", "enum": ["ACTIVE", "ARRIVED", "OVERDUE"] },
         "notifyTargetName": { "type": "string" },
+        "transportType": { "type": "string", "enum": ["CAMINANDO", "COLECTIVO", "TREN", "OTRO"] },
+        "transportLine": { "type": "string" },
+        "currentLocationLabel": { "type": "string" },
+        "currentLat": { "type": "number" },
+        "currentLng": { "type": "number" },
+        "liveLocationActive": { "type": "boolean" },
+        "locationUpdatedAt": { "type": "string", "format": "date-time" },
         "createdAt": { "type": "string", "format": "date-time", "description": "Escrito con FieldValue.serverTimestamp()." },
         "updatedAt": { "type": "string", "format": "date-time", "description": "Escrito con FieldValue.serverTimestamp()." }
       },

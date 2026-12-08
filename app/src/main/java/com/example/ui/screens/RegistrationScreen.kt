@@ -1,7 +1,6 @@
 package com.example.ui.screens
 
 import android.Manifest
-import android.annotation.SuppressLint
 import android.content.pm.PackageManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -30,6 +29,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.MyLocation
+import androidx.compose.material.icons.filled.Place
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -49,6 +49,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableDoubleStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -59,8 +60,9 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import com.example.data.BuenosAiresCatalog
 import com.example.ui.theme.SafeEmerald
-import com.google.android.gms.location.LocationServices
-import com.google.android.gms.location.Priority
+import com.example.utils.LocationAccuracyHelper
+import kotlinx.coroutines.launch
+import kotlin.math.roundToInt
 
 @Composable
 fun RegistrationScreen(
@@ -78,11 +80,14 @@ fun RegistrationScreen(
         longitude: Double,
         invitedByCode: String,
         trustedContactName: String,
-        trustedContactPhone: String
+        trustedContactPhone: String,
+        medicalConditions: String,
+        medications: String
     ) -> Unit,
     onSignOutClick: () -> Unit
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val defaultMunicipality = BuenosAiresCatalog.municipalities.first()
     val defaultBarrio = defaultMunicipality.barrios.first()
 
@@ -97,34 +102,38 @@ fun RegistrationScreen(
     var latitude by remember { mutableDoubleStateOf(defaultBarrio.lat) }
     var longitude by remember { mutableDoubleStateOf(defaultBarrio.lng) }
     var gpsDetected by remember { mutableStateOf(false) }
+    var isLocating by remember { mutableStateOf(false) }
     var gpsStatus by remember { mutableStateOf<String?>(null) }
 
     var inviteCode by remember { mutableStateOf("") }
     var trustedName by remember { mutableStateOf("") }
     var trustedPhone by remember { mutableStateOf("") }
+    var medicalConditions by remember { mutableStateOf("") }
+    var medications by remember { mutableStateOf("") }
     var localValidationError by remember { mutableStateOf<String?>(null) }
 
     var municipalityExpanded by remember { mutableStateOf(false) }
     var barrioExpanded by remember { mutableStateOf(false) }
 
-    @SuppressLint("MissingPermission")
     fun fetchCurrentGps() {
-        val client = LocationServices.getFusedLocationProviderClient(context)
-        gpsStatus = "Detectando ubicación GPS..."
-        client.getCurrentLocation(Priority.PRIORITY_HIGH_ACCURACY, null)
-            .addOnSuccessListener { location ->
-                if (location != null) {
-                    latitude = location.latitude
-                    longitude = location.longitude
-                    gpsDetected = true
-                    gpsStatus = "GPS fijado (${String.format("%.4f", latitude)}, ${String.format("%.4f", longitude)})"
-                } else {
-                    gpsStatus = "No se pudo obtener GPS preciso; usaremos el centro de tu barrio."
+        if (isLocating) return
+        scope.launch {
+            isLocating = true
+            gpsStatus = "Calibrando GPS de alta precisión..."
+            val fix = LocationAccuracyHelper.fetchBestGpsFix(context)
+            isLocating = false
+            if (fix != null) {
+                latitude = fix.latitude
+                longitude = fix.longitude
+                gpsDetected = true
+                if (address.isBlank() && !fix.addressLabel.isNullOrBlank()) {
+                    address = fix.addressLabel
                 }
+                gpsStatus = "GPS preciso fijado (±${fix.accuracyMeters.roundToInt()} m)"
+            } else {
+                gpsStatus = "No se pudo obtener GPS preciso; probá 'Ubicar por dirección' o ajustalo en el mapa."
             }
-            .addOnFailureListener {
-                gpsStatus = "No se pudo leer el GPS; usaremos las coordenadas del barrio."
-            }
+        }
     }
 
     val locationPermissionLauncher = rememberLauncherForActivityResult(
@@ -135,7 +144,7 @@ fun RegistrationScreen(
         if (granted) {
             fetchCurrentGps()
         } else {
-            gpsStatus = "Permiso denegado: usaremos la zona central del barrio elegido."
+            gpsStatus = "Permiso denegado: podés ubicar por dirección o ajustarlo en el mapa."
         }
     }
 
@@ -342,37 +351,80 @@ fun RegistrationScreen(
                             .testTag("register_address_input")
                     )
 
-                    OutlinedButton(
-                        onClick = {
-                            val fineOk = ContextCompat.checkSelfPermission(
-                                context, Manifest.permission.ACCESS_FINE_LOCATION
-                            ) == PackageManager.PERMISSION_GRANTED
-                            val coarseOk = ContextCompat.checkSelfPermission(
-                                context, Manifest.permission.ACCESS_COARSE_LOCATION
-                            ) == PackageManager.PERMISSION_GRANTED
-                            if (fineOk || coarseOk) {
-                                fetchCurrentGps()
-                            } else {
-                                locationPermissionLauncher.launch(
-                                    arrayOf(
-                                        Manifest.permission.ACCESS_FINE_LOCATION,
-                                        Manifest.permission.ACCESS_COARSE_LOCATION
-                                    )
-                                )
-                            }
-                        },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(48.dp)
-                            .testTag("detect_gps_button")
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Icon(
-                            imageVector = if (gpsDetected) Icons.Filled.CheckCircle else Icons.Filled.MyLocation,
-                            contentDescription = null,
-                            tint = if (gpsDetected) SafeEmerald else MaterialTheme.colorScheme.primary
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(if (gpsDetected) "Ubicación GPS vinculada" else "Usar mi ubicación GPS actual")
+                        OutlinedButton(
+                            onClick = {
+                                val fineOk = ContextCompat.checkSelfPermission(
+                                    context, Manifest.permission.ACCESS_FINE_LOCATION
+                                ) == PackageManager.PERMISSION_GRANTED
+                                val coarseOk = ContextCompat.checkSelfPermission(
+                                    context, Manifest.permission.ACCESS_COARSE_LOCATION
+                                ) == PackageManager.PERMISSION_GRANTED
+                                if (fineOk || coarseOk) {
+                                    fetchCurrentGps()
+                                } else {
+                                    locationPermissionLauncher.launch(
+                                        arrayOf(
+                                            Manifest.permission.ACCESS_FINE_LOCATION,
+                                            Manifest.permission.ACCESS_COARSE_LOCATION
+                                        )
+                                    )
+                                }
+                            },
+                            enabled = !isLocating,
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .testTag("detect_gps_button")
+                        ) {
+                            Icon(
+                                imageVector = if (gpsDetected) Icons.Filled.CheckCircle else Icons.Filled.MyLocation,
+                                contentDescription = null,
+                                tint = if (gpsDetected) SafeEmerald else MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(if (isLocating) "Buscando..." else "Mi GPS real", maxLines = 1)
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                val bName = if (useCustomBarrio) customBarrioName.trim() else selectedBarrioName
+                                if (address.trim().length < 4) {
+                                    gpsStatus = "Escribí tu calle y altura primero para buscarla."
+                                } else {
+                                    scope.launch {
+                                        isLocating = true
+                                        gpsStatus = "Buscando dirección en el mapa..."
+                                        val coords = LocationAccuracyHelper.geocodeStreetAddress(
+                                            context = context,
+                                            streetAddress = address,
+                                            barrioName = bName,
+                                            municipality = selectedMunicipality.name
+                                        )
+                                        isLocating = false
+                                        if (coords != null) {
+                                            latitude = coords.first
+                                            longitude = coords.second
+                                            gpsDetected = true
+                                            gpsStatus = "Calle ubicada en ${address.trim()} ✓"
+                                        } else {
+                                            gpsStatus = "No pudimos geocodificar la calle; usá GPS o ajustá en el mapa."
+                                        }
+                                    }
+                                }
+                            },
+                            enabled = !isLocating,
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                        ) {
+                            Icon(Icons.Filled.Place, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Ubicar calle", maxLines = 1)
+                        }
                     }
 
                     if (gpsStatus != null) {
@@ -396,9 +448,9 @@ fun RegistrationScreen(
                     modifier = Modifier.padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Text("3. Contacto familiar (opcional)", style = MaterialTheme.typography.titleMedium)
+                    Text("3. Contacto familiar y ficha médica (opcional)", style = MaterialTheme.typography.titleMedium)
                     Text(
-                        text = "Para el modo 'Volviendo a Casa' y avisos si no respondés a tiempo.",
+                        text = "Tu familiar recibe avisos de 'Volviendo a Casa'. Tu ficha médica ayuda a vecinos y SAME ante una alerta.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -415,6 +467,20 @@ fun RegistrationScreen(
                         label = { Text("Teléfono del familiar") },
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = medicalConditions,
+                        onValueChange = { if (it.length <= 200) medicalConditions = it },
+                        label = { Text("Condiciones médicas (ej. Hipertensión, Epilepsia)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = medications,
+                        onValueChange = { if (it.length <= 200) medications = it },
+                        label = { Text("Medicación habitual (si toma alguna)") },
+                        singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
                 }
@@ -462,7 +528,9 @@ fun RegistrationScreen(
                                 longitude,
                                 inviteCode,
                                 trustedName,
-                                trustedPhone
+                                trustedPhone,
+                                medicalConditions,
+                                medications
                             )
                         }
                     }

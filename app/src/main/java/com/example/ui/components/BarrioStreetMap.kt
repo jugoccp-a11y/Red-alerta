@@ -33,6 +33,7 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.CloseFullscreen
 import androidx.compose.material.icons.filled.EditLocationAlt
 import androidx.compose.material.icons.filled.Layers
+import androidx.compose.material.icons.filled.MyLocation
 import androidx.compose.material.icons.filled.OpenInFull
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material3.Button
@@ -105,6 +106,7 @@ data class MapPinItem(
     val lng: Double,
     val isAlert: Boolean,
     val isOpen: Boolean,
+    val isWalkLive: Boolean = false,
     val alertRef: PanicAlert? = null
 )
 
@@ -161,6 +163,11 @@ fun BarrioStreetMap(
     onOpenAlert: (PanicAlert) -> Unit,
     onOpenExternalMap: (MapPinItem) -> Unit,
     onSaveHomeLocation: (Double, Double) -> Unit,
+    liveGpsLat: Double? = null,
+    liveGpsLng: Double? = null,
+    liveGpsAccuracyMeters: Float? = null,
+    externalPickTrigger: Int = 0,
+    onRequestLiveGps: (() -> Unit)? = null,
     isFullscreen: Boolean = false,
     onToggleFullscreen: (() -> Unit)? = null,
     modifier: Modifier = Modifier
@@ -185,6 +192,17 @@ fun BarrioStreetMap(
         if (!hasUserPanned && !isPickingHome) {
             viewLat = homeLat
             viewLng = homeLng
+        }
+    }
+
+    LaunchedEffect(externalPickTrigger) {
+        if (externalPickTrigger > 0) {
+            onSelectPin(null)
+            isPickingHome = true
+            viewLat = liveGpsLat ?: homeLat
+            viewLng = liveGpsLng ?: homeLng
+            zoom = 16
+            gestureScale = 1f
         }
     }
 
@@ -410,40 +428,61 @@ fun BarrioStreetMap(
                         )
                     )
 
-                    // Pines de alertas y reportes
+                    // Pines de alertas, reportes y recorrido en vivo
                     mapPins.forEach { pin ->
                         val px = cx + ((lngToTileX(pin.lng, zoom) - centerWorldX) * tilePx).toFloat()
                         val py = cy + ((latToTileY(pin.lat, zoom) - centerWorldY) * tilePx).toFloat()
                         val pos = Offset(px, py)
 
                         val pinColor = when {
+                            pin.isWalkLive -> SafeEmerald
                             pin.isAlert && pin.isOpen -> PanicCrimson
                             pin.isAlert -> CautionAmber
                             pin.isOpen -> CautionAmber
                             else -> SafeEmerald
                         }
-                        if (pin.isAlert && pin.isOpen) {
+                        if ((pin.isAlert && pin.isOpen) || pin.isWalkLive) {
                             drawCircle(
-                                color = PanicCrimson.copy(alpha = 0.30f),
+                                color = pinColor.copy(alpha = 0.28f),
                                 radius = 26f * pulseFactor,
                                 center = pos
                             )
                         }
                         drawCircle(
                             color = NightCanvas.copy(alpha = 0.88f),
-                            radius = if (pin.isAlert) 15f else 11.5f,
+                            radius = if (pin.isAlert || pin.isWalkLive) 15f else 11.5f,
                             center = pos
                         )
                         drawCircle(
                             color = pinColor,
-                            radius = if (pin.isAlert) 12f else 9f,
+                            radius = if (pin.isAlert || pin.isWalkLive) 12f else 9f,
                             center = pos
                         )
                         drawCircle(
                             color = Color.White,
-                            radius = if (pin.isAlert) 4.5f else 3f,
+                            radius = if (pin.isAlert || pin.isWalkLive) 4.5f else 3f,
                             center = pos
                         )
+                    }
+
+                    // Punto en tiempo real del GPS del teléfono (para comparar contra tu domicilio guardado)
+                    if (liveGpsLat != null && liveGpsLng != null) {
+                        val gpsX = cx + ((lngToTileX(liveGpsLng, zoom) - centerWorldX) * tilePx).toFloat()
+                        val gpsY = cy + ((latToTileY(liveGpsLat, zoom) - centerWorldY) * tilePx).toFloat()
+                        val gpsPos = Offset(gpsX, gpsY)
+                        val gpsAccPx = ((liveGpsAccuracyMeters ?: 25f) * pxPerMeter).coerceIn(14f, 120f)
+                        drawCircle(
+                            color = SafeEmerald.copy(alpha = 0.14f),
+                            radius = gpsAccPx,
+                            center = gpsPos
+                        )
+                        drawCircle(
+                            color = SafeEmerald.copy(alpha = 0.32f),
+                            radius = 18f * pulseFactor,
+                            center = gpsPos
+                        )
+                        drawCircle(color = NightCanvas, radius = 9.5f, center = gpsPos)
+                        drawCircle(color = SafeEmerald, radius = 7f, center = gpsPos)
                     }
 
                     // Pin de Mi Domicilio o mira de precisión para ubicar tu casa exacta
@@ -510,8 +549,8 @@ fun BarrioStreetMap(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 10.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    .padding(horizontal = 10.dp, vertical = 10.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 OutlinedButton(
                     onClick = {
@@ -524,12 +563,46 @@ fun BarrioStreetMap(
                         containerColor = NightCanvas.copy(alpha = 0.92f),
                         contentColor = Color.White
                     ),
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-                    modifier = Modifier.weight(1f)
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                    modifier = Modifier.weight(0.9f)
                 ) {
                     Icon(Icons.Filled.Close, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(modifier = Modifier.width(4.dp))
-                    Text("Cancelar")
+                    Text("Cancelar", maxLines = 1)
+                }
+                if (liveGpsLat != null && liveGpsLng != null) {
+                    OutlinedButton(
+                        onClick = {
+                            viewLat = liveGpsLat
+                            viewLng = liveGpsLng
+                            zoom = 17
+                            gestureScale = 1f
+                        },
+                        colors = ButtonDefaults.outlinedButtonColors(
+                            containerColor = NightCanvas.copy(alpha = 0.92f),
+                            contentColor = CivicSky
+                        ),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(Icons.Filled.MyLocation, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("Ir a GPS", maxLines = 1)
+                    }
+                } else if (onRequestLiveGps != null) {
+                    OutlinedButton(
+                        onClick = onRequestLiveGps,
+                        colors = ButtonDefaults.outlinedButtonColors(
+                            containerColor = NightCanvas.copy(alpha = 0.92f),
+                            contentColor = CivicSky
+                        ),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(Icons.Filled.MyLocation, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("GPS", maxLines = 1)
+                    }
                 }
                 Button(
                     onClick = {
@@ -541,12 +614,12 @@ fun BarrioStreetMap(
                         containerColor = SafeEmerald,
                         contentColor = NightCanvas
                     ),
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-                    modifier = Modifier.weight(1.4f)
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                    modifier = Modifier.weight(1.3f)
                 ) {
                     Icon(Icons.Filled.Check, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(modifier = Modifier.width(4.dp))
-                    Text("Fijar mi casa aquí")
+                    Text("Fijar casa", maxLines = 1)
                 }
             }
         } else if ((hasUserPanned || zoom != DEFAULT_ZOOM) && selectedPin == null) {

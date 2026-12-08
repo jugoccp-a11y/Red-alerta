@@ -29,6 +29,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AddPhotoAlternate
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.FlashOff
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.ReportProblem
@@ -37,11 +38,13 @@ import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -52,6 +55,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -72,6 +76,8 @@ import com.example.ui.theme.NightCanvas
 import com.example.ui.theme.PanicCrimson
 import com.example.ui.theme.SafeEmerald
 import com.example.utils.EmergencyActions
+import com.example.utils.LocationAccuracyHelper
+import kotlinx.coroutines.launch
 
 @Composable
 fun ReportsFeedScreen(
@@ -90,10 +96,12 @@ fun ReportsFeedScreen(
     ) -> Unit,
     onConfirmReport: (String) -> Unit,
     onResolveReport: (String) -> Unit,
+    onDeleteReport: (String) -> Unit,
     onActivatePlusTrial: () -> Unit
 ) {
     var selectedCategory by remember { mutableStateOf<ReportCategory?>(null) }
     var showPlusGate by remember { mutableStateOf(false) }
+    var pendingDeleteReport by remember { mutableStateOf<IncidentReport?>(null) }
 
     val filteredReports = remember(reports, selectedCategory) {
         if (selectedCategory == null) reports else reports.filter { it.categoryEnum == selectedCategory }
@@ -179,7 +187,8 @@ fun ReportsFeedScreen(
                             userLat = profile.latitude,
                             userLng = profile.longitude,
                             onConfirm = { onConfirmReport(report.id) },
-                            onResolve = { onResolveReport(report.id) }
+                            onResolve = { onResolveReport(report.id) },
+                            onRequestDelete = { pendingDeleteReport = report }
                         )
                     }
                 }
@@ -231,6 +240,31 @@ fun ReportsFeedScreen(
             }
         )
     }
+    if (pendingDeleteReport != null) {
+        val target = pendingDeleteReport!!
+        AlertDialog(
+            onDismissRequest = { pendingDeleteReport = null },
+            title = { Text("¿Eliminar este reporte?") },
+            text = { Text("Se borrará de forma definitiva del mapa y del listado del barrio.") },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onDeleteReport(target.id)
+                        pendingDeleteReport = null
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = PanicCrimson, contentColor = Color.White),
+                    modifier = Modifier.testTag("confirm_delete_report_button")
+                ) {
+                    Text("Eliminar")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingDeleteReport = null }) {
+                    Text("Cancelar")
+                }
+            }
+        )
+    }
 }
 
 @Composable
@@ -240,9 +274,11 @@ private fun ReportCard(
     userLat: Double,
     userLng: Double,
     onConfirm: () -> Unit,
-    onResolve: () -> Unit
+    onResolve: () -> Unit,
+    onRequestDelete: () -> Unit
 ) {
     val isOpen = report.status == "OPEN"
+    val isCreator = report.userId == currentUserId
     val alreadyConfirmed = report.confirmedByUids.contains(currentUserId)
     val catColor = when (report.categoryEnum) {
         ReportCategory.THEFT -> PanicCrimson
@@ -347,7 +383,7 @@ private fun ReportCard(
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
                     if (isOpen) {
                         OutlinedButton(
                             onClick = onConfirm,
@@ -361,6 +397,21 @@ private fun ReportCard(
                         }
                         TextButton(onClick = onResolve) {
                             Text("Solucionado")
+                        }
+                    }
+                    if (isCreator) {
+                        IconButton(
+                            onClick = onRequestDelete,
+                            modifier = Modifier
+                                .size(40.dp)
+                                .testTag("delete_report_${report.id}")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Delete,
+                                contentDescription = "Eliminar reporte",
+                                tint = PanicCrimson,
+                                modifier = Modifier.size(20.dp)
+                            )
                         }
                     }
                 }
@@ -384,11 +435,13 @@ private fun CreateReportDialog(
     ) -> Unit
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     var category by remember { mutableStateOf(ReportCategory.SUSPICIOUS) }
     var locationLabel by remember { mutableStateOf("") }
     var description by remember { mutableStateOf("") }
     var photoBase64 by remember { mutableStateOf<String?>(null) }
     var validationError by remember { mutableStateOf<String?>(null) }
+    var isLocating by remember { mutableStateOf(false) }
 
     val photoPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
@@ -452,26 +505,39 @@ private fun CreateReportDialog(
         },
         confirmButton = {
             Button(
+                enabled = !isLocating,
                 onClick = {
                     when {
                         locationLabel.trim().length < 3 -> validationError = "Indicá la esquina o altura."
                         description.trim().length < 4 -> validationError = "Escribí una breve descripción."
                         else -> {
-                            onSubmit(
-                                category,
-                                locationLabel,
-                                description,
-                                profile.latitude + 0.0014,
-                                profile.longitude + 0.0011,
-                                photoBase64
-                            )
-                            onDismiss()
+                            scope.launch {
+                                isLocating = true
+                                val geocoded = LocationAccuracyHelper.geocodeStreetAddress(
+                                    context = context,
+                                    streetAddress = locationLabel,
+                                    barrioName = profile.barrioName,
+                                    municipality = profile.municipality
+                                )
+                                val lat = geocoded?.first ?: profile.latitude
+                                val lng = geocoded?.second ?: profile.longitude
+                                isLocating = false
+                                onSubmit(
+                                    category,
+                                    locationLabel,
+                                    description,
+                                    lat,
+                                    lng,
+                                    photoBase64
+                                )
+                                onDismiss()
+                            }
                         }
                     }
                 },
                 modifier = Modifier.testTag("submit_report_button")
             ) {
-                Text("Publicar")
+                Text(if (isLocating) "Ubicando..." else "Publicar")
             }
         },
         dismissButton = {

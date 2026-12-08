@@ -15,13 +15,21 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.DirectionsWalk
 import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.DirectionsBus
+import androidx.compose.material.icons.filled.DirectionsCar
 import androidx.compose.material.icons.filled.LocalHospital
 import androidx.compose.material.icons.filled.LocalPolice
+import androidx.compose.material.icons.filled.Map
+import androidx.compose.material.icons.filled.MyLocation
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Shield
+import androidx.compose.material.icons.filled.Train
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -29,17 +37,20 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -57,6 +68,8 @@ import com.example.ui.theme.NightCanvas
 import com.example.ui.theme.PanicCrimson
 import com.example.ui.theme.SafeEmerald
 import com.example.utils.EmergencyActions
+import com.example.utils.LocationAccuracyHelper
+import kotlinx.coroutines.launch
 
 @Composable
 fun EmergencyDirectoryScreen(
@@ -66,7 +79,18 @@ fun EmergencyDirectoryScreen(
     showWalkSetupDialog: Boolean,
     onOpenWalkSetup: () -> Unit,
     onDismissWalkSetup: () -> Unit,
-    onStartWalkSession: (destination: String, durationMinutes: Long, notifyName: String) -> Unit,
+    onStartWalkSession: (
+        destination: String,
+        durationMinutes: Long,
+        notifyName: String,
+        transportType: String,
+        transportLine: String,
+        currentLocationLabel: String,
+        currentLat: Double?,
+        currentLng: Double?,
+        liveLocationActive: Boolean
+    ) -> Unit,
+    onRefreshWalkLocation: (WalkSession) -> Unit,
     onMarkWalkArrived: (String) -> Unit,
     onActivatePlusTrial: () -> Unit
 ) {
@@ -124,8 +148,45 @@ fun EmergencyDirectoryScreen(
                     if (activeWalkSession != null) {
                         val mins = walkRemainingSeconds / 60
                         val secs = walkRemainingSeconds % 60
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Surface(
+                                color = CivicSky.copy(alpha = 0.16f),
+                                shape = RoundedCornerShape(999.dp)
+                            ) {
+                                Text(
+                                    text = activeWalkSession.transportLabel,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = CivicSky,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                )
+                            }
+                            if (activeWalkSession.liveLocationActive) {
+                                Surface(
+                                    color = SafeEmerald.copy(alpha = 0.16f),
+                                    shape = RoundedCornerShape(999.dp)
+                                ) {
+                                    Text(
+                                        text = "GPS en vivo",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = SafeEmerald,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                    )
+                                }
+                            }
+                        }
                         Text(
-                            text = "Trayecto: ${activeWalkSession.destinationLabel}\nAviso a: ${activeWalkSession.notifyTargetName}",
+                            text = buildString {
+                                append("Destino: ${activeWalkSession.destinationLabel}")
+                                if (activeWalkSession.currentLocationLabel.isNotBlank()) {
+                                    append("\nDónde estás: ${activeWalkSession.currentLocationLabel}")
+                                } else if (activeWalkSession.hasCoordinates) {
+                                    append("\nGPS: ${String.format("%.4f", activeWalkSession.currentLat)}, ${String.format("%.4f", activeWalkSession.currentLng)}")
+                                }
+                                append("\nAviso a: ${activeWalkSession.notifyTargetName}")
+                            },
                             style = MaterialTheme.typography.bodyLarge
                         )
                         Text(
@@ -133,6 +194,47 @@ fun EmergencyDirectoryScreen(
                             style = MaterialTheme.typography.headlineSmall,
                             color = SafeEmerald
                         )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            OutlinedButton(
+                                onClick = { onRefreshWalkLocation(activeWalkSession) },
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                                modifier = Modifier.weight(1f).height(46.dp)
+                            ) {
+                                Icon(Icons.Filled.MyLocation, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(5.dp))
+                                Text("Actualizar GPS", maxLines = 1)
+                            }
+                            OutlinedButton(
+                                onClick = {
+                                    EmergencyActions.shareWalkLiveLocation(context, profile.fullName, activeWalkSession)
+                                },
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                                modifier = Modifier.weight(1f).height(46.dp)
+                            ) {
+                                Icon(Icons.Filled.Share, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(5.dp))
+                                Text("Compartir", maxLines = 1)
+                            }
+                        }
+                        if (activeWalkSession.hasCoordinates) {
+                            TextButton(
+                                onClick = {
+                                    EmergencyActions.openExternalMap(
+                                        context,
+                                        activeWalkSession.currentLat,
+                                        activeWalkSession.currentLng,
+                                        "${profile.fullName} · ${activeWalkSession.transportLabel}"
+                                    )
+                                }
+                            ) {
+                                Icon(Icons.Filled.Map, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Ver ubicación actual en Google Maps")
+                            }
+                        }
                         Button(
                             onClick = { onMarkWalkArrived(activeWalkSession.id) },
                             colors = ButtonDefaults.buttonColors(containerColor = SafeEmerald, contentColor = NightCanvas),
@@ -144,7 +246,7 @@ fun EmergencyDirectoryScreen(
                         }
                     } else {
                         Text(
-                            text = "Si volvés tarde de la parada o estación, activá un temporizador. Si no confirmás al llegar, se alerta a tu contacto familiar.",
+                            text = "Indicá qué colectivo o tren tomás y dónde estás. Tu ubicación se actualiza en tiempo real para compartir con tu familiar.",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -196,6 +298,7 @@ fun EmergencyDirectoryScreen(
 
     if (showWalkSetupDialog) {
         WalkSetupDialog(
+            profile = profile,
             defaultNotifyName = profile.trustedContactName.ifBlank { "Familiar de confianza" },
             onDismiss = onDismissWalkSetup,
             onConfirm = onStartWalkSession
@@ -276,38 +379,134 @@ private fun DirectoryContactCard(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun WalkSetupDialog(
+    profile: UserProfile,
     defaultNotifyName: String,
     onDismiss: () -> Unit,
-    onConfirm: (destination: String, durationMinutes: Long, notifyName: String) -> Unit
+    onConfirm: (
+        destination: String,
+        durationMinutes: Long,
+        notifyName: String,
+        transportType: String,
+        transportLine: String,
+        currentLocationLabel: String,
+        currentLat: Double?,
+        currentLng: Double?,
+        liveLocationActive: Boolean
+    ) -> Unit
 ) {
-    var originLabel by remember { mutableStateOf("Desde la parada del colectivo hasta casa") }
-    var durationMinutes by remember { mutableLongStateOf(15L) }
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+
+    var transportType by remember { mutableStateOf("COLECTIVO") }
+    var transportLine by remember { mutableStateOf("") }
+    var currentLocationLabel by remember { mutableStateOf("") }
+    var currentLat by remember { mutableStateOf<Double?>(null) }
+    var currentLng by remember { mutableStateOf<Double?>(null) }
+    var destinationLabel by remember { mutableStateOf("Casa · ${profile.address}") }
+    var durationMinutes by remember { mutableLongStateOf(25L) }
     var notifyName by remember { mutableStateOf(defaultNotifyName) }
+    var liveLocationActive by remember { mutableStateOf(true) }
+    var isDetectingGps by remember { mutableStateOf(false) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Iniciar 'Volviendo a Casa'") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("¿En qué volvés?", style = MaterialTheme.typography.labelLarge)
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    listOf(
+                        Triple("COLECTIVO", "Colectivo", Icons.Filled.DirectionsBus),
+                        Triple("TREN", "Tren", Icons.Filled.Train),
+                        Triple("CAMINANDO", "A pie", Icons.AutoMirrored.Filled.DirectionsWalk),
+                        Triple("OTRO", "Auto/Remís", Icons.Filled.DirectionsCar)
+                    ).forEach { (key, label, icon) ->
+                        FilterChip(
+                            selected = transportType == key,
+                            onClick = { transportType = key },
+                            leadingIcon = { Icon(icon, contentDescription = null, modifier = Modifier.size(16.dp)) },
+                            label = { Text(label, style = MaterialTheme.typography.labelSmall) }
+                        )
+                    }
+                }
+
+                if (transportType != "CAMINANDO") {
+                    OutlinedTextField(
+                        value = transportLine,
+                        onValueChange = { if (it.length <= 60) transportLine = it },
+                        label = {
+                            Text(
+                                when (transportType) {
+                                    "COLECTIVO" -> "¿Qué línea? (ej. 501, 203, 57)"
+                                    "TREN" -> "¿Qué línea/estación? (ej. Tren Sarmiento)"
+                                    else -> "Vehículo / patente / app (opcional)"
+                                }
+                            )
+                        },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+
                 OutlinedTextField(
-                    value = originLabel,
-                    onValueChange = { originLabel = it },
-                    label = { Text("Trayecto") },
+                    value = currentLocationLabel,
+                    onValueChange = { if (it.length <= 120) currentLocationLabel = it },
+                    label = { Text("¿Dónde estás ahora? (parada, calle, estación)") },
+                    singleLine = true,
+                    trailingIcon = {
+                        IconButton(
+                            onClick = {
+                                if (!isDetectingGps) {
+                                    scope.launch {
+                                        isDetectingGps = true
+                                        val fix = LocationAccuracyHelper.fetchBestGpsFix(context)
+                                        isDetectingGps = false
+                                        if (fix != null) {
+                                            currentLat = fix.latitude
+                                            currentLng = fix.longitude
+                                            if (!fix.addressLabel.isNullOrBlank()) {
+                                                currentLocationLabel = fix.addressLabel
+                                            } else {
+                                                currentLocationLabel = "GPS ${String.format("%.4f", fix.latitude)}, ${String.format("%.4f", fix.longitude)}"
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        ) {
+                            Icon(
+                                Icons.Filled.MyLocation,
+                                contentDescription = "Detectar ubicación actual",
+                                tint = if (isDetectingGps) CautionAmber else SafeEmerald
+                            )
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                OutlinedTextField(
+                    value = destinationLabel,
+                    onValueChange = { if (it.length <= 100) destinationLabel = it },
+                    label = { Text("Destino") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
                 OutlinedTextField(
                     value = notifyName,
-                    onValueChange = { notifyName = it },
+                    onValueChange = { if (it.length <= 60) notifyName = it },
                     label = { Text("Avisar a") },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
                 Text("Tiempo estimado:", style = MaterialTheme.typography.labelLarge)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf(10L, 15L, 25L, 40L).forEach { mins ->
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf(10L, 15L, 25L, 40L, 60L).forEach { mins ->
                         FilterChip(
                             selected = durationMinutes == mins,
                             onClick = { durationMinutes = mins },
@@ -315,18 +514,43 @@ private fun WalkSetupDialog(
                         )
                     }
                 }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Seguir ubicación GPS en tiempo real",
+                        style = MaterialTheme.typography.bodyMedium,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Switch(
+                        checked = liveLocationActive,
+                        onCheckedChange = { liveLocationActive = it }
+                    )
+                }
             }
         },
         confirmButton = {
             Button(
                 onClick = {
-                    if (originLabel.trim().length >= 2) {
-                        onConfirm(originLabel, durationMinutes, notifyName)
+                    if (destinationLabel.trim().length >= 2) {
+                        onConfirm(
+                            destinationLabel,
+                            durationMinutes,
+                            notifyName,
+                            transportType,
+                            transportLine,
+                            currentLocationLabel,
+                            currentLat,
+                            currentLng,
+                            liveLocationActive
+                        )
                         onDismiss()
                     }
                 }
             ) {
-                Text("Activar")
+                Text("Activar seguimiento")
             }
         },
         dismissButton = {

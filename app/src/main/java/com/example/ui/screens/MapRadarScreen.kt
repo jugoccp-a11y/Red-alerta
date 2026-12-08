@@ -29,9 +29,11 @@ import androidx.compose.material.icons.automirrored.filled.DirectionsWalk
 import androidx.compose.material.icons.automirrored.filled.VolumeOff
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.EditLocationAlt
 import androidx.compose.material.icons.filled.Group
 import androidx.compose.material.icons.filled.LocalFireDepartment
 import androidx.compose.material.icons.filled.MedicalServices
+import androidx.compose.material.icons.filled.MyLocation
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.ReportProblem
 import androidx.compose.material.icons.filled.Security
@@ -107,6 +109,11 @@ fun MapRadarScreen(
     municipalityReports: List<IncidentReport>,
     activeWalkSession: WalkSession?,
     walkRemainingSeconds: Long,
+    liveGpsLat: Double?,
+    liveGpsLng: Double?,
+    liveGpsAccuracyMeters: Float?,
+    isLocatingGps: Boolean,
+    onRequestLiveGps: () -> Unit,
     onTriggerPanic: (EmergencyType, Boolean) -> Unit,
     onUpdateHomeLocation: (Double, Double) -> Unit,
     onOpenAlert: (PanicAlert) -> Unit,
@@ -129,6 +136,7 @@ fun MapRadarScreen(
     var showPlusGateDialog by remember { mutableStateOf(false) }
     var selectedPin by remember { mutableStateOf<MapPinItem?>(null) }
     var isMapFullscreen by remember { mutableStateOf(false) }
+    var pickHomeTrigger by remember { mutableIntStateOf(0) }
 
     LaunchedEffect(cancelWindowSeconds) {
         if (cancelWindowSeconds > 0) {
@@ -165,7 +173,7 @@ fun MapRadarScreen(
         it.isAlertActive && GeoUtils.isWithinFiveBlocks(profile.latitude, profile.longitude, it.latitude, it.longitude)
     }
 
-    val mapPins = remember(effectiveMuniAlerts, effectiveMuniReports) {
+    val mapPins = remember(effectiveMuniAlerts, effectiveMuniReports, activeWalkSession) {
         val alertPins = effectiveMuniAlerts.take(25).map { alert ->
             MapPinItem(
                 id = alert.id,
@@ -189,7 +197,21 @@ fun MapRadarScreen(
                 isOpen = rep.status == "OPEN"
             )
         }
-        alertPins + reportPins
+        val walkPin = if (activeWalkSession != null && activeWalkSession.hasCoordinates) {
+            listOf(
+                MapPinItem(
+                    id = "walk_${activeWalkSession.id}",
+                    title = "Volviendo a Casa · ${activeWalkSession.transportLabel}",
+                    subtitle = activeWalkSession.currentLocationLabel.ifBlank { activeWalkSession.destinationLabel },
+                    lat = activeWalkSession.currentLat,
+                    lng = activeWalkSession.currentLng,
+                    isAlert = false,
+                    isOpen = true,
+                    isWalkLive = true
+                )
+            )
+        } else emptyList()
+        alertPins + walkPin + reportPins
     }
 
     Column(
@@ -330,10 +352,93 @@ fun MapRadarScreen(
                     EmergencyActions.openExternalMap(context, pin.lat, pin.lng, pin.title)
                 },
                 onSaveHomeLocation = onUpdateHomeLocation,
+                liveGpsLat = liveGpsLat,
+                liveGpsLng = liveGpsLng,
+                liveGpsAccuracyMeters = liveGpsAccuracyMeters,
+                externalPickTrigger = pickHomeTrigger,
+                onRequestLiveGps = onRequestLiveGps,
                 isFullscreen = false,
                 onToggleFullscreen = { isMapFullscreen = true },
                 modifier = Modifier.fillMaxSize()
             )
+        }
+
+        // Barra rápida para corregir cualquier desfasaje del pin de casa respecto al GPS real
+        val gpsDriftMeters = remember(profile.latitude, profile.longitude, liveGpsLat, liveGpsLng) {
+            if (liveGpsLat != null && liveGpsLng != null) {
+                GeoUtils.distanceMeters(profile.latitude, profile.longitude, liveGpsLat, liveGpsLng)
+            } else null
+        }
+        Surface(
+            color = MaterialTheme.colorScheme.surface,
+            shape = RoundedCornerShape(14.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(14.dp))
+        ) {
+            Column(
+                modifier = Modifier.padding(10.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                val gpsStatusLine = when {
+                    isLocatingGps -> "Calibrando GPS de alta precisión..."
+                    gpsDriftMeters != null && gpsDriftMeters > 35.0 ->
+                        "Punto verde = tu GPS real (±${(liveGpsAccuracyMeters ?: 0f).toInt()}m), a ${GeoUtils.formatDistanceAndBlocks(gpsDriftMeters)} del anillo azul."
+                    liveGpsLat != null ->
+                        "Anillo alineado con tu GPS real (±${(liveGpsAccuracyMeters ?: 0f).toInt()}m)."
+                    else ->
+                        "Si el anillo se ve corrido, actualizá con tu GPS real o mové el pin a tu esquina."
+                }
+                Text(
+                    text = gpsStatusLine,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (gpsDriftMeters != null && gpsDriftMeters > 35.0) CautionAmber else MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedButton(
+                        onClick = onRequestLiveGps,
+                        enabled = !isLocatingGps,
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(42.dp)
+                            .testTag("map_refresh_gps_button")
+                    ) {
+                        Icon(Icons.Filled.MyLocation, contentDescription = null, tint = SafeEmerald, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(5.dp))
+                        Text(if (isLocatingGps) "Buscando..." else "Mi GPS real", maxLines = 1)
+                    }
+                    if (liveGpsLat != null && liveGpsLng != null && (gpsDriftMeters ?: 0.0) > 25.0) {
+                        Button(
+                            onClick = { onUpdateHomeLocation(liveGpsLat, liveGpsLng) },
+                            colors = ButtonDefaults.buttonColors(containerColor = SafeEmerald, contentColor = NightCanvas),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                            modifier = Modifier
+                                .weight(1.1f)
+                                .height(42.dp)
+                                .testTag("snap_home_to_gps_button")
+                        ) {
+                            Text("Fijar casa aquí", maxLines = 1)
+                        }
+                    } else {
+                        OutlinedButton(
+                            onClick = { pickHomeTrigger += 1 },
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                            modifier = Modifier
+                                .weight(1.1f)
+                                .height(42.dp)
+                                .testTag("manual_move_home_button")
+                        ) {
+                            Icon(Icons.Filled.EditLocationAlt, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(5.dp))
+                            Text("Mover pin manual", maxLines = 1)
+                        }
+                    }
+                }
+            }
         }
 
         // 3. Selector de Tipo de Emergencia + Modo Silencioso
@@ -569,9 +674,14 @@ fun MapRadarScreen(
                         val secs = walkRemainingSeconds % 60
                         Text(
                             text = if (activeWalkSession != null) {
-                                "${activeWalkSession.destinationLabel} · ${String.format("%02d:%02d", mins, secs)}"
+                                buildString {
+                                    append("${activeWalkSession.transportLabel} · ${activeWalkSession.destinationLabel} · ${String.format("%02d:%02d", mins, secs)}")
+                                    if (activeWalkSession.currentLocationLabel.isNotBlank()) {
+                                        append("\nAhora en: ${activeWalkSession.currentLocationLabel}")
+                                    }
+                                }
                             } else {
-                                "Temporizador de llegada segura para avisar a tu familia"
+                                "Seguimiento en tiempo real en colectivo, tren o a pie"
                             },
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -664,6 +774,10 @@ fun MapRadarScreen(
                         EmergencyActions.openExternalMap(context, pin.lat, pin.lng, pin.title)
                     },
                     onSaveHomeLocation = onUpdateHomeLocation,
+                    liveGpsLat = liveGpsLat,
+                    liveGpsLng = liveGpsLng,
+                    liveGpsAccuracyMeters = liveGpsAccuracyMeters,
+                    onRequestLiveGps = onRequestLiveGps,
                     isFullscreen = true,
                     onToggleFullscreen = { isMapFullscreen = false },
                     modifier = Modifier.fillMaxSize()

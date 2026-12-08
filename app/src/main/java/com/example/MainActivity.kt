@@ -1,9 +1,15 @@
 package com.example
 
+import android.Manifest
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.WindowInsets
@@ -52,6 +58,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
 import androidx.credentials.CredentialManager
 import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -60,6 +67,8 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.example.auth.attemptAutoSignIn
 import com.example.auth.signOut
+import com.example.data.EmergencyType
+import com.example.data.GeoUtils
 import com.example.data.PanicAlert
 import com.example.data.RedActivaRepository
 import com.example.data.TrafficLightStatus
@@ -75,11 +84,17 @@ import com.example.ui.screens.ReportsFeedScreen
 import com.example.ui.theme.RedActivaTheme
 import com.example.ui.viewmodel.RedActivaViewModel
 import com.example.ui.viewmodel.UiState
+import com.example.utils.AlertNotificationHelper
+import com.example.utils.GpsFixResult
 import com.example.utils.LocalAlertPlayer
+import com.example.utils.LocationAccuracyHelper
 import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.FirebaseFirestore
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 
 private enum class MainTab {
     RADAR,
@@ -90,19 +105,34 @@ private enum class MainTab {
 }
 
 class MainActivity : ComponentActivity() {
+    private var pendingNotificationAlertId by mutableStateOf<String?>(null)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        pendingNotificationAlertId = intent?.getStringExtra(AlertNotificationHelper.EXTRA_ALERT_ID)
         setContent {
             RedActivaTheme(darkTheme = true) {
-                AppContent()
+                AppContent(
+                    pendingNotificationAlertId = pendingNotificationAlertId,
+                    onConsumeNotificationAlertId = { pendingNotificationAlertId = null }
+                )
             }
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        pendingNotificationAlertId = intent.getStringExtra(AlertNotificationHelper.EXTRA_ALERT_ID)
     }
 }
 
 @Composable
-fun AppContent() {
+fun AppContent(
+    pendingNotificationAlertId: String? = null,
+    onConsumeNotificationAlertId: () -> Unit = {}
+) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val credentialManager = remember(context) { CredentialManager.create(context) }
@@ -153,6 +183,8 @@ fun AppContent() {
             AuthenticatedShell(
                 currentUserId = uid,
                 defaultDisplayName = displayName,
+                pendingNotificationAlertId = pendingNotificationAlertId,
+                onConsumeNotificationAlertId = onConsumeNotificationAlertId,
                 onSignOut = {
                     signOut(credentialManager, scope) {
                         currentUser = null
@@ -167,6 +199,8 @@ fun AppContent() {
 private fun AuthenticatedShell(
     currentUserId: String,
     defaultDisplayName: String,
+    pendingNotificationAlertId: String?,
+    onConsumeNotificationAlertId: () -> Unit,
     onSignOut: () -> Unit
 ) {
     val context = LocalContext.current
@@ -174,6 +208,7 @@ private fun AuthenticatedShell(
     val localAlertPlayer = remember(context) { LocalAlertPlayer(context) }
 
     DisposableEffect(Unit) {
+        AlertNotificationHelper.ensureChannel(context)
         onDispose { localAlertPlayer.stop() }
     }
 
@@ -254,9 +289,10 @@ private fun AuthenticatedShell(
                     defaultDisplayName = defaultDisplayName,
                     isBusy = isBusy,
                     errorBanner = actionMessage,
-                    onRegister = { fullName, phone, municipality, barrioId, barrioName, address, lat, lng, invite, tName, tPhone ->
+                    onRegister = { fullName, phone, municipality, barrioId, barrioName, address, lat, lng, invite, tName, tPhone, medCond, meds ->
                         viewModel.registerProfile(
-                            fullName, phone, municipality, barrioId, barrioName, address, lat, lng, invite, tName, tPhone
+                            fullName, phone, municipality, barrioId, barrioName, address, lat, lng,
+                            invite, tName, tPhone, medCond, meds
                         )
                     },
                     onSignOutClick = onSignOut
@@ -284,6 +320,8 @@ private fun AuthenticatedShell(
                     walkRemainingSeconds = walkRemainingSeconds,
                     isBusy = isBusy,
                     snackbarHostState = snackbarHostState,
+                    pendingNotificationAlertId = pendingNotificationAlertId,
+                    onConsumeNotificationAlertId = onConsumeNotificationAlertId,
                     onOpenAlert = { alert ->
                         viewModel.selectAlert(alert.id)
                         if (!alert.silentMode) {
@@ -297,7 +335,30 @@ private fun AuthenticatedShell(
                     },
                     onStartSimulacro = {
                         viewModel.startLocalSimulacro(profile)
-                        localAlertPlayer.startSirenAndVibration(scope, durationMillis = 8_000L)
+                        localAlertPlayer.startSirenAndVibration(scope, durationMillis = 5_800L)
+                        val sampleAlert = PanicAlert(
+                            id = "simulacro_local_1",
+                            userId = profile.userId,
+                            senderName = "${profile.fullName} (Simulacro)",
+                            senderAddress = profile.address,
+                            barrioId = profile.barrioId,
+                            barrioName = profile.barrioName,
+                            municipality = profile.municipality,
+                            emergencyType = EmergencyType.SECURITY.name,
+                            latitude = profile.latitude + 0.0012,
+                            longitude = profile.longitude - 0.0009,
+                            status = "ACTIVE",
+                            medicalConditions = profile.medicalConditions,
+                            medications = profile.medications,
+                            medicalNotes = profile.medicalNotes
+                        )
+                        val simDist = GeoUtils.distanceMeters(
+                            profile.latitude, profile.longitude, sampleAlert.latitude, sampleAlert.longitude
+                        )
+                        AlertNotificationHelper.showEmergencyNotification(context, sampleAlert, simDist)
+                    },
+                    onPlayBalancedAlarm = {
+                        localAlertPlayer.startSirenAndVibration(scope, durationMillis = 5_800L)
                     },
                     onStopSiren = { localAlertPlayer.stop() },
                     viewModel = viewModel,
@@ -334,19 +395,112 @@ private fun RedActivaMainContent(
     walkRemainingSeconds: Long,
     isBusy: Boolean,
     snackbarHostState: SnackbarHostState,
+    pendingNotificationAlertId: String?,
+    onConsumeNotificationAlertId: () -> Unit,
     onOpenAlert: (PanicAlert) -> Unit,
     onCloseAlertScreen: () -> Unit,
     onStartSimulacro: () -> Unit,
+    onPlayBalancedAlarm: () -> Unit,
     onStopSiren: () -> Unit,
     viewModel: RedActivaViewModel,
     onSignOut: () -> Unit
 ) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+
     var activeTab by rememberSaveable { mutableStateOf(MainTab.RADAR) }
     var showCreateReportDialog by remember { mutableStateOf(false) }
     var showWalkSetupDialog by remember { mutableStateOf(false) }
 
+    var liveGpsFix by remember { mutableStateOf<GpsFixResult?>(null) }
+    var isLocatingGps by remember { mutableStateOf(false) }
+    var notifiedAlertIds by remember { mutableStateOf(emptySet<String>()) }
+
     val activeWalkSession = remember(walkSessions) {
         walkSessions.firstOrNull { it.status == "ACTIVE" }
+    }
+
+    fun fetchLiveGpsNow() {
+        if (isLocatingGps) return
+        scope.launch {
+            isLocatingGps = true
+            val fix = LocationAccuracyHelper.fetchBestGpsFix(context)
+            if (fix != null) liveGpsFix = fix
+            isLocatingGps = false
+        }
+    }
+
+    val locationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestMultiplePermissions()
+    ) { perms ->
+        val granted = perms[Manifest.permission.ACCESS_FINE_LOCATION] == true ||
+            perms[Manifest.permission.ACCESS_COARSE_LOCATION] == true
+        if (granted) {
+            fetchLiveGpsNow()
+        }
+    }
+
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { }
+
+    LaunchedEffect(Unit) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val notifOk = ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.POST_NOTIFICATIONS
+            ) == PackageManager.PERMISSION_GRANTED
+            if (!notifOk) {
+                notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            }
+        }
+        if (LocationAccuracyHelper.hasFineOrCoarsePermission(context)) {
+            fetchLiveGpsNow()
+        }
+    }
+
+    // Sonido equilibrado y notificación enriquecida ante siniestros vecinos dentro de 5 cuadras
+    LaunchedEffect(alerts, profile.latitude, profile.longitude, profile.userId) {
+        val nearbyIncoming = alerts.filter { alert ->
+            alert.isAlertActive &&
+                alert.userId != profile.userId &&
+                GeoUtils.isWithinFiveBlocks(profile.latitude, profile.longitude, alert.latitude, alert.longitude)
+        }
+        val newIncoming = nearbyIncoming.filter { it.id !in notifiedAlertIds }
+        if (newIncoming.isNotEmpty()) {
+            notifiedAlertIds = notifiedAlertIds + newIncoming.map { it.id }
+            val top = newIncoming.first()
+            val dist = GeoUtils.distanceMeters(profile.latitude, profile.longitude, top.latitude, top.longitude)
+            AlertNotificationHelper.showEmergencyNotification(context, top, dist)
+            if (!top.silentMode) {
+                onPlayBalancedAlarm()
+            }
+        }
+    }
+
+    // Seguimiento GPS en tiempo real mientras esté activo "Volviendo a Casa"
+    LaunchedEffect(activeWalkSession?.id, activeWalkSession?.liveLocationActive) {
+        val session = activeWalkSession ?: return@LaunchedEffect
+        if (session.status != "ACTIVE" || !session.liveLocationActive) return@LaunchedEffect
+        while (isActive) {
+            if (LocationAccuracyHelper.hasFineOrCoarsePermission(context)) {
+                val fix = LocationAccuracyHelper.fetchBestGpsFix(context, maxWaitMillis = 4_500L)
+                if (fix != null) {
+                    liveGpsFix = fix
+                    val label = fix.addressLabel ?: "GPS ${String.format("%.4f", fix.latitude)}, ${String.format("%.4f", fix.longitude)}"
+                    viewModel.updateWalkLiveLocation(session.id, fix.latitude, fix.longitude, label, true)
+                }
+            }
+            delay(15_000L)
+        }
+    }
+
+    LaunchedEffect(pendingNotificationAlertId) {
+        val id = pendingNotificationAlertId
+        if (!id.isNullOrBlank()) {
+            viewModel.selectAlert(id)
+            onConsumeNotificationAlertId()
+        }
     }
 
     val openedAlert = remember(selectedAlertId, alerts, simulacroAlert) {
@@ -499,6 +653,22 @@ private fun RedActivaMainContent(
                     municipalityReports = municipalityReports,
                     activeWalkSession = activeWalkSession,
                     walkRemainingSeconds = walkRemainingSeconds,
+                    liveGpsLat = liveGpsFix?.latitude,
+                    liveGpsLng = liveGpsFix?.longitude,
+                    liveGpsAccuracyMeters = liveGpsFix?.accuracyMeters,
+                    isLocatingGps = isLocatingGps,
+                    onRequestLiveGps = {
+                        if (LocationAccuracyHelper.hasFineOrCoarsePermission(context)) {
+                            fetchLiveGpsNow()
+                        } else {
+                            locationPermissionLauncher.launch(
+                                arrayOf(
+                                    Manifest.permission.ACCESS_FINE_LOCATION,
+                                    Manifest.permission.ACCESS_COARSE_LOCATION
+                                )
+                            )
+                        }
+                    },
                     onTriggerPanic = { type, silent ->
                         viewModel.triggerPanicAlert(
                             profile = profile,
@@ -539,6 +709,7 @@ private fun RedActivaMainContent(
                     },
                     onConfirmReport = { reportId -> viewModel.confirmReport(reportId) },
                     onResolveReport = { reportId -> viewModel.resolveReport(reportId) },
+                    onDeleteReport = { reportId -> viewModel.deleteReport(reportId) },
                     onActivatePlusTrial = {
                         viewModel.activatePlusOrRequest(profile, "PRUEBA-7-DIAS", true)
                     }
@@ -565,8 +736,40 @@ private fun RedActivaMainContent(
                     showWalkSetupDialog = showWalkSetupDialog,
                     onOpenWalkSetup = { showWalkSetupDialog = true },
                     onDismissWalkSetup = { showWalkSetupDialog = false },
-                    onStartWalkSession = { dest, mins, notifyName ->
-                        viewModel.startWalkSession(dest, mins, notifyName)
+                    onStartWalkSession = { dest, mins, notifyName, transportType, transportLine, locLabel, lat, lng, liveActive ->
+                        val initLat = lat ?: liveGpsFix?.latitude
+                        val initLng = lng ?: liveGpsFix?.longitude
+                        val initLabel = locLabel.ifBlank { liveGpsFix?.addressLabel.orEmpty() }
+                        viewModel.startWalkSession(
+                            destinationLabel = dest,
+                            durationMinutes = mins,
+                            notifyTargetName = notifyName,
+                            transportType = transportType,
+                            transportLine = transportLine,
+                            currentLocationLabel = initLabel,
+                            currentLat = initLat,
+                            currentLng = initLng,
+                            liveLocationActive = liveActive
+                        )
+                    },
+                    onRefreshWalkLocation = { session ->
+                        if (LocationAccuracyHelper.hasFineOrCoarsePermission(context)) {
+                            scope.launch {
+                                val fix = LocationAccuracyHelper.fetchBestGpsFix(context)
+                                if (fix != null) {
+                                    liveGpsFix = fix
+                                    val label = fix.addressLabel ?: "GPS ${String.format("%.4f", fix.latitude)}, ${String.format("%.4f", fix.longitude)}"
+                                    viewModel.updateWalkLiveLocation(session.id, fix.latitude, fix.longitude, label, true)
+                                }
+                            }
+                        } else {
+                            locationPermissionLauncher.launch(
+                                arrayOf(
+                                    Manifest.permission.ACCESS_FINE_LOCATION,
+                                    Manifest.permission.ACCESS_COARSE_LOCATION
+                                )
+                            )
+                        }
                     },
                     onMarkWalkArrived = { id -> viewModel.markArrivedSafe(id) },
                     onActivatePlusTrial = {
@@ -584,6 +787,9 @@ private fun RedActivaMainContent(
                     },
                     onSwitchPlanPreview = { tier -> viewModel.switchPlanPreview(tier) },
                     onUpdateTrustedContact = { name, phone -> viewModel.updateTrustedContact(name, phone) },
+                    onUpdateMedicalInfo = { conditions, meds, notes ->
+                        viewModel.updateMedicalInfo(conditions, meds, notes)
+                    },
                     onSubmitCameraInquiry = { type, notes ->
                         viewModel.submitCameraInquiry(profile, type, notes)
                     },

@@ -42,6 +42,9 @@ service cloud.firestore {
              data.invitedNeighborsCount is int && data.invitedNeighborsCount >= 0 && data.invitedNeighborsCount <= 500 &&
              (!('trustedContactName' in data) || (data.trustedContactName is string && data.trustedContactName.size() <= 60)) &&
              (!('trustedContactPhone' in data) || (data.trustedContactPhone is string && data.trustedContactPhone.size() <= 25)) &&
+             (!('medicalConditions' in data) || (data.medicalConditions is string && data.medicalConditions.size() <= 200)) &&
+             (!('medications' in data) || (data.medications is string && data.medications.size() <= 200)) &&
+             (!('medicalNotes' in data) || (data.medicalNotes is string && data.medicalNotes.size() <= 200)) &&
              isValidTimestamp(data.createdAt) &&
              isValidTimestamp(data.updatedAt);
     }
@@ -85,6 +88,9 @@ service cloud.firestore {
              data.status in ['ACTIVE', 'RESOLVED'] &&
              (!('callerUid' in data) || (data.callerUid is string && data.callerUid.size() <= 128)) &&
              (!('callerName' in data) || (data.callerName is string && data.callerName.size() <= 60)) &&
+             (!('medicalConditions' in data) || (data.medicalConditions is string && data.medicalConditions.size() <= 200)) &&
+             (!('medications' in data) || (data.medications is string && data.medications.size() <= 200)) &&
+             (!('medicalNotes' in data) || (data.medicalNotes is string && data.medicalNotes.size() <= 200)) &&
              data.responderCount is int && data.responderCount >= 0 && data.responderCount <= 10000 &&
              data.silentMode is bool &&
              isValidTimestamp(data.createdAt) &&
@@ -122,10 +128,17 @@ service cloud.firestore {
 
     function isValidWalkSession(data) {
       return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
-             data.destinationLabel is string && data.destinationLabel.size() >= 2 && data.destinationLabel.size() <= 80 &&
+             data.destinationLabel is string && data.destinationLabel.size() >= 2 && data.destinationLabel.size() <= 100 &&
              data.durationMinutes is int && data.durationMinutes >= 5 && data.durationMinutes <= 120 &&
              data.status in ['ACTIVE', 'ARRIVED', 'OVERDUE'] &&
              data.notifyTargetName is string && data.notifyTargetName.size() >= 2 && data.notifyTargetName.size() <= 60 &&
+             (!('transportType' in data) || data.transportType in ['CAMINANDO', 'COLECTIVO', 'TREN', 'OTRO']) &&
+             (!('transportLine' in data) || (data.transportLine is string && data.transportLine.size() <= 60)) &&
+             (!('currentLocationLabel' in data) || (data.currentLocationLabel is string && data.currentLocationLabel.size() <= 120)) &&
+             (!('currentLat' in data) || (data.currentLat is number && data.currentLat >= -90 && data.currentLat <= 90)) &&
+             (!('currentLng' in data) || (data.currentLng is number && data.currentLng >= -180 && data.currentLng <= 180)) &&
+             (!('liveLocationActive' in data) || data.liveLocationActive is bool) &&
+             (!('locationUpdatedAt' in data) || isValidTimestamp(data.locationUpdatedAt)) &&
              isValidTimestamp(data.createdAt) &&
              isValidTimestamp(data.updatedAt);
     }
@@ -168,7 +181,9 @@ service cloud.firestore {
                          'userId', 'fullName', 'phone', 'municipality', 'barrioId',
                          'barrioName', 'address', 'latitude', 'longitude', 'planTier',
                          'inviteCode', 'invitedByCode', 'invitedNeighborsCount',
-                         'trustedContactName', 'trustedContactPhone', 'createdAt', 'updatedAt'
+                         'trustedContactName', 'trustedContactPhone',
+                         'medicalConditions', 'medications', 'medicalNotes',
+                         'createdAt', 'updatedAt'
                        ]) &&
                        isValidUserProfile(incoming());
 
@@ -182,6 +197,7 @@ service cloud.firestore {
                          'fullName', 'phone', 'municipality', 'barrioId', 'barrioName',
                          'address', 'latitude', 'longitude', 'planTier',
                          'invitedNeighborsCount', 'trustedContactName', 'trustedContactPhone',
+                         'medicalConditions', 'medications', 'medicalNotes',
                          'updatedAt'
                        ]);
 
@@ -201,7 +217,10 @@ service cloud.firestore {
                          ]) &&
                          incoming().keys().hasOnly([
                            'userId', 'destinationLabel', 'durationMinutes', 'status',
-                           'notifyTargetName', 'createdAt', 'updatedAt'
+                           'notifyTargetName', 'transportType', 'transportLine',
+                           'currentLocationLabel', 'currentLat', 'currentLng',
+                           'liveLocationActive', 'locationUpdatedAt',
+                           'createdAt', 'updatedAt'
                          ]) &&
                          isValidWalkSession(incoming());
 
@@ -212,7 +231,10 @@ service cloud.firestore {
                          incoming().userId == existing().userId &&
                          incoming().createdAt == existing().createdAt &&
                          existing().status == 'ACTIVE' &&
-                         incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']);
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'status', 'currentLocationLabel', 'currentLat', 'currentLng',
+                           'liveLocationActive', 'locationUpdatedAt', 'updatedAt'
+                         ]);
 
         allow delete: if isSignedIn() && request.auth.uid == userId;
       }
@@ -314,6 +336,7 @@ service cloud.firestore {
                          'userId', 'senderName', 'senderAddress', 'barrioId', 'barrioName',
                          'municipality', 'emergencyType', 'latitude', 'longitude', 'status',
                          'callerUid', 'callerName', 'responderCount', 'silentMode',
+                         'medicalConditions', 'medications', 'medicalNotes',
                          'createdAt', 'updatedAt'
                        ]) &&
                        isValidAlert(incoming());

@@ -20,10 +20,10 @@ enum class PlanTier(val label: String) {
     PLUS("Plan Plus ($5.000 ARS/mes)")
 }
 
-enum class EmergencyType(val label: String, val shortLabel: String) {
-    SECURITY("Seguridad / Robo", "Seguridad"),
-    FIRE("Incendio", "Fuego"),
-    MEDICAL("Emergencia Médica", "Médica")
+enum class EmergencyType(val label: String, val shortLabel: String, val incidentPhrase: String) {
+    SECURITY("Seguridad / Robo", "Seguridad", "un robo o emergencia de seguridad"),
+    FIRE("Incendio", "Fuego", "un incendio"),
+    MEDICAL("Emergencia Médica", "Médica", "una emergencia médica")
 }
 
 enum class ReportCategory(val label: String) {
@@ -58,6 +58,9 @@ data class UserProfile(
     val invitedNeighborsCount: Long = 0L,
     val trustedContactName: String = "",
     val trustedContactPhone: String = "",
+    val medicalConditions: String = "",
+    val medications: String = "",
+    val medicalNotes: String = "",
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
@@ -66,6 +69,16 @@ data class UserProfile(
 
     val hasPlusAccess: Boolean
         get() = tierEnum == PlanTier.PLUS
+
+    val hasMedicalInfo: Boolean
+        get() = medicalConditions.isNotBlank() || medications.isNotBlank() || medicalNotes.isNotBlank()
+
+    val formattedMedicalSummary: String
+        get() = buildList {
+            if (medicalConditions.isNotBlank()) add("Condiciones: ${medicalConditions.trim()}")
+            if (medications.isNotBlank()) add("Medicación: ${medications.trim()}")
+            if (medicalNotes.isNotBlank()) add("Nota médica: ${medicalNotes.trim()}")
+        }.joinToString(" · ")
 }
 
 @Keep
@@ -99,6 +112,9 @@ data class PanicAlert(
     val callerName: String = "",
     val responderCount: Long = 0L,
     val silentMode: Boolean = false,
+    val medicalConditions: String = "",
+    val medications: String = "",
+    val medicalNotes: String = "",
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
@@ -107,6 +123,16 @@ data class PanicAlert(
 
     val isAlertActive: Boolean
         get() = status == "ACTIVE"
+
+    val hasMedicalInfo: Boolean
+        get() = medicalConditions.isNotBlank() || medications.isNotBlank() || medicalNotes.isNotBlank()
+
+    val formattedMedicalSummary: String
+        get() = buildList {
+            if (medicalConditions.isNotBlank()) add("Condiciones: ${medicalConditions.trim()}")
+            if (medications.isNotBlank()) add("Medicación: ${medications.trim()}")
+            if (medicalNotes.isNotBlank()) add("Nota médica: ${medicalNotes.trim()}")
+        }.joinToString(" · ")
 }
 
 @Keep
@@ -167,9 +193,27 @@ data class WalkSession(
     val durationMinutes: Long = 15L,
     val status: String = "ACTIVE",
     val notifyTargetName: String = "",
+    val transportType: String = "CAMINANDO",
+    val transportLine: String = "",
+    val currentLocationLabel: String = "",
+    val currentLat: Double = 0.0,
+    val currentLng: Double = 0.0,
+    val liveLocationActive: Boolean = false,
+    @ServerTimestamp val locationUpdatedAt: Timestamp? = null,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
-)
+) {
+    val transportLabel: String
+        get() = when (transportType) {
+            "COLECTIVO" -> if (transportLine.isNotBlank()) "Colectivo $transportLine" else "Colectivo"
+            "TREN" -> if (transportLine.isNotBlank()) "Tren $transportLine" else "Tren"
+            "OTRO" -> if (transportLine.isNotBlank()) transportLine else "Traslado"
+            else -> "Caminando"
+        }
+
+    val hasCoordinates: Boolean
+        get() = currentLat != 0.0 && currentLng != 0.0
+}
 
 @Keep
 @IgnoreExtraProperties
@@ -211,11 +255,14 @@ object GeoUtils {
         return r * c
     }
 
+    fun formatBlocksOnly(meters: Double): String {
+        val cuadras = ((meters / 110.0).roundToInt()).coerceAtLeast(1)
+        return if (cuadras == 1) "1 cuadra" else "$cuadras cuadras"
+    }
+
     fun formatDistanceAndBlocks(meters: Double): String {
         val rounded = meters.roundToInt().coerceAtLeast(10)
-        val cuadras = ((meters / 110.0).roundToInt()).coerceAtLeast(1)
-        val cuadraLabel = if (cuadras == 1) "1 cuadra" else "$cuadras cuadras"
-        return "$rounded m · $cuadraLabel"
+        return "$rounded m · ${formatBlocksOnly(meters)}"
     }
 
     fun isWithinFiveBlocks(lat1: Double, lon1: Double, lat2: Double, lon2: Double): Boolean {

@@ -79,10 +79,13 @@ test("User profile PII is isolated to owner and validates schema", async () => {
     bobDb.collection("users").doc(ALICE_UID).update({ planTier: "PLUS" })
   );
 
-  // Owner partial update to PLUS succeeds; immutable createdAt tampering fails
+  // Owner partial update to PLUS and medical profile succeeds; immutable createdAt tampering fails
   await assertSucceeds(
     aliceDb.collection("users").doc(ALICE_UID).update({
       planTier: "PLUS",
+      medicalConditions: "Hipertensión, Diabetes",
+      medications: "Enalapril 10mg, Metformina",
+      medicalNotes: "Grupo 0+",
       updatedAt: new Date(Date.now() - 500),
     })
   );
@@ -169,7 +172,7 @@ test("Panic alert lifecycle, 911 neighbor coordination, terminal lock, and 120-c
   const now = new Date(Date.now() - 2000);
   const alertId = "alert_001";
 
-  // Create alert (mirrors RedActivaRepository.triggerPanicAlert)
+  // Create alert with medical profile snapshot (mirrors RedActivaRepository.triggerPanicAlert)
   await assertSucceeds(
     aliceDb.collection("alerts").doc(alertId).set({
       userId: ALICE_UID,
@@ -184,6 +187,8 @@ test("Panic alert lifecycle, 911 neighbor coordination, terminal lock, and 120-c
       status: "ACTIVE",
       responderCount: 0,
       silentMode: false,
+      medicalConditions: "Hipertensión",
+      medications: "Enalapril 10mg",
       createdAt: now,
       updatedAt: now,
     })
@@ -384,7 +389,11 @@ test("Reports, Walk sessions, Camera inquiries, and Plus requests enforce owners
     })
   );
 
-  // Walk session strictly owner-isolated
+  // Only report creator can delete report
+  await assertFails(bobDb.collection("reports").doc("rep_1").delete());
+  await assertSucceeds(aliceDb.collection("reports").doc("rep_1").delete());
+
+  // Walk session with transport & live location tracking strictly owner-isolated
   await assertSucceeds(
     aliceDb
       .collection("users")
@@ -393,12 +402,34 @@ test("Reports, Walk sessions, Camera inquiries, and Plus requests enforce owners
       .doc("walk_1")
       .set({
         userId: ALICE_UID,
-        destinationLabel: "Parada Colectivo a casa",
-        durationMinutes: 15,
+        destinationLabel: "Casa Mitre 1420",
+        durationMinutes: 25,
         status: "ACTIVE",
         notifyTargetName: "María Pérez",
+        transportType: "COLECTIVO",
+        transportLine: "501",
+        currentLocationLabel: "Av. Storni y Ruta 7",
+        currentLat: -34.6371,
+        currentLng: -58.8285,
+        liveLocationActive: true,
+        locationUpdatedAt: now,
         createdAt: now,
         updatedAt: now,
+      })
+  );
+  await assertSucceeds(
+    aliceDb
+      .collection("users")
+      .doc(ALICE_UID)
+      .collection("walk_sessions")
+      .doc("walk_1")
+      .update({
+        currentLat: -34.6368,
+        currentLng: -58.8272,
+        currentLocationLabel: "Mitre al 1200",
+        liveLocationActive: true,
+        locationUpdatedAt: new Date(Date.now() - 200),
+        updatedAt: new Date(Date.now() - 200),
       })
   );
   await assertFails(

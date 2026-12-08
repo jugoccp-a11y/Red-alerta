@@ -14,10 +14,13 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.GroupAdd
+import androidx.compose.material.icons.filled.MedicalServices
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Share
@@ -54,9 +57,22 @@ import com.example.data.UserProfile
 import com.example.ui.theme.CautionAmber
 import com.example.ui.theme.CivicSky
 import com.example.ui.theme.NightCanvas
+import com.example.ui.theme.PanicCrimson
 import com.example.ui.theme.SafeEmerald
 import com.example.utils.EmergencyActions
 
+private val MEDICAL_CONDITION_PRESETS = listOf(
+    "Hipertensión",
+    "Diabetes",
+    "Epilepsia",
+    "Ceguera / Baja visión",
+    "Asma",
+    "Cardiopatía",
+    "Movilidad reducida",
+    "Alergia grave"
+)
+
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun AccountNetworkScreen(
     profile: UserProfile,
@@ -66,6 +82,7 @@ fun AccountNetworkScreen(
     onActivatePlusTrial: (transferRef: String, activateTrialNow: Boolean) -> Unit,
     onSwitchPlanPreview: (PlanTier) -> Unit,
     onUpdateTrustedContact: (name: String, phone: String) -> Unit,
+    onUpdateMedicalInfo: (conditions: String, medications: String, notes: String) -> Unit,
     onSubmitCameraInquiry: (propertyType: String, notes: String) -> Unit,
     onStartLocalSimulacro: () -> Unit,
     onSignOut: () -> Unit
@@ -74,6 +91,9 @@ fun AccountNetworkScreen(
     var transferRef by remember { mutableStateOf("") }
     var trustedName by remember(profile.trustedContactName) { mutableStateOf(profile.trustedContactName) }
     var trustedPhone by remember(profile.trustedContactPhone) { mutableStateOf(profile.trustedContactPhone) }
+    var medicalConditions by remember(profile.medicalConditions) { mutableStateOf(profile.medicalConditions) }
+    var medications by remember(profile.medications) { mutableStateOf(profile.medications) }
+    var medicalNotes by remember(profile.medicalNotes) { mutableStateOf(profile.medicalNotes) }
     var propertyType by remember { mutableStateOf("CASA") }
     var cameraNotes by remember { mutableStateOf("") }
 
@@ -297,6 +317,108 @@ fun AccountNetworkScreen(
                         Icon(Icons.Filled.NotificationsActive, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(modifier = Modifier.width(8.dp))
                         Text("Probar Simulacro Local (sin avisar a nadie)")
+                    }
+                }
+            }
+        }
+
+        // 4B. Ficha Médica de Emergencia (visible en alertas reales para vecinos / 107)
+        item {
+            Card(
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                shape = RoundedCornerShape(18.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .border(
+                        1.dp,
+                        if (profile.hasMedicalInfo) PanicCrimson.copy(alpha = 0.65f) else MaterialTheme.colorScheme.outline,
+                        RoundedCornerShape(18.dp)
+                    )
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Filled.MedicalServices, contentDescription = null, tint = PanicCrimson)
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = "Ficha Médica de Emergencia",
+                            style = MaterialTheme.typography.titleMedium
+                        )
+                    }
+                    Text(
+                        text = "Si activás una alerta, tus vecinos y quien llame al 107/SAME verán tus condiciones médicas y medicación habitual.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        MEDICAL_CONDITION_PRESETS.forEach { preset ->
+                            val currentItems = medicalConditions
+                                .split(",")
+                                .map { it.trim() }
+                                .filter { it.isNotEmpty() }
+                            val selected = currentItems.any { it.equals(preset, ignoreCase = true) }
+                            FilterChip(
+                                selected = selected,
+                                onClick = {
+                                    val updated = if (selected) {
+                                        currentItems.filterNot { it.equals(preset, ignoreCase = true) }
+                                    } else {
+                                        currentItems + preset
+                                    }
+                                    val joined = updated.joinToString(", ")
+                                    if (joined.length <= 200) {
+                                        medicalConditions = joined
+                                    }
+                                },
+                                label = { Text(preset, style = MaterialTheme.typography.labelSmall) }
+                            )
+                        }
+                    }
+                    OutlinedTextField(
+                        value = medicalConditions,
+                        onValueChange = { if (it.length <= 200) medicalConditions = it },
+                        label = { Text("Condiciones médicas (${medicalConditions.length}/200)") },
+                        placeholder = { Text("Ej. Hipertensión, Diabetes tipo 2, Ceguera...") },
+                        maxLines = 2,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("medical_conditions_input")
+                    )
+                    OutlinedTextField(
+                        value = medications,
+                        onValueChange = { if (it.length <= 200) medications = it },
+                        label = { Text("Medicación habitual y dosis (${medications.length}/200)") },
+                        placeholder = { Text("Ej. Enalapril 10mg, Metformina, Insulina...") },
+                        maxLines = 2,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("medical_medications_input")
+                    )
+                    OutlinedTextField(
+                        value = medicalNotes,
+                        onValueChange = { if (it.length <= 200) medicalNotes = it },
+                        label = { Text("Observación vital (opcional, ${medicalNotes.length}/200)") },
+                        placeholder = { Text("Ej. Grupo 0+, alérgico a penicilina...") },
+                        maxLines = 2,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("medical_notes_input")
+                    )
+                    Button(
+                        onClick = { onUpdateMedicalInfo(medicalConditions, medications, medicalNotes) },
+                        enabled = !isBusy,
+                        colors = ButtonDefaults.buttonColors(containerColor = SafeEmerald, contentColor = NightCanvas),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("save_medical_info_button")
+                    ) {
+                        Text("Guardar ficha médica")
                     }
                 }
             }

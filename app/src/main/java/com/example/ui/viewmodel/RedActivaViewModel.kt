@@ -246,7 +246,10 @@ class RedActivaViewModel(
         longitude: Double,
         invitedByCode: String,
         trustedContactName: String,
-        trustedContactPhone: String
+        trustedContactPhone: String,
+        medicalConditions: String = "",
+        medications: String = "",
+        medicalNotes: String = ""
     ) {
         viewModelScope.launch {
             _isBusy.value = true
@@ -261,7 +264,10 @@ class RedActivaViewModel(
                 longitude = longitude,
                 invitedByCode = invitedByCode,
                 trustedContactName = trustedContactName,
-                trustedContactPhone = trustedContactPhone
+                trustedContactPhone = trustedContactPhone,
+                medicalConditions = medicalConditions,
+                medications = medications,
+                medicalNotes = medicalNotes
             )
             _isBusy.value = false
             result.onFailure { _actionMessage.value = it.localizedMessage ?: "No se pudo guardar el registro" }
@@ -430,11 +436,59 @@ class RedActivaViewModel(
         }
     }
 
-    fun startWalkSession(destinationLabel: String, durationMinutes: Long, notifyTargetName: String) {
+    fun deleteReport(reportId: String) {
         viewModelScope.launch {
-            repository.startWalkSession(destinationLabel, durationMinutes, notifyTargetName)
+            _isBusy.value = true
+            val res = repository.deleteReport(reportId)
+            _isBusy.value = false
+            res.onSuccess { _actionMessage.value = "Reporte eliminado." }
+                .onFailure { _actionMessage.value = it.localizedMessage ?: "No se pudo eliminar el reporte" }
+        }
+    }
+
+    fun startWalkSession(
+        destinationLabel: String,
+        durationMinutes: Long,
+        notifyTargetName: String,
+        transportType: String = "CAMINANDO",
+        transportLine: String = "",
+        currentLocationLabel: String = "",
+        currentLat: Double? = null,
+        currentLng: Double? = null,
+        liveLocationActive: Boolean = true
+    ) {
+        viewModelScope.launch {
+            repository.startWalkSession(
+                destinationLabel = destinationLabel,
+                durationMinutes = durationMinutes,
+                notifyTargetName = notifyTargetName,
+                transportType = transportType,
+                transportLine = transportLine,
+                currentLocationLabel = currentLocationLabel,
+                currentLat = currentLat,
+                currentLng = currentLng,
+                liveLocationActive = liveLocationActive
+            )
                 .onSuccess { _actionMessage.value = "Modo 'Volviendo a Casa' iniciado ($durationMinutes min)." }
                 .onFailure { _actionMessage.value = it.localizedMessage ?: "No se pudo iniciar el seguimiento" }
+        }
+    }
+
+    fun updateWalkLiveLocation(
+        sessionId: String,
+        currentLat: Double,
+        currentLng: Double,
+        currentLocationLabel: String,
+        liveLocationActive: Boolean = true
+    ) {
+        viewModelScope.launch {
+            repository.updateWalkLiveLocation(
+                sessionId = sessionId,
+                currentLat = currentLat,
+                currentLng = currentLng,
+                currentLocationLabel = currentLocationLabel,
+                liveLocationActive = liveLocationActive
+            )
         }
     }
 
@@ -451,6 +505,19 @@ class RedActivaViewModel(
             repository.updateTrustedContact(name, phone)
                 .onSuccess { _actionMessage.value = "Contacto familiar actualizado." }
                 .onFailure { _actionMessage.value = it.localizedMessage ?: "No se pudo actualizar el contacto" }
+        }
+    }
+
+    fun updateMedicalInfo(conditions: String, medications: String, notes: String) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            val res = repository.updateMedicalInfo(conditions, medications, notes)
+            _isBusy.value = false
+            res.onSuccess {
+                _actionMessage.value = "Ficha médica actualizada para alertas de emergencia."
+            }.onFailure {
+                _actionMessage.value = it.localizedMessage ?: "No se pudo guardar la ficha médica"
+            }
         }
     }
 
@@ -531,7 +598,10 @@ class RedActivaViewModel(
             longitude = sampleLng,
             status = "ACTIVE",
             responderCount = 0L,
-            silentMode = false
+            silentMode = false,
+            medicalConditions = profile.medicalConditions,
+            medications = profile.medications,
+            medicalNotes = profile.medicalNotes
         )
     }
 

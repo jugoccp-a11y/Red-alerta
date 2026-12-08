@@ -30,6 +30,7 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Map
+import androidx.compose.material.icons.filled.MedicalServices
 import androidx.compose.material.icons.filled.NotificationsOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AssistChip
@@ -176,9 +177,79 @@ fun ActiveAlertScreen(
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             item {
+                // Ficha del siniestro y condiciones médicas / medicación del vecino
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .border(
+                            1.dp,
+                            if (alert.hasMedicalInfo) PanicCrimson else MaterialTheme.colorScheme.outline,
+                            RoundedCornerShape(16.dp)
+                        )
+                        .testTag("alert_medical_card")
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                imageVector = Icons.Filled.MedicalServices,
+                                contentDescription = null,
+                                tint = if (alert.hasMedicalInfo) PanicCrimson else CivicSky,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = "Siniestro y ficha médica",
+                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                color = if (alert.hasMedicalInfo) PanicCrimson else CivicSky
+                            )
+                        }
+                        Text(
+                            text = "${alert.senderName} está sufriendo ${alert.typeEnum.incidentPhrase}.",
+                            style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold),
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        if (alert.hasMedicalInfo) {
+                            if (alert.medicalConditions.isNotBlank()) {
+                                Text(
+                                    text = "Condiciones médicas: ${alert.medicalConditions}",
+                                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                                    color = CautionAmber
+                                )
+                            }
+                            if (alert.medications.isNotBlank()) {
+                                Text(
+                                    text = "Medicación habitual: ${alert.medications}",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = Color.White
+                                )
+                            }
+                            if (alert.medicalNotes.isNotBlank()) {
+                                Text(
+                                    text = "Observaciones: ${alert.medicalNotes}",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        } else {
+                            Text(
+                                text = "Sin condiciones médicas ni medicación declaradas en su ficha.",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+            }
+
+            item {
                 // Botones gigantes de llamada rápida 911 / 100 / 107
                 Text(
-                    text = "Llamada rápida (dictá la dirección de arriba):",
+                    text = "Llamada rápida (dictá la dirección y ficha médica):",
                     style = MaterialTheme.typography.labelLarge,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )

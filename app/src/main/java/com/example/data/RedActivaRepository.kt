@@ -248,7 +248,10 @@ class RedActivaRepository(
         longitude: Double,
         invitedByCode: String,
         trustedContactName: String,
-        trustedContactPhone: String
+        trustedContactPhone: String,
+        medicalConditions: String = "",
+        medications: String = "",
+        medicalNotes: String = ""
     ): Result<Unit> {
         var path = "users/${auth.currentUser?.uid ?: "unauthenticated"}"
         return try {
@@ -294,6 +297,15 @@ class RedActivaRepository(
             }
             if (trustedContactPhone.trim().isNotEmpty()) {
                 payload["trustedContactPhone"] = trustedContactPhone.trim().take(25)
+            }
+            if (medicalConditions.trim().isNotEmpty()) {
+                payload["medicalConditions"] = medicalConditions.trim().take(200)
+            }
+            if (medications.trim().isNotEmpty()) {
+                payload["medications"] = medications.trim().take(200)
+            }
+            if (medicalNotes.trim().isNotEmpty()) {
+                payload["medicalNotes"] = medicalNotes.trim().take(200)
             }
 
             if (!existingUser.exists()) {
@@ -443,6 +455,33 @@ class RedActivaRepository(
         }
     }
 
+    suspend fun updateMedicalInfo(
+        medicalConditions: String,
+        medications: String,
+        medicalNotes: String
+    ): Result<Unit> {
+        var path = "users/${auth.currentUser?.uid ?: "unauthenticated"}"
+        return try {
+            val uid = requireUserId()
+            val ref = db.collection("users").document(uid)
+            path = ref.path
+            ref.update(
+                mapOf(
+                    "medicalConditions" to medicalConditions.trim().take(200),
+                    "medications" to medications.trim().take(200),
+                    "medicalNotes" to medicalNotes.trim().take(200),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
     suspend fun updatePlanTier(targetTier: PlanTier): Result<Unit> {
         var path = "users/${auth.currentUser?.uid ?: "unauthenticated"}"
         return try {
@@ -514,24 +553,32 @@ class RedActivaRepository(
             val alertId = "alert_${UUID.randomUUID().toString().replace("-", "").take(16)}"
             val docRef = db.collection("alerts").document(alertId)
             path = docRef.path
-            docRef.set(
-                mapOf(
-                    "userId" to uid,
-                    "senderName" to profile.fullName.take(60),
-                    "senderAddress" to profile.address.take(120),
-                    "barrioId" to profile.barrioId,
-                    "barrioName" to profile.barrioName.take(60),
-                    "municipality" to profile.municipality.take(60),
-                    "emergencyType" to emergencyType.name,
-                    "latitude" to latitude,
-                    "longitude" to longitude,
-                    "status" to "ACTIVE",
-                    "responderCount" to 0L,
-                    "silentMode" to silentMode,
-                    "createdAt" to FieldValue.serverTimestamp(),
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
-            ).await()
+            val payload = mutableMapOf<String, Any?>(
+                "userId" to uid,
+                "senderName" to profile.fullName.take(60),
+                "senderAddress" to profile.address.take(120),
+                "barrioId" to profile.barrioId,
+                "barrioName" to profile.barrioName.take(60),
+                "municipality" to profile.municipality.take(60),
+                "emergencyType" to emergencyType.name,
+                "latitude" to latitude,
+                "longitude" to longitude,
+                "status" to "ACTIVE",
+                "responderCount" to 0L,
+                "silentMode" to silentMode,
+                "createdAt" to FieldValue.serverTimestamp(),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            if (profile.medicalConditions.isNotBlank()) {
+                payload["medicalConditions"] = profile.medicalConditions.trim().take(200)
+            }
+            if (profile.medications.isNotBlank()) {
+                payload["medications"] = profile.medications.trim().take(200)
+            }
+            if (profile.medicalNotes.isNotBlank()) {
+                payload["medicalNotes"] = profile.medicalNotes.trim().take(200)
+            }
+            docRef.set(payload.filterValues { it != null }).await()
             Result.success(alertId)
         } catch (e: CancellationException) {
             throw e
@@ -777,38 +824,103 @@ class RedActivaRepository(
         }
     }
 
+    suspend fun deleteReport(reportId: String): Result<Unit> {
+        val path = "reports/$reportId"
+        return try {
+            requireUserId()
+            require(reportId.isNotBlank())
+            db.collection("reports").document(reportId).delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(e)
+        }
+    }
+
     suspend fun startWalkSession(
         destinationLabel: String,
         durationMinutes: Long,
-        notifyTargetName: String
+        notifyTargetName: String,
+        transportType: String = "CAMINANDO",
+        transportLine: String = "",
+        currentLocationLabel: String = "",
+        currentLat: Double? = null,
+        currentLng: Double? = null,
+        liveLocationActive: Boolean = true
     ): Result<String> {
         var path = "users/${auth.currentUser?.uid ?: "unauthenticated"}/walk_sessions"
         return try {
             val uid = requireUserId()
-            val cleanDest = destinationLabel.trim().take(80)
+            val cleanDest = destinationLabel.trim().take(100)
             val cleanNotify = notifyTargetName.trim().take(60).ifBlank { "Contacto de confianza" }
-            require(cleanDest.length >= 2) { "Indicá el origen o trayecto." }
+            val validTransport = transportType.takeIf { it in setOf("CAMINANDO", "COLECTIVO", "TREN", "OTRO") } ?: "CAMINANDO"
+            require(cleanDest.length >= 2) { "Indicá el origen o destino del recorrido." }
             require(durationMinutes in 5L..120L) { "Elegí un tiempo entre 5 y 120 minutos." }
 
             val sessionId = "walk_${UUID.randomUUID().toString().replace("-", "").take(16)}"
             val ref = db.collection("users").document(uid).collection("walk_sessions").document(sessionId)
             path = ref.path
-            ref.set(
-                mapOf(
-                    "userId" to uid,
-                    "destinationLabel" to cleanDest,
-                    "durationMinutes" to durationMinutes,
-                    "status" to "ACTIVE",
-                    "notifyTargetName" to cleanNotify,
-                    "createdAt" to FieldValue.serverTimestamp(),
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
-            ).await()
+            val payload = mutableMapOf<String, Any?>(
+                "userId" to uid,
+                "destinationLabel" to cleanDest,
+                "durationMinutes" to durationMinutes,
+                "status" to "ACTIVE",
+                "notifyTargetName" to cleanNotify,
+                "transportType" to validTransport,
+                "transportLine" to transportLine.trim().take(60),
+                "currentLocationLabel" to currentLocationLabel.trim().take(120),
+                "liveLocationActive" to liveLocationActive,
+                "createdAt" to FieldValue.serverTimestamp(),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            if (currentLat != null && currentLng != null && currentLat in -90.0..90.0 && currentLng in -180.0..180.0) {
+                payload["currentLat"] = currentLat
+                payload["currentLng"] = currentLng
+                payload["locationUpdatedAt"] = FieldValue.serverTimestamp()
+            }
+            ref.set(payload.filterValues { it != null }).await()
             Result.success(sessionId)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updateWalkLiveLocation(
+        sessionId: String,
+        currentLat: Double,
+        currentLng: Double,
+        currentLocationLabel: String,
+        liveLocationActive: Boolean = true
+    ): Result<Unit> {
+        val uidOrPlaceholder = auth.currentUser?.uid ?: "unauthenticated"
+        val path = "users/$uidOrPlaceholder/walk_sessions/$sessionId"
+        return try {
+            val uid = requireUserId()
+            require(sessionId.isNotBlank())
+            require(currentLat in -90.0..90.0 && currentLng in -180.0..180.0) {
+                "Coordenadas fuera de rango."
+            }
+            db.collection("users").document(uid).collection("walk_sessions").document(sessionId)
+                .update(
+                    mapOf(
+                        "currentLat" to currentLat,
+                        "currentLng" to currentLng,
+                        "currentLocationLabel" to currentLocationLabel.trim().take(120),
+                        "liveLocationActive" to liveLocationActive,
+                        "locationUpdatedAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
             Result.failure(e)
         }
     }
@@ -823,6 +935,7 @@ class RedActivaRepository(
                 .update(
                     mapOf(
                         "status" to status,
+                        "liveLocationActive" to false,
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
                 ).await()
