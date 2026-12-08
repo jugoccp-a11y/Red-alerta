@@ -12,10 +12,10 @@ android {
   namespace = "com.example"
   compileSdk { version = release(36) { minorApiLevel = 1 } }
 
-  defaultConfig {
-    applicationId = "com.aistudio.redactiva.mqtbrx"
-    minSdk = 24
-    targetSdk = 36
+    defaultConfig {
+        applicationId = "com.aistudio.redactiva.mqtbrx"
+        minSdk = 24
+        targetSdk = 36
     versionCode = 1
     versionName = "1.0"
 

@@ -288,7 +288,7 @@ class RedActivaViewModel(
             _isBusy.value = false
             result.onSuccess { alertId ->
                 _selectedAlertId.value = alertId
-                _actionMessage.value = "Alerta enviada a vecinos dentro de 5 cuadras."
+                _actionMessage.value = "Alerta enviada a todo el barrio ${profile.barrioName}."
             }.onFailure {
                 _actionMessage.value = it.localizedMessage ?: "No se pudo emitir la alerta"
             }
@@ -517,6 +517,37 @@ class RedActivaViewModel(
                 _actionMessage.value = "Ficha médica actualizada para alertas de emergencia."
             }.onFailure {
                 _actionMessage.value = it.localizedMessage ?: "No se pudo guardar la ficha médica"
+            }
+        }
+    }
+
+    fun updateProfile(
+        fullName: String,
+        phone: String,
+        municipality: String,
+        barrioId: String,
+        barrioName: String,
+        address: String,
+        latitude: Double,
+        longitude: Double
+    ) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            val res = repository.updateNeighborProfile(
+                fullName = fullName,
+                phone = phone,
+                municipality = municipality,
+                barrioId = barrioId,
+                barrioName = barrioName,
+                address = address,
+                latitude = latitude,
+                longitude = longitude
+            )
+            _isBusy.value = false
+            res.onSuccess {
+                _actionMessage.value = "Perfil actualizado en $barrioName ($municipality)."
+            }.onFailure {
+                _actionMessage.value = it.localizedMessage ?: "No se pudo actualizar el perfil"
             }
         }
     }

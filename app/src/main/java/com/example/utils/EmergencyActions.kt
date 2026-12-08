@@ -5,6 +5,7 @@ import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.media.AudioAttributes
+import android.media.AudioFocusRequest
 import android.media.AudioFormat
 import android.media.AudioManager
 import android.media.AudioTrack
@@ -49,7 +50,7 @@ object EmergencyActions {
     }
 
     fun shareInviteCode(context: Context, inviteCode: String, barrioName: String) {
-        val message = "Sumate a Red Activa en el barrio $barrioName para recibir alertas vecinales a 5 cuadras. Código de invitación: $inviteCode"
+        val message = "Sumate a Red Activa en el barrio $barrioName para recibir alertas vecinales al instante en todo el barrio. Código de invitación: $inviteCode"
         val intent = Intent(Intent.ACTION_SEND).apply {
             type = "text/plain"
             putExtra(Intent.EXTRA_TEXT, message)
@@ -110,12 +111,15 @@ class LocalAlertPlayer(private val context: Context) {
     private var alarmJob: Job? = null
     private var activeTrack: AudioTrack? = null
     private var fallbackToneGenerator: ToneGenerator? = null
+    private var audioFocusRequest: AudioFocusRequest? = null
+    private var focusChangeListener: AudioManager.OnAudioFocusChangeListener? = null
 
-    fun startSirenAndVibration(scope: CoroutineScope, durationMillis: Long = 5_800L) {
+    fun startSirenAndVibration(scope: CoroutineScope, durationMillis: Long = 10_000L) {
         stop()
         alarmJob = scope.launch(Dispatchers.Default) {
-            triggerBalancedVibration()
-            val pcmSamples = buildBalancedAlarmMotif(sampleRate = 22_050)
+            requestEmergencyAudioFocus()
+            triggerAlertVibration()
+            val pcmSamples = buildUrgentAlarmMotif(sampleRate = 22_050)
             val bufferBytes = pcmSamples.size * 2
 
             val track = runCatching {
@@ -140,6 +144,7 @@ class LocalAlertPlayer(private val context: Context) {
 
             if (track != null && track.state == AudioTrack.STATE_INITIALIZED) {
                 activeTrack = track
+                runCatching { track.setVolume(AudioTrack.getMaxVolume()) }
                 val start = System.currentTimeMillis()
                 while (isActive && System.currentTimeMillis() - start < durationMillis) {
                     runCatching {
@@ -148,15 +153,15 @@ class LocalAlertPlayer(private val context: Context) {
                         track.write(pcmSamples, 0, pcmSamples.size)
                         track.play()
                     }
-                    delay(1_850L)
+                    delay(1_150L)
                 }
             } else {
-                val generator = runCatching { ToneGenerator(AudioManager.STREAM_ALARM, 62) }.getOrNull()
+                val generator = runCatching { ToneGenerator(AudioManager.STREAM_ALARM, 96) }.getOrNull()
                 fallbackToneGenerator = generator
                 val start = System.currentTimeMillis()
                 while (isActive && System.currentTimeMillis() - start < durationMillis) {
-                    runCatching { generator?.startTone(ToneGenerator.TONE_PROP_BEEP2, 320) }
-                    delay(1_600L)
+                    runCatching { generator?.startTone(ToneGenerator.TONE_CDMA_ALERT_CALL_GUARD, 650) }
+                    delay(1_100L)
                 }
             }
             stop()
@@ -164,17 +169,17 @@ class LocalAlertPlayer(private val context: Context) {
     }
 
     /**
-     * Motivo tipo alarma barrial equilibrada (dos pulsos cálidos 880 Hz -> 659 Hz con ataque y caída suaves),
-     * lo suficientemente claro para avisar de un siniestro sin resultar estridente.
+     * Motivo de alarma vecinal potente y claro (988 Hz <-> 740 Hz con armónicos pensados para parlantes de celular),
+     * lo suficientemente fuerte para despertar o alertar rápido sin distorsión molesta.
      */
-    private fun buildBalancedAlarmMotif(sampleRate: Int): ShortArray {
-        val noteSamples = (sampleRate * 0.22).toInt()
-        val gapSamples = (sampleRate * 0.08).toInt()
+    private fun buildUrgentAlarmMotif(sampleRate: Int): ShortArray {
+        val noteSamples = (sampleRate * 0.24).toInt()
+        val gapSamples = (sampleRate * 0.05).toInt()
         val total = noteSamples * 3 + gapSamples * 2
         val out = ShortArray(total)
 
         fun writeTone(offset: Int, freqHz: Double, peakAmp: Double) {
-            val fade = (noteSamples * 0.18).toInt().coerceAtLeast(1)
+            val fade = (noteSamples * 0.08).toInt().coerceAtLeast(1)
             for (i in 0 until noteSamples) {
                 val env = when {
                     i < fade -> i.toDouble() / fade
@@ -183,34 +188,77 @@ class LocalAlertPlayer(private val context: Context) {
                 }.coerceIn(0.0, 1.0)
                 val t = i.toDouble() / sampleRate
                 val fundamental = sin(2.0 * PI * freqHz * t)
-                val warmHarmonic = 0.22 * sin(2.0 * PI * (freqHz * 1.5) * t)
-                val sample = ((fundamental + warmHarmonic) / 1.22) * peakAmp * env * Short.MAX_VALUE
+                val harmonic2 = 0.38 * sin(2.0 * PI * (freqHz * 2.0) * t)
+                val harmonic3 = 0.20 * sin(2.0 * PI * (freqHz * 1.5) * t)
+                val sample = ((fundamental + harmonic2 + harmonic3) / 1.58) * peakAmp * env * Short.MAX_VALUE
                 out[offset + i] = sample.toInt().coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).toShort()
             }
         }
 
-        writeTone(0, 880.0, 0.52)
-        writeTone(noteSamples + gapSamples, 659.25, 0.48)
-        writeTone((noteSamples + gapSamples) * 2, 880.0, 0.50)
+        writeTone(0, 987.77, 0.90)
+        writeTone(noteSamples + gapSamples, 740.00, 0.88)
+        writeTone((noteSamples + gapSamples) * 2, 987.77, 0.92)
         return out
+    }
+
+    private fun requestEmergencyAudioFocus() {
+        runCatching {
+            val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
+            val listener = AudioManager.OnAudioFocusChangeListener { }
+            focusChangeListener = listener
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                val req = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
+                    .setAudioAttributes(
+                        AudioAttributes.Builder()
+                            .setUsage(AudioAttributes.USAGE_ALARM)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                            .build()
+                    )
+                    .setOnAudioFocusChangeListener(listener)
+                    .build()
+                audioFocusRequest = req
+                audioManager.requestAudioFocus(req)
+            } else {
+                @Suppress("DEPRECATION")
+                audioManager.requestAudioFocus(
+                    listener,
+                    AudioManager.STREAM_ALARM,
+                    AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK
+                )
+            }
+        }
+    }
+
+    private fun abandonEmergencyAudioFocus() {
+        runCatching {
+            val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                audioFocusRequest?.let { audioManager.abandonAudioFocusRequest(it) }
+                audioFocusRequest = null
+            } else {
+                @Suppress("DEPRECATION")
+                focusChangeListener?.let { audioManager.abandonAudioFocus(it) }
+            }
+            focusChangeListener = null
+        }
     }
 
     fun triggerShortHaptic() {
         runCatching {
             val vibrator = getVibrator() ?: return
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                vibrator.vibrate(VibrationEffect.createOneShot(85, VibrationEffect.DEFAULT_AMPLITUDE))
+                vibrator.vibrate(VibrationEffect.createOneShot(95, VibrationEffect.DEFAULT_AMPLITUDE))
             } else {
                 @Suppress("DEPRECATION")
-                vibrator.vibrate(85)
+                vibrator.vibrate(95)
             }
         }
     }
 
-    private fun triggerBalancedVibration() {
+    private fun triggerAlertVibration() {
         runCatching {
             val vibrator = getVibrator() ?: return
-            val pattern = longArrayOf(0, 220, 140, 220, 320, 220)
+            val pattern = longArrayOf(0, 350, 120, 350, 120, 420, 260, 350)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 vibrator.vibrate(VibrationEffect.createWaveform(pattern, -1))
             } else {
@@ -243,6 +291,7 @@ class LocalAlertPlayer(private val context: Context) {
             fallbackToneGenerator?.release()
         }
         fallbackToneGenerator = null
+        abandonEmergencyAudioFocus()
         runCatching { getVibrator()?.cancel() }
     }
 }

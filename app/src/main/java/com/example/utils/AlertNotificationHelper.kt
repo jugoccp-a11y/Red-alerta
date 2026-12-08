@@ -30,8 +30,8 @@ object AlertNotificationHelper {
                     CHANNEL_NAME,
                     NotificationManager.IMPORTANCE_HIGH
                 ).apply {
-                    description = "Avisos de siniestros vecinales dentro de 5 cuadras"
-                    setSound(null, null) // LocalAlertPlayer reproduce la alarma equilibrada
+                    description = "Avisos urgentes de siniestros vecinales en tu barrio"
+                    setSound(null, null) // LocalAlertPlayer reproduce la alarma sonora del dispositivo
                     enableVibration(false)
                 }
                 manager.createNotificationChannel(channel)
@@ -42,7 +42,8 @@ object AlertNotificationHelper {
     fun showEmergencyNotification(
         context: Context,
         alert: PanicAlert,
-        distanceMeters: Double
+        distanceMeters: Double,
+        activatedAtMs: Long = alert.createdAt?.toDate()?.time ?: System.currentTimeMillis()
     ) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             val granted = ContextCompat.checkSelfPermission(
@@ -54,11 +55,11 @@ object AlertNotificationHelper {
 
         ensureChannel(context)
         val blocksText = GeoUtils.formatBlocksOnly(distanceMeters)
-        val title = "Siniestro en curso a $blocksText"
-        val baseLine = "${alert.senderName} está sufriendo ${alert.typeEnum.incidentPhrase}."
+        val title = "\u2757 Siniestro en ${alert.barrioName} (a $blocksText)"
+        val baseLine = "\u26A0\uFE0F ${alert.senderName} está sufriendo ${alert.typeEnum.incidentPhrase}."
         val bigText = buildString {
             append(baseLine)
-            append("\nUbicación: ${alert.senderAddress} · ${alert.barrioName}")
+            append("\nUbicación: ${alert.senderAddress} · ${alert.barrioName}, ${alert.municipality}")
             if (alert.hasMedicalInfo) {
                 append("\nFicha médica: ${alert.formattedMedicalSummary}")
             }
@@ -82,12 +83,22 @@ object AlertNotificationHelper {
             .setStyle(NotificationCompat.BigTextStyle().bigText(bigText))
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setCategory(NotificationCompat.CATEGORY_ALARM)
+            .setColor(0xFFD32F2F.toInt())
+            .setWhen(activatedAtMs)
+            .setShowWhen(true)
+            .setUsesChronometer(true)
             .setAutoCancel(true)
             .setContentIntent(pendingIntent)
             .build()
 
         runCatching {
             NotificationManagerCompat.from(context).notify(alert.id.hashCode(), notification)
+        }
+    }
+
+    fun cancelEmergencyNotification(context: Context, alertId: String) {
+        runCatching {
+            NotificationManagerCompat.from(context).cancel(alertId.hashCode())
         }
     }
 }

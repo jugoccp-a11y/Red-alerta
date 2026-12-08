@@ -32,6 +32,8 @@ import androidx.credentials.CredentialManager
 import androidx.credentials.CustomCredential
 import androidx.credentials.GetCredentialRequest
 import androidx.credentials.exceptions.GetCredentialCancellationException
+import androidx.credentials.exceptions.GetCredentialUnsupportedException
+import androidx.credentials.exceptions.NoCredentialException
 import com.example.R
 import com.google.android.libraries.identity.googleid.GetGoogleIdOption
 import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
@@ -181,6 +183,12 @@ fun onGoogleSignInClicked(
         } catch (e: GetCredentialCancellationException) {
             Log.w("Auth", "Google Sign-In cancelled or dismissed: ${e.message}", e)
             onAuthCancelled()
+        } catch (e: NoCredentialException) {
+            Log.w("Auth", "No Google account found on device", e)
+            onAuthError("Agregá o iniciá sesión con una cuenta de Google en Ajustes del teléfono e intentá de nuevo.")
+        } catch (e: GetCredentialUnsupportedException) {
+            Log.w("Auth", "Credential Manager unsupported on device", e)
+            onAuthError("Actualizá Google Play Services en este teléfono para poder iniciar sesión con Google.")
         } catch (e: Exception) {
             Log.e("Auth", "Google Sign-In failed", e)
             onAuthError(e.localizedMessage ?: "No se pudo iniciar sesión con Google")

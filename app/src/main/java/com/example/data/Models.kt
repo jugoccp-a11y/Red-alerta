@@ -268,4 +268,16 @@ object GeoUtils {
     fun isWithinFiveBlocks(lat1: Double, lon1: Double, lat2: Double, lon2: Double): Boolean {
         return distanceMeters(lat1, lon1, lat2, lon2) <= PANIC_RADIUS_METERS
     }
+
+    fun formatElapsedSince(activatedAtMs: Long, nowMs: Long = System.currentTimeMillis()): String {
+        val totalSeconds = ((nowMs - activatedAtMs) / 1000L).coerceAtLeast(0L)
+        val hours = totalSeconds / 3600L
+        val mins = (totalSeconds % 3600L) / 60L
+        val secs = totalSeconds % 60L
+        return if (hours > 0L) {
+            String.format("%dh %02dm %02ds", hours, mins, secs)
+        } else {
+            String.format("%02dm %02ds", mins, secs)
+        }
+    }
 }

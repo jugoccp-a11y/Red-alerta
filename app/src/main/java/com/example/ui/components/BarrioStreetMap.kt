@@ -74,9 +74,14 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import coil.ImageLoader
 import coil.compose.AsyncImage
+import coil.disk.DiskCache
+import coil.memory.MemoryCache
 import coil.request.CachePolicy
 import coil.request.ImageRequest
+import android.content.Context
+import android.graphics.Bitmap
 import com.example.data.GeoUtils
 import com.example.data.PANIC_RADIUS_METERS
 import com.example.data.PanicAlert
@@ -151,6 +156,32 @@ private fun buildTileUrls(style: StreetTileStyle, zoom: Int, x: Int, y: Int): Pa
     }
 }
 
+private object MapTileImageLoader {
+    @Volatile
+    private var instance: ImageLoader? = null
+
+    fun get(context: Context): ImageLoader {
+        return instance ?: synchronized(this) {
+            instance ?: ImageLoader.Builder(context.applicationContext)
+                .allowRgb565(true)
+                .crossfade(false)
+                .memoryCache {
+                    MemoryCache.Builder(context.applicationContext)
+                        .maxSizePercent(0.12)
+                        .build()
+                }
+                .diskCache {
+                    DiskCache.Builder()
+                        .directory(context.applicationContext.cacheDir.resolve("map_tiles_cache"))
+                        .maxSizeBytes(32L * 1024L * 1024L)
+                        .build()
+                }
+                .build()
+                .also { instance = it }
+        }
+    }
+}
+
 @Composable
 fun BarrioStreetMap(
     homeLat: Double,
@@ -208,17 +239,26 @@ fun BarrioStreetMap(
 
     val baseTilePx = with(density) { 256.dp.toPx() }
     val tilePx = baseTilePx * gestureScale
+    val tileImageLoader = remember(context) { MapTileImageLoader.get(context) }
 
-    val pulseTransition = rememberInfiniteTransition(label = "radarPulse")
-    val pulseFactor by pulseTransition.animateFloat(
-        initialValue = 0.85f,
-        targetValue = 1.08f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(1600),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "pulse"
-    )
+    val hasAnimatedOverlay = remember(mapPins, liveGpsLat, liveGpsLng) {
+        mapPins.any { (it.isAlert && it.isOpen) || it.isWalkLive } || (liveGpsLat != null && liveGpsLng != null)
+    }
+    val pulseFactor = if (hasAnimatedOverlay) {
+        val pulseTransition = rememberInfiniteTransition(label = "radarPulse")
+        val animated by pulseTransition.animateFloat(
+            initialValue = 0.85f,
+            targetValue = 1.08f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(1600),
+                repeatMode = RepeatMode.Reverse
+            ),
+            label = "pulse"
+        )
+        animated
+    } else {
+        1f
+    }
 
     Box(
         modifier = modifier
@@ -348,6 +388,8 @@ fun BarrioStreetMap(
                                 ImageRequest.Builder(context)
                                     .data(activeUrl)
                                     .addHeader("User-Agent", "RedActivaAndroid/1.0 (com.aistudio.redactiva.mqtbrx)")
+                                    .bitmapConfig(Bitmap.Config.RGB_565)
+                                    .allowRgb565(true)
                                     .diskCachePolicy(CachePolicy.ENABLED)
                                     .memoryCachePolicy(CachePolicy.ENABLED)
                                     .crossfade(false)
@@ -355,6 +397,7 @@ fun BarrioStreetMap(
                             }
                             AsyncImage(
                                 model = request,
+                                imageLoader = tileImageLoader,
                                 contentDescription = null,
                                 contentScale = ContentScale.FillBounds,
                                 onError = {

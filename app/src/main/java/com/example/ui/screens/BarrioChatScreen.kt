@@ -42,6 +42,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -52,11 +53,14 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.data.BarrioChatMessage
+import com.example.data.GeoUtils
 import com.example.data.PanicAlert
 import com.example.data.UserProfile
 import com.example.ui.theme.CivicSky
 import com.example.ui.theme.PanicCrimson
 import com.example.ui.theme.PanicCrimsonDark
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import java.text.SimpleDateFormat
 import java.util.Locale
 
@@ -65,6 +69,7 @@ fun BarrioChatScreen(
     profile: UserProfile,
     neighborsCount: Long,
     activeAlerts: List<PanicAlert>,
+    alertFirstSeenMs: Map<String, Long> = emptyMap(),
     messages: List<BarrioChatMessage>,
     onSendMessage: (String) -> Unit,
     onDeleteMessage: (String) -> Unit,
@@ -78,6 +83,15 @@ fun BarrioChatScreen(
 
     val openAlerts = remember(activeAlerts) {
         activeAlerts.filter { it.isAlertActive }
+    }
+    var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(openAlerts.isNotEmpty()) {
+        if (openAlerts.isNotEmpty()) {
+            while (isActive) {
+                nowMs = System.currentTimeMillis()
+                delay(1_000L)
+            }
+        }
     }
 
     LaunchedEffect(messages.size) {
@@ -176,13 +190,16 @@ fun BarrioChatScreen(
                                     )
                                     Spacer(modifier = Modifier.width(8.dp))
                                     Column {
+                                        val activatedMs = alert.createdAt?.toDate()?.time
+                                            ?: alertFirstSeenMs[alert.id]
+                                            ?: nowMs
                                         Text(
-                                            text = "Alerta activa: ${alert.senderName}",
+                                            text = "\u2757 Alerta activa: ${alert.senderName}",
                                             style = MaterialTheme.typography.labelLarge,
                                             color = Color.White
                                         )
                                         Text(
-                                            text = "Tocar para abrir chat operativo",
+                                            text = "Hace ${GeoUtils.formatElapsedSince(activatedMs, nowMs)} · Tocar para abrir chat operativo",
                                             style = MaterialTheme.typography.labelSmall,
                                             color = Color.White.copy(alpha = 0.85f)
                                         )

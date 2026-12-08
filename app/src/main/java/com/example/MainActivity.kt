@@ -335,7 +335,7 @@ private fun AuthenticatedShell(
                     },
                     onStartSimulacro = {
                         viewModel.startLocalSimulacro(profile)
-                        localAlertPlayer.startSirenAndVibration(scope, durationMillis = 5_800L)
+                        localAlertPlayer.startSirenAndVibration(scope, durationMillis = 10_000L)
                         val sampleAlert = PanicAlert(
                             id = "simulacro_local_1",
                             userId = profile.userId,
@@ -355,10 +355,15 @@ private fun AuthenticatedShell(
                         val simDist = GeoUtils.distanceMeters(
                             profile.latitude, profile.longitude, sampleAlert.latitude, sampleAlert.longitude
                         )
-                        AlertNotificationHelper.showEmergencyNotification(context, sampleAlert, simDist)
+                        AlertNotificationHelper.showEmergencyNotification(
+                            context = context,
+                            alert = sampleAlert,
+                            distanceMeters = simDist,
+                            activatedAtMs = System.currentTimeMillis()
+                        )
                     },
                     onPlayBalancedAlarm = {
-                        localAlertPlayer.startSirenAndVibration(scope, durationMillis = 5_800L)
+                        localAlertPlayer.startSirenAndVibration(scope, durationMillis = 10_000L)
                     },
                     onStopSiren = { localAlertPlayer.stop() },
                     viewModel = viewModel,
@@ -415,6 +420,7 @@ private fun RedActivaMainContent(
     var liveGpsFix by remember { mutableStateOf<GpsFixResult?>(null) }
     var isLocatingGps by remember { mutableStateOf(false) }
     var notifiedAlertIds by remember { mutableStateOf(emptySet<String>()) }
+    var alertFirstSeenMs by remember { mutableStateOf(emptyMap<String, Long>()) }
 
     val activeWalkSession = remember(walkSessions) {
         walkSessions.firstOrNull { it.status == "ACTIVE" }
@@ -459,19 +465,37 @@ private fun RedActivaMainContent(
         }
     }
 
-    // Sonido equilibrado y notificación enriquecida ante siniestros vecinos dentro de 5 cuadras
-    LaunchedEffect(alerts, profile.latitude, profile.longitude, profile.userId) {
-        val nearbyIncoming = alerts.filter { alert ->
-            alert.isAlertActive &&
-                alert.userId != profile.userId &&
-                GeoUtils.isWithinFiveBlocks(profile.latitude, profile.longitude, alert.latitude, alert.longitude)
+    // Alarma sonora y notificación enriquecida para TODOS los vecinos del mismo municipio y barrio
+    LaunchedEffect(alerts, profile.barrioId, profile.latitude, profile.longitude, profile.userId) {
+        val activeAlertsInBarrio = alerts.filter { it.isAlertActive }
+        val activeIds = activeAlertsInBarrio.map { it.id }.toSet()
+
+        // Limpiar notificaciones de alertas ya cerradas o eliminadas
+        val finishedIds = notifiedAlertIds - activeIds
+        finishedIds.forEach { AlertNotificationHelper.cancelEmergencyNotification(context, it) }
+        if (finishedIds.isNotEmpty()) {
+            notifiedAlertIds = notifiedAlertIds - finishedIds
         }
-        val newIncoming = nearbyIncoming.filter { it.id !in notifiedAlertIds }
+
+        val now = System.currentTimeMillis()
+        val missingTimes = activeAlertsInBarrio.filter { it.id !in alertFirstSeenMs }
+        val updatedFirstSeen = if (missingTimes.isNotEmpty()) {
+            alertFirstSeenMs + missingTimes.associate { it.id to (it.createdAt?.toDate()?.time ?: now) }
+        } else {
+            alertFirstSeenMs
+        }
+        if (updatedFirstSeen !== alertFirstSeenMs) {
+            alertFirstSeenMs = updatedFirstSeen
+        }
+
+        val barrioIncoming = activeAlertsInBarrio.filter { it.userId != profile.userId }
+        val newIncoming = barrioIncoming.filter { it.id !in notifiedAlertIds }
         if (newIncoming.isNotEmpty()) {
             notifiedAlertIds = notifiedAlertIds + newIncoming.map { it.id }
             val top = newIncoming.first()
             val dist = GeoUtils.distanceMeters(profile.latitude, profile.longitude, top.latitude, top.longitude)
-            AlertNotificationHelper.showEmergencyNotification(context, top, dist)
+            val activatedMs = top.createdAt?.toDate()?.time ?: updatedFirstSeen[top.id] ?: now
+            AlertNotificationHelper.showEmergencyNotification(context, top, dist, activatedMs)
             if (!top.silentMode) {
                 onPlayBalancedAlarm()
             }
@@ -513,12 +537,16 @@ private fun RedActivaMainContent(
 
     if (openedAlert != null) {
         val isSim = openedAlert.id.startsWith("simulacro_")
+        val activatedMs = openedAlert.createdAt?.toDate()?.time
+            ?: alertFirstSeenMs[openedAlert.id]
+            ?: remember(openedAlert.id) { System.currentTimeMillis() }
         ActiveAlertScreen(
             alert = openedAlert,
             profile = profile,
             messages = if (isSim) simulacroMessages else alertMessages,
             cooldownSeconds = chatCooldownSeconds,
             isSimulacro = isSim,
+            activatedAtMs = activatedMs,
             onBack = onCloseAlertScreen,
             onStopSiren = onStopSiren,
             onMarkCalled911 = { viewModel.markCalled911(openedAlert.id, profile.fullName) },
@@ -649,6 +677,7 @@ private fun RedActivaMainContent(
                     trafficLightStatus = trafficLightStatus,
                     alerts = alerts,
                     municipalityAlerts = municipalityAlerts,
+                    alertFirstSeenMs = alertFirstSeenMs,
                     reports = reports,
                     municipalityReports = municipalityReports,
                     activeWalkSession = activeWalkSession,
@@ -719,6 +748,7 @@ private fun RedActivaMainContent(
                     profile = profile,
                     neighborsCount = maxOf(barrioMembersCount, barrioStats?.registeredCount ?: 0L, 1L),
                     activeAlerts = alerts,
+                    alertFirstSeenMs = alertFirstSeenMs,
                     messages = barrioChatMessages,
                     onSendMessage = { text -> viewModel.sendBarrioChatMessage(profile, text) },
                     onDeleteMessage = { msgId -> viewModel.deleteBarrioChatMessage(profile.barrioId, msgId) },
@@ -786,6 +816,9 @@ private fun RedActivaMainContent(
                         viewModel.activatePlusOrRequest(profile, ref, trial)
                     },
                     onSwitchPlanPreview = { tier -> viewModel.switchPlanPreview(tier) },
+                    onUpdateProfile = { name, phone, muni, bId, bName, addr, lat, lng ->
+                        viewModel.updateProfile(name, phone, muni, bId, bName, addr, lat, lng)
+                    },
                     onUpdateTrustedContact = { name, phone -> viewModel.updateTrustedContact(name, phone) },
                     onUpdateMedicalInfo = { conditions, meds, notes ->
                         viewModel.updateMedicalInfo(conditions, meds, notes)

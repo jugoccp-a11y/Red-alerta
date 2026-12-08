@@ -89,6 +89,20 @@ test("User profile PII is isolated to owner and validates schema", async () => {
       updatedAt: new Date(Date.now() - 500),
     })
   );
+  // Owner can edit profile fields including municipality and barrio (e.g., Bicentenario)
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      fullName: "Juan Carlos Pérez",
+      phone: "1166669999",
+      municipality: "Moreno",
+      barrioId: "moreno_bicentenario",
+      barrioName: "Bicentenario",
+      address: "Calle Principal 450",
+      latitude: -34.6148,
+      longitude: -58.8095,
+      updatedAt: new Date(Date.now() - 300),
+    })
+  );
   await assertFails(
     aliceDb.collection("users").doc(ALICE_UID).update({
       createdAt: new Date(Date.now() - 100),

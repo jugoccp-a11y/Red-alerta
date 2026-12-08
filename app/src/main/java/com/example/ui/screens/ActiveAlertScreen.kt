@@ -47,10 +47,14 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -81,6 +85,7 @@ fun ActiveAlertScreen(
     messages: List<AlertMessage>,
     cooldownSeconds: Int,
     isSimulacro: Boolean,
+    activatedAtMs: Long = alert.createdAt?.toDate()?.time ?: System.currentTimeMillis(),
     onBack: () -> Unit,
     onStopSiren: () -> Unit,
     onMarkCalled911: () -> Unit,
@@ -91,6 +96,17 @@ fun ActiveAlertScreen(
     val context = LocalContext.current
     var chatInput by remember { mutableStateOf("") }
     var showDeleteConfirmDialog by remember { mutableStateOf(false) }
+
+    val resolvedActivatedMs = remember(alert.id, alert.createdAt, activatedAtMs) {
+        alert.createdAt?.toDate()?.time ?: activatedAtMs
+    }
+    var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(resolvedActivatedMs) {
+        while (isActive) {
+            nowMs = System.currentTimeMillis()
+            delay(1_000L)
+        }
+    }
 
     BackHandler(onBack = onBack)
 
@@ -130,7 +146,7 @@ fun ActiveAlertScreen(
                         )
                     }
                     Text(
-                        text = if (isSimulacro) stringResource(R.string.simulacro_badge) else "EMERGENCIA ACTIVA · ${alert.typeEnum.label.uppercase()}",
+                        text = if (isSimulacro) stringResource(R.string.simulacro_badge) else "\u2757 EMERGENCIA ACTIVA · ${alert.typeEnum.label.uppercase()}",
                         style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
                         color = if (isSimulacro) NightCanvas else Color.White,
                         modifier = Modifier.weight(1f)
@@ -142,6 +158,21 @@ fun ActiveAlertScreen(
                             tint = if (isSimulacro) NightCanvas else Color.White
                         )
                     }
+                }
+
+                // Contador en tiempo real de activación de la alerta
+                Surface(
+                    color = if (isSimulacro) NightCanvas else CautionAmber,
+                    shape = RoundedCornerShape(999.dp)
+                ) {
+                    Text(
+                        text = "\u2757 Activada hace ${GeoUtils.formatElapsedSince(resolvedActivatedMs, nowMs)}",
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                        color = if (isSimulacro) CautionAmber else NightCanvas,
+                        modifier = Modifier
+                            .padding(horizontal = 12.dp, vertical = 5.dp)
+                            .testTag("alert_elapsed_timer")
+                    )
                 }
 
                 // Nombre y Dirección exacta del vecino en peligro

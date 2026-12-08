@@ -38,9 +38,12 @@ object BuenosAiresCatalog {
             name = "Moreno",
             barrios = listOf(
                 BarrioOption("moreno_la_reja", "La Reja", "Moreno", -34.6365, -58.8267),
+                BarrioOption("moreno_bicentenario", "Bicentenario", "Moreno", -34.6148, -58.8095),
                 BarrioOption("moreno_paso_del_rey", "Paso del Rey", "Moreno", -34.6562, -58.7618),
                 BarrioOption("moreno_centro", "Moreno Centro", "Moreno", -34.6487, -58.7914),
                 BarrioOption("moreno_francisco_alvarez", "Francisco Álvarez", "Moreno", -34.6226, -58.8672),
+                BarrioOption("moreno_cuartel_v", "Cuartel V", "Moreno", -34.5685, -58.8072),
+                BarrioOption("moreno_las_catonas", "Las Catonas", "Moreno", -34.6122, -58.7798),
                 BarrioOption("moreno_trujui", "Trujui", "Moreno", -34.5964, -58.7580)
             ),
             localDirectory = listOf(

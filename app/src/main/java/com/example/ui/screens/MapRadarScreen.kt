@@ -56,10 +56,12 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.isActive
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -105,6 +107,7 @@ fun MapRadarScreen(
     trafficLightStatus: TrafficLightStatus,
     alerts: List<PanicAlert>,
     municipalityAlerts: List<PanicAlert>,
+    alertFirstSeenMs: Map<String, Long> = emptyMap(),
     reports: List<IncidentReport>,
     municipalityReports: List<IncidentReport>,
     activeWalkSession: WalkSession?,
@@ -169,8 +172,17 @@ fun MapRadarScreen(
     val muniActiveAlertsCount = effectiveMuniAlerts.count { it.isAlertActive }
     val muniOpenReportsCount = effectiveMuniReports.count { it.status == "OPEN" }
 
-    val activeNearbyAlerts = alerts.filter {
-        it.isAlertActive && GeoUtils.isWithinFiveBlocks(profile.latitude, profile.longitude, it.latitude, it.longitude)
+    val activeBarrioAlerts = remember(alerts) {
+        alerts.filter { it.isAlertActive }
+    }
+    var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(activeBarrioAlerts.isNotEmpty()) {
+        if (activeBarrioAlerts.isNotEmpty()) {
+            while (isActive) {
+                nowMs = System.currentTimeMillis()
+                delay(1_000L)
+            }
+        }
     }
 
     val mapPins = remember(effectiveMuniAlerts, effectiveMuniReports, activeWalkSession) {
@@ -289,10 +301,13 @@ fun MapRadarScreen(
             }
         }
 
-        // Banner si hay alerta activa dentro de las 5 cuadras
-        if (activeNearbyAlerts.isNotEmpty()) {
-            val topAlert = activeNearbyAlerts.first()
+        // Banner si hay alerta activa en el barrio del usuario (mismo municipio + barrio)
+        if (activeBarrioAlerts.isNotEmpty()) {
+            val topAlert = activeBarrioAlerts.first()
             val dist = GeoUtils.distanceMeters(profile.latitude, profile.longitude, topAlert.latitude, topAlert.longitude)
+            val activatedMs = topAlert.createdAt?.toDate()?.time
+                ?: alertFirstSeenMs[topAlert.id]
+                ?: nowMs
             Surface(
                 color = PanicCrimsonDark,
                 shape = RoundedCornerShape(18.dp),
@@ -308,12 +323,12 @@ fun MapRadarScreen(
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "ALERTA ACTIVA A ${GeoUtils.formatDistanceAndBlocks(dist).uppercase()}",
+                            text = "\u2757 ALERTA EN ${profile.barrioName.uppercase()} · Hace ${GeoUtils.formatElapsedSince(activatedMs, nowMs)}",
                             style = MaterialTheme.typography.labelMedium,
-                            color = Color.White
+                            color = CautionAmber
                         )
                         Text(
-                            text = "${topAlert.senderName} · ${topAlert.senderAddress}",
+                            text = "${topAlert.senderName} (a ${GeoUtils.formatBlocksOnly(dist)}) · ${topAlert.senderAddress}",
                             style = MaterialTheme.typography.titleMedium,
                             color = Color.White
                         )
@@ -600,7 +615,7 @@ fun MapRadarScreen(
                         color = Color.White
                     )
                     Text(
-                        text = if (profile.hasPlusAccess) "Notifica a 5 cuadras · ${selectedEmergencyType.label}" else "Función Plan Plus ($5.000 ARS/mes) · Toca para activar",
+                        text = if (profile.hasPlusAccess) "Notifica a todo ${profile.barrioName} · ${selectedEmergencyType.label}" else "Función Plan Plus ($5.000 ARS/mes) · Toca para activar",
                         style = MaterialTheme.typography.bodyMedium,
                         color = Color.White.copy(alpha = 0.9f)
                     )
@@ -721,7 +736,7 @@ fun MapRadarScreen(
             title = { Text("Función del Plan Plus ($5.000 ARS/mes)") },
             text = {
                 Text(
-                    "Con tu Plan Vecino gratis recibís alertas dentro de 5 cuadras, ves el mapa semáforo y llamás rápido al 911/100/107. Para activar tu Botón de Pánico, reportar incidentes y usar Volviendo a Casa podés activar la prueba gratuita de 7 días o pasar a Plan Plus."
+                    "Con tu Plan Vecino gratis recibís alertas de todo ${profile.barrioName}, ves el mapa semáforo y llamás rápido al 911/100/107. Para activar tu Botón de Pánico, reportar incidentes y usar Volviendo a Casa podés activar la prueba gratuita de 7 días o pasar a Plan Plus."
                 )
             },
             confirmButton = {

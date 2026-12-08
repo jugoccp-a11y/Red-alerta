@@ -482,6 +482,60 @@ class RedActivaRepository(
         }
     }
 
+    suspend fun updateNeighborProfile(
+        fullName: String,
+        phone: String,
+        municipality: String,
+        barrioId: String,
+        barrioName: String,
+        address: String,
+        latitude: Double,
+        longitude: Double
+    ): Result<Unit> {
+        var path = "users/${auth.currentUser?.uid ?: "unauthenticated"}"
+        return try {
+            val uid = requireUserId()
+            val cleanName = fullName.trim().take(60)
+            val cleanPhone = phone.trim().take(25)
+            val cleanMunicipality = municipality.trim().take(60)
+            val cleanBarrioId = barrioId.trim().take(64)
+            val cleanBarrioName = barrioName.trim().take(60)
+            val cleanAddress = address.trim().take(120)
+
+            require(cleanName.length >= 2) { "Ingresá tu nombre completo (mín. 2 caracteres)." }
+            require(cleanPhone.length >= 6) { "Ingresá un teléfono válido (mín. 6 dígitos)." }
+            require(cleanMunicipality.length >= 2) { "Seleccioná un municipio." }
+            require(cleanBarrioId.length >= 2) { "Barrio inválido." }
+            require(cleanBarrioName.length >= 2) { "Seleccioná o escribí tu barrio." }
+            require(cleanAddress.length >= 4) { "Ingresá tu dirección completa." }
+            require(latitude in -90.0..90.0 && longitude in -180.0..180.0) {
+                "Coordenadas fuera de rango."
+            }
+
+            val ref = db.collection("users").document(uid)
+            path = ref.path
+            ref.update(
+                mapOf(
+                    "fullName" to cleanName,
+                    "phone" to cleanPhone,
+                    "municipality" to cleanMunicipality,
+                    "barrioId" to cleanBarrioId,
+                    "barrioName" to cleanBarrioName,
+                    "address" to cleanAddress,
+                    "latitude" to latitude,
+                    "longitude" to longitude,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
     suspend fun updatePlanTier(targetTier: PlanTier): Result<Unit> {
         var path = "users/${auth.currentUser?.uid ?: "unauthenticated"}"
         return try {
