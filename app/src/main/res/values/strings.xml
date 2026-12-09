@@ -5,9 +5,10 @@
     <string name="auth_cta_google">Continuar con Google</string>
     <string name="auth_privacy_note">Tu domicilio exacto se resguarda y solo se comparte con vecinos de tu barrio ante una alerta de pánico real.</string>
     <string name="nav_radar">Mapa</string>
-    <string name="nav_feed">Reportes</string>
+    <string name="nav_family">Familia</string>
     <string name="nav_chat">Chat</string>
-    <string name="nav_emergency">Emerg.</string>
+    <string name="nav_municipality">Municipio</string>
+    <string name="nav_feed">Reportes</string>
     <string name="nav_account">Mi Red</string>
     <string name="panic_hold_label">MANTENÉ 2s PARA PÁNICO</string>
     <string name="panic_releasing">Soltá para cancelar</string>

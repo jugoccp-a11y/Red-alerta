@@ -206,6 +206,53 @@ class RedActivaRepository(
         )
     }
 
+    fun observeMunicipalityChatMessages(muniId: String): Flow<List<MunicipalityChatMessage>> = flow {
+        val uid = requireUserId()
+        val path = "municipality_chats/$muniId/chat_messages"
+        emitAll(
+            db.collection("municipality_chats").document(muniId).collection("chat_messages")
+                .whereEqualTo("muniId", muniId)
+                .snapshots()
+                .map { snapshot ->
+                    snapshot.toObjects(MunicipalityChatMessage::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        .sortedBy { it.createdAt?.seconds ?: Long.MAX_VALUE }
+                }
+                .logFirestoreErrors(uid, OperationType.LIST, path)
+        )
+    }
+
+    fun observeFamilyLinks(userId: String): Flow<List<FamilyLink>> = flow {
+        val uid = requireUserId()
+        check(uid == userId) { "Sesión cambiada; lectura bloqueada." }
+        val path = "family_links"
+        emitAll(
+            db.collection("family_links")
+                .whereArrayContains("memberUids", userId)
+                .snapshots()
+                .map { snapshot ->
+                    snapshot.toObjects(FamilyLink::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        .sortedByDescending { it.updatedAt?.seconds ?: 0L }
+                }
+                .logFirestoreErrors(uid, OperationType.LIST, path)
+        )
+    }
+
+    fun observeAuthorizedFamilyLocations(userId: String): Flow<List<FamilyLiveLocation>> = flow {
+        val uid = requireUserId()
+        check(uid == userId) { "Sesión cambiada; lectura bloqueada." }
+        val path = "family_locations"
+        emitAll(
+            db.collection("family_locations")
+                .whereArrayContains("authorizedViewerUids", userId)
+                .snapshots()
+                .map { snapshot ->
+                    snapshot.toObjects(FamilyLiveLocation::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        .sortedByDescending { it.updatedAt?.seconds ?: 0L }
+                }
+                .logFirestoreErrors(uid, OperationType.LIST, path)
+        )
+    }
+
     fun observeWalkSessions(userId: String): Flow<List<WalkSession>> = flow {
         val uid = requireUserId()
         check(uid == userId) { "Sesión cambiada; lectura bloqueada." }
@@ -576,7 +623,7 @@ class RedActivaRepository(
                     "fullName" to profile.fullName.take(60),
                     "barrioId" to profile.barrioId,
                     "transferReference" to refText,
-                    "amountArs" to 5000L,
+                    "amountArs" to 1900L,
                     "status" to if (activateTrialNow) "TRIAL_ACTIVE" else "PENDING",
                     "createdAt" to FieldValue.serverTimestamp()
                 )
@@ -599,7 +646,11 @@ class RedActivaRepository(
         emergencyType: EmergencyType,
         silentMode: Boolean,
         latitude: Double,
-        longitude: Double
+        longitude: Double,
+        targetBarrioId: String = profile.barrioId,
+        targetBarrioName: String = profile.barrioName,
+        targetMunicipality: String = profile.municipality,
+        locationAddress: String = profile.address
     ): Result<String> {
         var path = "alerts"
         return try {
@@ -610,10 +661,10 @@ class RedActivaRepository(
             val payload = mutableMapOf<String, Any?>(
                 "userId" to uid,
                 "senderName" to profile.fullName.take(60),
-                "senderAddress" to profile.address.take(120),
-                "barrioId" to profile.barrioId,
-                "barrioName" to profile.barrioName.take(60),
-                "municipality" to profile.municipality.take(60),
+                "senderAddress" to locationAddress.trim().take(120).ifBlank { profile.address.take(120) },
+                "barrioId" to targetBarrioId.take(64).ifBlank { profile.barrioId },
+                "barrioName" to targetBarrioName.take(60).ifBlank { profile.barrioName.take(60) },
+                "municipality" to targetMunicipality.take(60).ifBlank { profile.municipality.take(60) },
                 "emergencyType" to emergencyType.name,
                 "latitude" to latitude,
                 "longitude" to longitude,
@@ -796,7 +847,10 @@ class RedActivaRepository(
         description: String,
         latitude: Double,
         longitude: Double,
-        photoData: String?
+        photoData: String?,
+        targetBarrioId: String = profile.barrioId,
+        targetBarrioName: String = profile.barrioName,
+        targetMunicipality: String = profile.municipality
     ): Result<Unit> {
         var path = "reports"
         return try {
@@ -812,9 +866,9 @@ class RedActivaRepository(
             val payload = mutableMapOf<String, Any?>(
                 "userId" to uid,
                 "authorName" to profile.fullName.take(60),
-                "barrioId" to profile.barrioId,
-                "barrioName" to profile.barrioName.take(60),
-                "municipality" to profile.municipality.take(60),
+                "barrioId" to targetBarrioId.take(64).ifBlank { profile.barrioId },
+                "barrioName" to targetBarrioName.take(60).ifBlank { profile.barrioName.take(60) },
+                "municipality" to targetMunicipality.take(60).ifBlank { profile.municipality.take(60) },
                 "category" to category.name,
                 "locationLabel" to cleanLoc,
                 "description" to cleanDesc,
@@ -1004,22 +1058,32 @@ class RedActivaRepository(
 
     suspend fun submitCameraInquiry(
         profile: UserProfile,
+        contactName: String,
+        contactPhone: String,
+        localityLabel: String,
         propertyType: String,
         notes: String
     ): Result<Unit> {
         var path = "camera_inquiries"
         return try {
             val uid = requireUserId()
+            val cleanName = contactName.trim().take(60).ifBlank { profile.fullName.take(60) }
+            val cleanPhone = contactPhone.trim().take(25).ifBlank { profile.phone.take(25) }
+            val cleanLocality = localityLabel.trim().take(60).ifBlank { profile.barrioName.take(60) }
+            require(cleanName.length >= 2) { "Completá tu nombre para la consulta." }
+            require(cleanPhone.length >= 6) { "Completá un teléfono o WhatsApp válido." }
+            require(cleanLocality.length >= 2) { "Indicá tu localidad o barrio." }
+
             val inquiryId = "cam_${UUID.randomUUID().toString().replace("-", "").take(16)}"
             val ref = db.collection("camera_inquiries").document(inquiryId)
             path = ref.path
             ref.set(
                 mapOf(
                     "userId" to uid,
-                    "fullName" to profile.fullName.take(60),
-                    "phone" to profile.phone.take(25),
+                    "fullName" to cleanName,
+                    "phone" to cleanPhone,
                     "municipality" to profile.municipality.take(60),
-                    "barrioName" to profile.barrioName.take(60),
+                    "barrioName" to cleanLocality,
                     "propertyType" to propertyType,
                     "notes" to notes.trim().take(300),
                     "status" to "PENDING",
@@ -1031,6 +1095,234 @@ class RedActivaRepository(
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun sendMunicipalityChatMessage(
+        profile: UserProfile,
+        activeMunicipality: String,
+        activeBarrioName: String,
+        text: String
+    ): Result<Unit> {
+        val muniId = BuenosAiresCatalog.municipalityChatId(activeMunicipality)
+        var path = "municipality_chats/$muniId/chat_messages"
+        return try {
+            val uid = requireUserId()
+            val cleanText = text.trim().take(300)
+            require(cleanText.isNotEmpty()) { "Escribí un mensaje antes de enviar." }
+            val msgId = "mchat_${UUID.randomUUID().toString().replace("-", "").take(16)}"
+            val ref = db.collection("municipality_chats")
+                .document(muniId)
+                .collection("chat_messages")
+                .document(msgId)
+            path = ref.path
+            ref.set(
+                mapOf(
+                    "userId" to uid,
+                    "authorName" to profile.fullName.trim().take(60).ifBlank { "Vecino" },
+                    "barrioName" to activeBarrioName.trim().take(60).ifBlank { "Barrio" },
+                    "municipality" to activeMunicipality.trim().take(60).ifBlank { profile.municipality.take(60) },
+                    "muniId" to muniId,
+                    "text" to cleanText,
+                    "createdAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteMunicipalityChatMessage(muniId: String, messageId: String): Result<Unit> {
+        val path = "municipality_chats/$muniId/chat_messages/$messageId"
+        return try {
+            requireUserId()
+            require(muniId.isNotBlank() && messageId.isNotBlank())
+            db.collection("municipality_chats")
+                .document(muniId)
+                .collection("chat_messages")
+                .document(messageId)
+                .delete()
+                .await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun syncFamilyCode(profile: UserProfile): Result<Unit> {
+        val cleanCode = profile.inviteCode.trim().uppercase().take(16)
+        if (cleanCode.length < 4) return Result.success(Unit)
+        val path = "family_codes/$cleanCode"
+        return try {
+            val uid = requireUserId()
+            db.collection("family_codes").document(cleanCode).set(
+                mapOf(
+                    "code" to cleanCode,
+                    "userId" to uid,
+                    "displayName" to profile.fullName.trim().take(60).ifBlank { "Familiar" },
+                    "barrioName" to profile.barrioName.trim().take(60).ifBlank { "Barrio" },
+                    "municipality" to profile.municipality.trim().take(60).ifBlank { "Buenos Aires" },
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun requestFamilyLinkByCode(
+        profile: UserProfile,
+        rawCode: String,
+        relationLabel: String,
+        currentLinkedCount: Int
+    ): Result<String> {
+        var path = "family_codes"
+        return try {
+            val uid = requireUserId()
+            val cleanCode = rawCode.trim().uppercase().take(16)
+            require(cleanCode.length >= 4 && cleanCode.matches(Regex("^[A-Z0-9_\\-]+$"))) {
+                "Ingresá un código familiar válido (ej. ${profile.inviteCode})."
+            }
+            if (!profile.hasPlusAccess && currentLinkedCount >= MAX_FREE_FAMILY_LINKS) {
+                throw IllegalStateException(
+                    "En Plan Vecino gratis podés enlazar hasta $MAX_FREE_FAMILY_LINKS familiares. Pasá a Plan Familia Plus para agregar más."
+                )
+            }
+
+            val codeRef = db.collection("family_codes").document(cleanCode)
+            path = codeRef.path
+            val codeSnap = codeRef.get().await()
+            if (!codeSnap.exists()) {
+                throw IllegalStateException("No encontramos ningún usuario con el código $cleanCode. Pedile que abra la app primero.")
+            }
+            val codeEntry = codeSnap.toObject(FamilyCodeEntry::class.java)
+                ?: throw IllegalStateException("Código inválido.")
+            val targetUid = codeEntry.userId
+            if (targetUid == uid) {
+                throw IllegalStateException("Ese es tu propio código familiar. Ingresá el código de tu familiar.")
+            }
+
+            val linkId = listOf(uid, targetUid).sorted().joinToString("_").take(128)
+            val linkRef = db.collection("family_links").document(linkId)
+            path = linkRef.path
+            val existing = linkRef.get().await()
+            if (existing.exists()) {
+                val status = existing.getString("status")
+                return if (status == "ACTIVE") {
+                    Result.success("Ya estás vinculado con ${codeEntry.displayName}.")
+                } else {
+                    Result.success("Ya hay una solicitud pendiente con ${codeEntry.displayName}.")
+                }
+            }
+
+            val cleanRelation = relationLabel.trim().take(30).ifBlank { "Familiar" }
+            linkRef.set(
+                mapOf(
+                    "linkId" to linkId,
+                    "memberUids" to listOf(uid, targetUid),
+                    "requesterUid" to uid,
+                    "requesterName" to profile.fullName.trim().take(60).ifBlank { "Familiar" },
+                    "targetUid" to targetUid,
+                    "targetName" to codeEntry.displayName.trim().take(60).ifBlank { "Familiar" },
+                    "relationLabel" to cleanRelation,
+                    "status" to "PENDING",
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success("Solicitud enviada a ${codeEntry.displayName}. Cuando acepte podrán verse en tiempo real.")
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun acceptFamilyLink(linkId: String): Result<Unit> {
+        val path = "family_links/$linkId"
+        return try {
+            requireUserId()
+            require(linkId.isNotBlank())
+            db.collection("family_links").document(linkId).update(
+                mapOf(
+                    "status" to "ACTIVE",
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun removeFamilyLink(linkId: String): Result<Unit> {
+        val path = "family_links/$linkId"
+        return try {
+            requireUserId()
+            require(linkId.isNotBlank())
+            db.collection("family_links").document(linkId).delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun publishFamilyLiveLocation(
+        profile: UserProfile,
+        authorizedViewerUids: List<String>,
+        latitude: Double,
+        longitude: Double,
+        locationLabel: String,
+        transportLabel: String,
+        destinationLabel: String,
+        walkStatus: String,
+        liveLocationActive: Boolean
+    ): Result<Unit> {
+        val uid = auth.currentUser?.uid ?: return Result.success(Unit)
+        val path = "family_locations/$uid"
+        return try {
+            require(latitude in -90.0..90.0 && longitude in -180.0..180.0)
+            val cleanViewers = authorizedViewerUids.filter { it.isNotBlank() && it != uid }.distinct().take(25)
+            val validStatus = walkStatus.takeIf { it in setOf("IDLE", "ACTIVE", "ARRIVED", "OVERDUE") } ?: "IDLE"
+            db.collection("family_locations").document(uid).set(
+                mapOf(
+                    "userId" to uid,
+                    "displayName" to profile.fullName.trim().take(60).ifBlank { "Familiar" },
+                    "latitude" to latitude,
+                    "longitude" to longitude,
+                    "locationLabel" to locationLabel.trim().take(120),
+                    "transportLabel" to transportLabel.trim().take(60),
+                    "destinationLabel" to destinationLabel.trim().take(120),
+                    "walkStatus" to validStatus,
+                    "liveLocationActive" to liveLocationActive,
+                    "authorizedViewerUids" to cleanViewers,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
             Result.failure(e)
         }
     }

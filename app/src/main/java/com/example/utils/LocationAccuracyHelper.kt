@@ -28,7 +28,15 @@ data class GpsFixResult(
     val latitude: Double,
     val longitude: Double,
     val accuracyMeters: Float,
-    val addressLabel: String? = null
+    val addressLabel: String? = null,
+    val municipalityHint: String? = null,
+    val localityHint: String? = null
+)
+
+private data class ReverseGeoDetails(
+    val streetLabel: String?,
+    val municipalityHint: String?,
+    val localityHint: String?
 )
 
 object LocationAccuracyHelper {
@@ -105,43 +113,55 @@ object LocationAccuracyHelper {
             }.getOrNull()
         } ?: return null
 
-        val label = reverseGeocodeAddress(context, chosen.latitude, chosen.longitude)
+        val details = reverseGeocodeDetails(context, chosen.latitude, chosen.longitude)
         return GpsFixResult(
             latitude = chosen.latitude,
             longitude = chosen.longitude,
             accuracyMeters = chosen.accuracy,
-            addressLabel = label
+            addressLabel = details?.streetLabel,
+            municipalityHint = details?.municipalityHint,
+            localityHint = details?.localityHint
         )
     }
 
     suspend fun reverseGeocodeAddress(context: Context, lat: Double, lng: Double): String? =
+        reverseGeocodeDetails(context, lat, lng)?.streetLabel
+
+    private suspend fun reverseGeocodeDetails(context: Context, lat: Double, lng: Double): ReverseGeoDetails? =
         withContext(Dispatchers.IO) {
             runCatching {
                 if (!Geocoder.isPresent()) return@runCatching null
                 val geocoder = Geocoder(context, Locale("es", "AR"))
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                val addr = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                     withTimeoutOrNull(2500L) {
                         suspendCancellableCoroutine { cont ->
                             geocoder.getFromLocation(lat, lng, 1) { list ->
-                                val addr = list.firstOrNull()
-                                val text = listOfNotNull(
-                                    addr?.thoroughfare,
-                                    addr?.subThoroughfare
-                                ).joinToString(" ").trim()
-                                    .ifBlank { addr?.getAddressLine(0)?.substringBefore(",")?.trim().orEmpty() }
-                                cont.resume(text.ifBlank { null })
+                                cont.resume(list.firstOrNull())
                             }
                         }
                     }
                 } else {
                     @Suppress("DEPRECATION")
-                    val list = geocoder.getFromLocation(lat, lng, 1)
-                    val addr = list?.firstOrNull()
-                    val text = listOfNotNull(addr?.thoroughfare, addr?.subThoroughfare)
-                        .joinToString(" ").trim()
-                        .ifBlank { addr?.getAddressLine(0)?.substringBefore(",")?.trim().orEmpty() }
-                    text.ifBlank { null }
-                }
+                    geocoder.getFromLocation(lat, lng, 1)?.firstOrNull()
+                } ?: return@runCatching null
+
+                val streetText = listOfNotNull(
+                    addr.thoroughfare,
+                    addr.subThoroughfare
+                ).joinToString(" ").trim()
+                    .ifBlank { addr.getAddressLine(0)?.substringBefore(",")?.trim().orEmpty() }
+
+                val locality = addr.subLocality?.takeIf { it.isNotBlank() }
+                    ?: addr.locality?.takeIf { it.isNotBlank() }
+                val muni = addr.subAdminArea?.takeIf { it.isNotBlank() }
+                    ?: addr.adminArea?.takeIf { it.isNotBlank() }
+                    ?: addr.locality?.takeIf { it.isNotBlank() }
+
+                ReverseGeoDetails(
+                    streetLabel = streetText.ifBlank { null },
+                    municipalityHint = muni,
+                    localityHint = locality
+                )
             }.getOrNull()
         }
 

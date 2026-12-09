@@ -3,14 +3,20 @@ package com.example.ui.viewmodel
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.data.ActiveZoneInfo
 import com.example.data.AlertMessage
-import com.example.data.BarrioChatMessage
 import com.example.data.BarrioStats
+import com.example.data.BuenosAiresCatalog
 import com.example.data.CHAT_COOLDOWN_SECONDS
 import com.example.data.CameraInquiry
 import com.example.data.EmergencyType
+import com.example.data.FamilyLink
+import com.example.data.FamilyLiveLocation
 import com.example.data.GeoUtils
 import com.example.data.IncidentReport
+import com.example.data.MunicipalBulletinItem
+import com.example.data.MunicipalityChatMessage
+import com.example.data.PANIC_RADIUS_METERS
 import com.example.data.PanicAlert
 import com.example.data.PlanTier
 import com.example.data.RedActivaRepository
@@ -18,6 +24,8 @@ import com.example.data.ReportCategory
 import com.example.data.TrafficLightStatus
 import com.example.data.UserProfile
 import com.example.data.WalkSession
+import com.example.utils.GpsFixResult
+import com.example.utils.MunicipalBulletinFetcher
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -30,6 +38,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
@@ -69,58 +78,112 @@ class RedActivaViewModel(
         repository.observeUserProfile(currentUserId)
             .toUiStateFlow("Error al cargar tu perfil vecinal")
 
-    private val currentBarrioIdFlow: Flow<String?> = profileState.map { state ->
-        (state as? UiState.Success)?.data?.barrioId?.takeIf { it.isNotBlank() }
-    }
+    private val _liveGpsFix = MutableStateFlow<GpsFixResult?>(null)
+    val liveGpsFix: StateFlow<GpsFixResult?> = _liveGpsFix.asStateFlow()
 
-    private val currentMunicipalityFlow: Flow<String?> = profileState.map { state ->
-        (state as? UiState.Success)?.data?.municipality?.takeIf { it.isNotBlank() }
-    }
+    private val _followCurrentGps = MutableStateFlow(true)
+    val followCurrentGps: StateFlow<Boolean> = _followCurrentGps.asStateFlow()
+
+    val activeZoneState: StateFlow<ActiveZoneInfo?> =
+        combine(profileState, _liveGpsFix, _followCurrentGps) { pUi, fix, followGps ->
+            val profile = (pUi as? UiState.Success)?.data ?: return@combine null
+            BuenosAiresCatalog.resolveActiveZone(
+                profile = profile,
+                gpsLat = fix?.latitude,
+                gpsLng = fix?.longitude,
+                gpsMunicipalityHint = fix?.municipalityHint,
+                gpsLocalityHint = fix?.localityHint,
+                followCurrentGps = followGps
+            )
+        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), null)
+
+    private val activeBarrioIdFlow: Flow<String?> = activeZoneState.map { zone ->
+        zone?.barrioId?.takeIf { it.isNotBlank() }
+    }.distinctUntilChanged()
+
+    private val activeMunicipalityFlow: Flow<String?> = activeZoneState.map { zone ->
+        zone?.municipality?.takeIf { it.isNotBlank() }
+    }.distinctUntilChanged()
+
+    private val activeMuniChatIdFlow: Flow<String?> = activeZoneState.map { zone ->
+        zone?.muniChatId?.takeIf { it.isNotBlank() }
+    }.distinctUntilChanged()
 
     val barrioStatsState: StateFlow<UiState<BarrioStats?>> =
-        currentBarrioIdFlow.flatMapLatest { barrioId ->
+        activeBarrioIdFlow.flatMapLatest { barrioId ->
             if (barrioId == null) flowOf(null) else repository.observeBarrioStats(barrioId)
         }.toUiStateFlow("Error al cargar estadísticas del barrio")
 
     val municipalityBarriosState: StateFlow<UiState<List<BarrioStats>>> =
-        currentMunicipalityFlow.flatMapLatest { municipality ->
+        activeMunicipalityFlow.flatMapLatest { municipality ->
             if (municipality == null) flowOf(emptyList()) else repository.observeMunicipalityBarrios(municipality)
         }.toUiStateFlow("Error al cargar barrios del municipio")
 
-    val alertsState: StateFlow<UiState<List<PanicAlert>>> =
-        currentBarrioIdFlow.flatMapLatest { barrioId ->
-            if (barrioId == null) flowOf(emptyList()) else repository.observeBarrioAlerts(barrioId)
-        }.toUiStateFlow("Error al observar alertas del barrio")
-
     val municipalityAlertsState: StateFlow<UiState<List<PanicAlert>>> =
-        currentMunicipalityFlow.flatMapLatest { municipality ->
+        activeMunicipalityFlow.flatMapLatest { municipality ->
             if (municipality == null) flowOf(emptyList()) else repository.observeMunicipalityAlerts(municipality)
         }.toUiStateFlow("Error al observar alertas del municipio")
 
-    val reportsState: StateFlow<UiState<List<IncidentReport>>> =
-        currentBarrioIdFlow.flatMapLatest { barrioId ->
-            if (barrioId == null) flowOf(emptyList()) else repository.observeBarrioReports(barrioId)
-        }.toUiStateFlow("Error al observar reportes del barrio")
+    val alertsState: StateFlow<UiState<List<PanicAlert>>> =
+        activeZoneState.flatMapLatest { zone ->
+            if (zone == null) {
+                flowOf(emptyList())
+            } else if (!zone.awayFromHome) {
+                repository.observeBarrioAlerts(zone.barrioId)
+            } else {
+                // Si está en otra localidad (ej. CABA), muestra lo que ocurre en ese barrio O en sus 550m reales
+                repository.observeMunicipalityAlerts(zone.municipality).map { muniAlerts ->
+                    muniAlerts.filter { alert ->
+                        alert.barrioId == zone.barrioId ||
+                            GeoUtils.distanceMeters(zone.centerLat, zone.centerLng, alert.latitude, alert.longitude) <= PANIC_RADIUS_METERS + 100.0
+                    }
+                }
+            }
+        }.toUiStateFlow("Error al observar alertas de tu zona")
 
     val municipalityReportsState: StateFlow<UiState<List<IncidentReport>>> =
-        currentMunicipalityFlow.flatMapLatest { municipality ->
+        activeMunicipalityFlow.flatMapLatest { municipality ->
             if (municipality == null) flowOf(emptyList()) else repository.observeMunicipalityReports(municipality)
         }.toUiStateFlow("Error al observar reportes del municipio")
 
+    val reportsState: StateFlow<UiState<List<IncidentReport>>> =
+        activeZoneState.flatMapLatest { zone ->
+            if (zone == null) {
+                flowOf(emptyList())
+            } else if (!zone.awayFromHome) {
+                repository.observeBarrioReports(zone.barrioId)
+            } else {
+                repository.observeMunicipalityReports(zone.municipality).map { muniReports ->
+                    muniReports.filter { rep ->
+                        rep.barrioId == zone.barrioId ||
+                            GeoUtils.distanceMeters(zone.centerLat, zone.centerLng, rep.latitude, rep.longitude) <= PANIC_RADIUS_METERS + 150.0
+                    }
+                }
+            }
+        }.toUiStateFlow("Error al observar reportes de tu zona")
+
     val barrioMembersCountState: StateFlow<UiState<Long>> =
-        currentBarrioIdFlow.flatMapLatest { barrioId ->
+        activeBarrioIdFlow.flatMapLatest { barrioId ->
             if (barrioId == null) flowOf(0L) else repository.observeBarrioMembersCount(barrioId)
         }.toUiStateFlow("Error al contar vecinos del barrio")
 
     val municipalityMembersCountState: StateFlow<UiState<Long>> =
-        currentMunicipalityFlow.flatMapLatest { municipality ->
+        activeMunicipalityFlow.flatMapLatest { municipality ->
             if (municipality == null) flowOf(0L) else repository.observeMunicipalityMembersCount(municipality)
         }.toUiStateFlow("Error al contar vecinos del municipio")
 
-    val barrioChatMessagesState: StateFlow<UiState<List<BarrioChatMessage>>> =
-        currentBarrioIdFlow.flatMapLatest { barrioId ->
-            if (barrioId == null) flowOf(emptyList()) else repository.observeBarrioChatMessages(barrioId)
-        }.toUiStateFlow("Error al observar el chat vecinal")
+    val municipalityChatMessagesState: StateFlow<UiState<List<MunicipalityChatMessage>>> =
+        activeMuniChatIdFlow.flatMapLatest { muniId ->
+            if (muniId == null) flowOf(emptyList()) else repository.observeMunicipalityChatMessages(muniId)
+        }.toUiStateFlow("Error al observar el chat municipal")
+
+    val familyLinksState: StateFlow<UiState<List<FamilyLink>>> =
+        repository.observeFamilyLinks(currentUserId)
+            .toUiStateFlow("Error al cargar vínculos familiares")
+
+    val familyLiveLocationsState: StateFlow<UiState<List<FamilyLiveLocation>>> =
+        repository.observeAuthorizedFamilyLocations(currentUserId)
+            .toUiStateFlow("Error al observar ubicación de familiares")
 
     val walkSessionsState: StateFlow<UiState<List<WalkSession>>> =
         repository.observeWalkSessions(currentUserId)
@@ -134,28 +197,36 @@ class RedActivaViewModel(
     val selectedAlertId: StateFlow<String?> = _selectedAlertId.asStateFlow()
 
     val alertMessagesState: StateFlow<UiState<List<AlertMessage>>> =
-        combine(_selectedAlertId, currentBarrioIdFlow) { alertId, barrioId ->
+        combine(_selectedAlertId, activeBarrioIdFlow) { alertId, barrioId ->
             alertId to barrioId
         }.flatMapLatest { (alertId, barrioId) ->
             if (alertId.isNullOrBlank() || barrioId.isNullOrBlank()) flowOf(emptyList())
             else repository.observeAlertMessages(alertId, barrioId)
         }.toUiStateFlow("Error al observar chat operativo")
 
+    private val _tickerNowMs = MutableStateFlow(System.currentTimeMillis())
+
     val trafficLightStatus: StateFlow<TrafficLightStatus> =
-        combine(alertsState, reportsState) { alertsUi, reportsUi ->
+        combine(alertsState, reportsState, _tickerNowMs) { alertsUi, reportsUi, nowMs ->
             val alerts = (alertsUi as? UiState.Success)?.data.orEmpty()
             val reports = (reportsUi as? UiState.Success)?.data.orEmpty()
-            val hasActivePanic = alerts.any { it.status == "ACTIVE" }
-            val openReportsCount = reports.count { it.status == "OPEN" }
-            val hasRecentTheftOrHazard = reports.any {
-                it.status == "OPEN" && (it.category == ReportCategory.THEFT.name || it.category == ReportCategory.HAZARD.name)
+            val hasActivePanic = alerts.any { it.isCurrentlyActive(nowMs) }
+            val freshOpenReports = reports.filter { it.isFreshForMap(nowMs) }
+            val hasRecentTheftOrHazard = freshOpenReports.any {
+                it.category == ReportCategory.THEFT.name || it.category == ReportCategory.HAZARD.name
             }
             when {
-                hasActivePanic || openReportsCount >= 3 -> TrafficLightStatus.RED
-                openReportsCount > 0 || hasRecentTheftOrHazard -> TrafficLightStatus.ORANGE
+                hasActivePanic || freshOpenReports.size >= 3 -> TrafficLightStatus.RED
+                freshOpenReports.isNotEmpty() || hasRecentTheftOrHazard -> TrafficLightStatus.ORANGE
                 else -> TrafficLightStatus.GREEN
             }
         }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), TrafficLightStatus.GREEN)
+
+    private val _municipalBulletins = MutableStateFlow<List<MunicipalBulletinItem>>(emptyList())
+    val municipalBulletins: StateFlow<List<MunicipalBulletinItem>> = _municipalBulletins.asStateFlow()
+
+    private val _isLoadingBulletins = MutableStateFlow(false)
+    val isLoadingBulletins: StateFlow<Boolean> = _isLoadingBulletins.asStateFlow()
 
     private val _simulacroAlert = MutableStateFlow<PanicAlert?>(null)
     val simulacroAlert: StateFlow<PanicAlert?> = _simulacroAlert.asStateFlow()
@@ -178,18 +249,34 @@ class RedActivaViewModel(
     private val _isBusy = MutableStateFlow(false)
     val isBusy: StateFlow<Boolean> = _isBusy.asStateFlow()
 
-    private var syncedMembershipKey: String? = null
+    private var syncedProfileSignature: String? = null
+    private var lastLoadedBulletinMuni: String? = null
 
     init {
+        viewModelScope.launch {
+            while (true) {
+                delay(60_000L)
+                _tickerNowMs.value = System.currentTimeMillis()
+            }
+        }
         viewModelScope.launch {
             profileState.collect { ui ->
                 val profile = (ui as? UiState.Success)?.data
                 if (profile != null && profile.barrioId.isNotBlank()) {
-                    val key = "${profile.userId}|${profile.barrioId}|${profile.municipality}"
-                    if (syncedMembershipKey != key) {
-                        syncedMembershipKey = key
+                    val sig = "${profile.userId}|${profile.barrioId}|${profile.municipality}|${profile.fullName}|${profile.inviteCode}"
+                    if (syncedProfileSignature != sig) {
+                        syncedProfileSignature = sig
                         repository.syncBarrioMembership(profile)
+                        repository.syncFamilyCode(profile)
                     }
+                }
+            }
+        }
+        viewModelScope.launch {
+            activeMunicipalityFlow.collect { municipality ->
+                if (!municipality.isNullOrBlank() && lastLoadedBulletinMuni != municipality) {
+                    lastLoadedBulletinMuni = municipality
+                    refreshMunicipalBulletins(municipality)
                 }
             }
         }
@@ -206,6 +293,64 @@ class RedActivaViewModel(
                 }
             }
         }
+        // Mantener actualizada la ubicacion y estado para familiares autorizados cuando cambian los vinculos o sesion
+        viewModelScope.launch {
+            combine(profileState, familyLinksState, walkSessionsState, _liveGpsFix) { pUi, linksUi, walksUi, fix ->
+                Quad(
+                    (pUi as? UiState.Success)?.data,
+                    (linksUi as? UiState.Success)?.data.orEmpty(),
+                    (walksUi as? UiState.Success)?.data.orEmpty(),
+                    fix
+                )
+            }.collect { (profile, links, walks, fix) ->
+                if (profile == null) return@collect
+                val viewers = links.filter { it.isAccepted }.map { it.relativeUid(profile.userId) }
+                val activeWalk = walks.firstOrNull { it.status == "ACTIVE" }
+                val latestWalk = walks.firstOrNull()
+                val lat = fix?.latitude ?: activeWalk?.currentLat?.takeIf { it != 0.0 } ?: profile.latitude
+                val lng = fix?.longitude ?: activeWalk?.currentLng?.takeIf { it != 0.0 } ?: profile.longitude
+                val label = fix?.addressLabel
+                    ?: activeWalk?.currentLocationLabel?.takeIf { it.isNotBlank() }
+                    ?: "${profile.barrioName}, ${profile.municipality}"
+                val status = when {
+                    activeWalk != null -> "ACTIVE"
+                    latestWalk?.status == "OVERDUE" -> "OVERDUE"
+                    latestWalk?.status == "ARRIVED" -> "ARRIVED"
+                    else -> "IDLE"
+                }
+                repository.publishFamilyLiveLocation(
+                    profile = profile,
+                    authorizedViewerUids = viewers,
+                    latitude = lat,
+                    longitude = lng,
+                    locationLabel = label,
+                    transportLabel = activeWalk?.transportLabel ?: latestWalk?.transportLabel.orEmpty(),
+                    destinationLabel = activeWalk?.destinationLabel ?: "${profile.barrioName}",
+                    walkStatus = status,
+                    liveLocationActive = activeWalk?.liveLocationActive == true || fix != null
+                )
+            }
+        }
+    }
+
+    private data class Quad<A, B, C, D>(val a: A, val b: B, val c: C, val d: D)
+
+    fun updateLiveGpsFix(fix: GpsFixResult) {
+        _liveGpsFix.value = fix
+    }
+
+    fun setFollowCurrentGps(enabled: Boolean) {
+        _followCurrentGps.value = enabled
+    }
+
+    fun refreshMunicipalBulletins(municipalityOverride: String? = null) {
+        val targetMuni = municipalityOverride ?: activeZoneState.value?.municipality ?: return
+        viewModelScope.launch {
+            _isLoadingBulletins.value = true
+            val list = MunicipalBulletinFetcher.fetchBulletinsForMunicipality(targetMuni)
+            _municipalBulletins.value = list
+            _isLoadingBulletins.value = false
+        }
     }
 
     private fun startLocalWalkTicker(session: WalkSession) {
@@ -219,7 +364,7 @@ class RedActivaViewModel(
                 _walkRemainingSeconds.value = remaining
                 if (remaining <= 0L) {
                     repository.updateWalkSessionStatus(session.id, "OVERDUE")
-                    _actionMessage.value = "Tiempo cumplido de 'Volviendo a Casa'. Confirmá si llegaste bien o notificá."
+                    _actionMessage.value = "Tiempo cumplido de 'Volviendo a Casa'. Se avisó a tus familiares en la app."
                     break
                 }
                 delay(1000L)
@@ -280,15 +425,29 @@ class RedActivaViewModel(
         emergencyType: EmergencyType,
         silentMode: Boolean,
         latitude: Double,
-        longitude: Double
+        longitude: Double,
+        targetBarrioId: String = profile.barrioId,
+        targetBarrioName: String = profile.barrioName,
+        targetMunicipality: String = profile.municipality,
+        locationAddress: String = profile.address
     ) {
         viewModelScope.launch {
             _isBusy.value = true
-            val result = repository.triggerPanicAlert(profile, emergencyType, silentMode, latitude, longitude)
+            val result = repository.triggerPanicAlert(
+                profile = profile,
+                emergencyType = emergencyType,
+                silentMode = silentMode,
+                latitude = latitude,
+                longitude = longitude,
+                targetBarrioId = targetBarrioId,
+                targetBarrioName = targetBarrioName,
+                targetMunicipality = targetMunicipality,
+                locationAddress = locationAddress
+            )
             _isBusy.value = false
             result.onSuccess { alertId ->
                 _selectedAlertId.value = alertId
-                _actionMessage.value = "Alerta enviada a todo el barrio ${profile.barrioName}."
+                _actionMessage.value = "Alerta enviada a vecinos de $targetBarrioName ($targetMunicipality)."
             }.onFailure {
                 _actionMessage.value = it.localizedMessage ?: "No se pudo emitir la alerta"
             }
@@ -344,18 +503,55 @@ class RedActivaViewModel(
         }
     }
 
-    fun sendBarrioChatMessage(profile: UserProfile, text: String) {
+    fun sendMunicipalityChatMessage(
+        profile: UserProfile,
+        activeMunicipality: String,
+        activeBarrioName: String,
+        text: String
+    ) {
         viewModelScope.launch {
-            repository.sendBarrioChatMessage(profile, text)
+            repository.sendMunicipalityChatMessage(profile, activeMunicipality, activeBarrioName, text)
                 .onFailure { _actionMessage.value = it.localizedMessage ?: "No se pudo enviar el mensaje" }
         }
     }
 
-    fun deleteBarrioChatMessage(barrioId: String, messageId: String) {
+    fun deleteMunicipalityChatMessage(muniId: String, messageId: String) {
         viewModelScope.launch {
-            repository.deleteBarrioChatMessage(barrioId, messageId)
+            repository.deleteMunicipalityChatMessage(muniId, messageId)
                 .onSuccess { _actionMessage.value = "Mensaje eliminado." }
                 .onFailure { _actionMessage.value = it.localizedMessage ?: "No se pudo eliminar el mensaje" }
+        }
+    }
+
+    fun requestFamilyLink(profile: UserProfile, targetCode: String, relationLabel: String) {
+        val links = (familyLinksState.value as? UiState.Success)?.data.orEmpty()
+        viewModelScope.launch {
+            _isBusy.value = true
+            val res = repository.requestFamilyLinkByCode(
+                profile = profile,
+                rawCode = targetCode,
+                relationLabel = relationLabel,
+                currentLinkedCount = links.size
+            )
+            _isBusy.value = false
+            res.onSuccess { msg -> _actionMessage.value = msg }
+                .onFailure { _actionMessage.value = it.localizedMessage ?: "No se pudo vincular al familiar" }
+        }
+    }
+
+    fun acceptFamilyLink(linkId: String) {
+        viewModelScope.launch {
+            repository.acceptFamilyLink(linkId)
+                .onSuccess { _actionMessage.value = "Familiar vinculado. Ya pueden verse en tiempo real." }
+                .onFailure { _actionMessage.value = it.localizedMessage ?: "No se pudo aceptar la solicitud" }
+        }
+    }
+
+    fun removeFamilyLink(linkId: String) {
+        viewModelScope.launch {
+            repository.removeFamilyLink(linkId)
+                .onSuccess { _actionMessage.value = "Vínculo familiar quitado." }
+                .onFailure { _actionMessage.value = it.localizedMessage ?: "No se pudo desvincular" }
         }
     }
 
@@ -410,13 +606,27 @@ class RedActivaViewModel(
         description: String,
         latitude: Double,
         longitude: Double,
-        photoData: String?
+        photoData: String?,
+        targetBarrioId: String = profile.barrioId,
+        targetBarrioName: String = profile.barrioName,
+        targetMunicipality: String = profile.municipality
     ) {
         viewModelScope.launch {
             _isBusy.value = true
-            val result = repository.submitReport(profile, category, locationLabel, description, latitude, longitude, photoData)
+            val result = repository.submitReport(
+                profile = profile,
+                category = category,
+                locationLabel = locationLabel,
+                description = description,
+                latitude = latitude,
+                longitude = longitude,
+                photoData = photoData,
+                targetBarrioId = targetBarrioId,
+                targetBarrioName = targetBarrioName,
+                targetMunicipality = targetMunicipality
+            )
             _isBusy.value = false
-            result.onSuccess { _actionMessage.value = "Reporte publicado en el mapa del barrio." }
+            result.onSuccess { _actionMessage.value = "Reporte publicado en $targetBarrioName." }
                 .onFailure { _actionMessage.value = it.localizedMessage ?: "No se pudo publicar el reporte" }
         }
     }
@@ -495,7 +705,7 @@ class RedActivaViewModel(
     fun markArrivedSafe(sessionId: String) {
         viewModelScope.launch {
             repository.updateWalkSessionStatus(sessionId, "ARRIVED")
-                .onSuccess { _actionMessage.value = "¡Genial! Confirmaste que llegaste bien." }
+                .onSuccess { _actionMessage.value = "¡Genial! Confirmaste a tus familiares que llegaste bien." }
                 .onFailure { _actionMessage.value = it.localizedMessage ?: "Error al confirmar llegada" }
         }
     }
@@ -503,7 +713,7 @@ class RedActivaViewModel(
     fun updateTrustedContact(name: String, phone: String) {
         viewModelScope.launch {
             repository.updateTrustedContact(name, phone)
-                .onSuccess { _actionMessage.value = "Contacto familiar actualizado." }
+                .onSuccess { _actionMessage.value = "Contacto de respaldo actualizado." }
                 .onFailure { _actionMessage.value = it.localizedMessage ?: "No se pudo actualizar el contacto" }
         }
     }
@@ -572,12 +782,12 @@ class RedActivaViewModel(
             _isBusy.value = false
             res.onSuccess {
                 _actionMessage.value = if (activateTrialNow) {
-                    "¡Plan Plus activado! Ya podés usar Pánico, Reportes y Chat Operativo."
+                    "¡Plan Familia Plus activado! Ya podés vincular familiares ilimitados."
                 } else {
-                    "Comprobante enviado. Activación Plan Plus ($5.000 ARS/mes) registrada."
+                    "Comprobante enviado. Activación Plan Familia Plus ($1.900 ARS/mes) registrada."
                 }
             }.onFailure {
-                _actionMessage.value = it.localizedMessage ?: "No se pudo procesar el Plan Plus"
+                _actionMessage.value = it.localizedMessage ?: "No se pudo procesar el Plan Familia Plus"
             }
         }
     }
@@ -589,13 +799,27 @@ class RedActivaViewModel(
         }
     }
 
-    fun submitCameraInquiry(profile: UserProfile, propertyType: String, notes: String) {
+    fun submitCameraInquiry(
+        profile: UserProfile,
+        contactName: String,
+        contactPhone: String,
+        localityLabel: String,
+        propertyType: String,
+        notes: String
+    ) {
         viewModelScope.launch {
             _isBusy.value = true
-            val res = repository.submitCameraInquiry(profile, propertyType, notes)
+            val res = repository.submitCameraInquiry(
+                profile = profile,
+                contactName = contactName,
+                contactPhone = contactPhone,
+                localityLabel = localityLabel,
+                propertyType = propertyType,
+                notes = notes
+            )
             _isBusy.value = false
             res.onSuccess {
-                _actionMessage.value = "Consulta enviada a La Reja Cam. Te contactaremos pronto."
+                _actionMessage.value = "Consulta registrada y lista para enviar a larejacam@gmail.com."
             }.onFailure {
                 _actionMessage.value = it.localizedMessage ?: "No se pudo enviar la consulta"
             }
@@ -603,7 +827,6 @@ class RedActivaViewModel(
     }
 
     fun startLocalSimulacro(profile: UserProfile) {
-        // 100% LOCAL: jamás escribe en Firestore ni notifica a ningún teléfono vecino.
         val sampleLat = profile.latitude + 0.0012
         val sampleLng = profile.longitude - 0.0009
         _simulacroMessages.value = listOf(

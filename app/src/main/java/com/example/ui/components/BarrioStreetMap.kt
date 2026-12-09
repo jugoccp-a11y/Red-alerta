@@ -199,6 +199,7 @@ fun BarrioStreetMap(
     liveGpsAccuracyMeters: Float? = null,
     externalPickTrigger: Int = 0,
     onRequestLiveGps: (() -> Unit)? = null,
+    showHomePickerButton: Boolean = true,
     isFullscreen: Boolean = false,
     onToggleFullscreen: (() -> Unit)? = null,
     modifier: Modifier = Modifier
@@ -777,22 +778,24 @@ fun BarrioStreetMap(
                     ) {
                         Icon(Icons.Filled.CenterFocusStrong, contentDescription = "Centrar en mi casa", tint = CivicSky)
                     }
-                    IconButton(
-                        onClick = {
-                            onSelectPin(null)
-                            isPickingHome = !isPickingHome
-                            if (isPickingHome && zoom < 16) {
-                                zoom = 16
-                                gestureScale = 1f
-                            }
-                        },
-                        modifier = Modifier.size(40.dp)
-                    ) {
-                        Icon(
-                            Icons.Filled.EditLocationAlt,
-                            contentDescription = "Corregir ubicación de mi casa en el mapa",
-                            tint = if (isPickingHome) SafeEmerald else Color.White
-                        )
+                    if (showHomePickerButton) {
+                        IconButton(
+                            onClick = {
+                                onSelectPin(null)
+                                isPickingHome = !isPickingHome
+                                if (isPickingHome && zoom < 16) {
+                                    zoom = 16
+                                    gestureScale = 1f
+                                }
+                            },
+                            modifier = Modifier.size(40.dp)
+                        ) {
+                            Icon(
+                                Icons.Filled.EditLocationAlt,
+                                contentDescription = "Corregir ubicación de mi casa en el mapa",
+                                tint = if (isPickingHome) SafeEmerald else Color.White
+                            )
+                        }
                     }
                     IconButton(
                         onClick = {

@@ -160,8 +160,57 @@ service cloud.firestore {
              data.fullName is string && data.fullName.size() >= 2 && data.fullName.size() <= 60 &&
              isValidId(data.barrioId) && data.barrioId.size() >= 2 && data.barrioId.size() <= 64 &&
              data.transferReference is string && data.transferReference.size() >= 2 && data.transferReference.size() <= 80 &&
-             data.amountArs is int && data.amountArs == 5000 &&
+             data.amountArs is int && data.amountArs in [1900, 5000] &&
              data.status in ['PENDING', 'TRIAL_ACTIVE'] &&
+             isValidTimestamp(data.createdAt);
+    }
+
+    function isValidFamilyCode(data) {
+      return isValidId(data.code) && data.code.size() >= 4 && data.code.size() <= 16 &&
+             data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.displayName is string && data.displayName.size() >= 2 && data.displayName.size() <= 60 &&
+             data.barrioName is string && data.barrioName.size() >= 2 && data.barrioName.size() <= 60 &&
+             data.municipality is string && data.municipality.size() >= 2 && data.municipality.size() <= 60 &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidFamilyLink(data) {
+      return isValidId(data.linkId) && data.linkId.size() >= 3 && data.linkId.size() <= 128 &&
+             data.memberUids is list && data.memberUids.size() == 2 &&
+             data.memberUids[0] is string && data.memberUids[1] is string &&
+             data.memberUids[0] != data.memberUids[1] &&
+             data.requesterUid in data.memberUids &&
+             data.targetUid in data.memberUids &&
+             data.requesterName is string && data.requesterName.size() >= 2 && data.requesterName.size() <= 60 &&
+             data.targetName is string && data.targetName.size() >= 2 && data.targetName.size() <= 60 &&
+             data.relationLabel is string && data.relationLabel.size() >= 2 && data.relationLabel.size() <= 30 &&
+             data.status in ['PENDING', 'ACTIVE'] &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidFamilyLiveLocation(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.displayName is string && data.displayName.size() >= 2 && data.displayName.size() <= 60 &&
+             data.latitude is number && data.latitude >= -90 && data.latitude <= 90 &&
+             data.longitude is number && data.longitude >= -180 && data.longitude <= 180 &&
+             data.locationLabel is string && data.locationLabel.size() <= 120 &&
+             data.transportLabel is string && data.transportLabel.size() <= 60 &&
+             data.destinationLabel is string && data.destinationLabel.size() <= 120 &&
+             data.walkStatus in ['IDLE', 'ACTIVE', 'ARRIVED', 'OVERDUE'] &&
+             data.liveLocationActive is bool &&
+             data.authorizedViewerUids is list && data.authorizedViewerUids.size() <= 25 &&
+             (data.authorizedViewerUids.size() == 0 || data.authorizedViewerUids[0] is string) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidMunicipalityChatMessage(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.authorName is string && data.authorName.size() >= 2 && data.authorName.size() <= 60 &&
+             data.barrioName is string && data.barrioName.size() >= 2 && data.barrioName.size() <= 60 &&
+             data.municipality is string && data.municipality.size() >= 2 && data.municipality.size() <= 60 &&
+             isValidId(data.muniId) && data.muniId.size() >= 2 && data.muniId.size() <= 64 &&
+             data.text is string && data.text.size() >= 1 && data.text.size() <= 300 &&
              isValidTimestamp(data.createdAt);
     }
 
@@ -455,6 +504,140 @@ service cloud.firestore {
                        isValidPlusRequest(incoming());
 
       allow update, delete: if isSignedIn() && resource.data.userId == request.auth.uid;
+    }
+
+    match /municipality_chats/{muniId}/chat_messages/{messageId} {
+      allow get, list: if isSignedIn() && resource.data.muniId is string;
+
+      allow create: if isSignedIn() &&
+                       isValidId(muniId) &&
+                       isValidId(messageId) &&
+                       incoming().userId == request.auth.uid &&
+                       incoming().muniId == muniId &&
+                       incoming().keys().hasAll([
+                         'userId', 'authorName', 'barrioName', 'municipality',
+                         'muniId', 'text', 'createdAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'authorName', 'barrioName', 'municipality',
+                         'muniId', 'text', 'createdAt'
+                       ]) &&
+                       isValidMunicipalityChatMessage(incoming());
+
+      allow update: if false;
+      allow delete: if isSignedIn() && resource.data.userId == request.auth.uid;
+    }
+
+    match /family_codes/{code} {
+      allow get: if isSignedIn() && (resource == null || resource.data.userId is string);
+      allow list: if false;
+
+      allow create: if isSignedIn() &&
+                       isValidId(code) &&
+                       incoming().code == code &&
+                       incoming().userId == request.auth.uid &&
+                       incoming().keys().hasAll([
+                         'code', 'userId', 'displayName', 'barrioName', 'municipality', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'code', 'userId', 'displayName', 'barrioName', 'municipality', 'updatedAt'
+                       ]) &&
+                       isValidFamilyCode(incoming());
+
+      allow update: if isSignedIn() &&
+                       isValidId(code) &&
+                       existing().userId == request.auth.uid &&
+                       incoming().userId == existing().userId &&
+                       incoming().code == existing().code &&
+                       incoming().keys().hasOnly([
+                         'code', 'userId', 'displayName', 'barrioName', 'municipality', 'updatedAt'
+                       ]) &&
+                       isValidFamilyCode(incoming());
+
+      allow delete: if isSignedIn() && resource.data.userId == request.auth.uid;
+    }
+
+    match /family_links/{linkId} {
+      allow get: if isSignedIn() && (resource == null || request.auth.uid in resource.data.memberUids);
+      allow list: if isSignedIn() && request.auth.uid in resource.data.memberUids;
+
+      allow create: if isSignedIn() &&
+                       isValidId(linkId) &&
+                       incoming().linkId == linkId &&
+                       incoming().requesterUid == request.auth.uid &&
+                       incoming().status == 'PENDING' &&
+                       incoming().keys().hasAll([
+                         'linkId', 'memberUids', 'requesterUid', 'requesterName',
+                         'targetUid', 'targetName', 'relationLabel', 'status',
+                         'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'linkId', 'memberUids', 'requesterUid', 'requesterName',
+                         'targetUid', 'targetName', 'relationLabel', 'status',
+                         'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidFamilyLink(incoming());
+
+      allow update: if isSignedIn() &&
+                       isValidId(linkId) &&
+                       request.auth.uid in existing().memberUids &&
+                       isValidFamilyLink(incoming()) &&
+                       incoming().linkId == existing().linkId &&
+                       incoming().memberUids == existing().memberUids &&
+                       incoming().requesterUid == existing().requesterUid &&
+                       incoming().targetUid == existing().targetUid &&
+                       incoming().createdAt == existing().createdAt &&
+                       (
+                         (existing().targetUid == request.auth.uid &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])) ||
+                         (incoming().status == existing().status &&
+                          incoming().diff(existing()).affectedKeys().hasOnly(['relationLabel', 'updatedAt']))
+                       );
+
+      allow delete: if isSignedIn() && request.auth.uid in resource.data.memberUids;
+    }
+
+    match /family_locations/{userId} {
+      allow get: if isSignedIn() &&
+                    (request.auth.uid == userId ||
+                     (resource != null && request.auth.uid in resource.data.authorizedViewerUids));
+      allow list: if isSignedIn() &&
+                     (resource.data.userId == request.auth.uid ||
+                      request.auth.uid in resource.data.authorizedViewerUids);
+
+      allow create: if isSignedIn() &&
+                       request.auth.uid == userId &&
+                       isValidId(userId) &&
+                       incoming().userId == request.auth.uid &&
+                       incoming().keys().hasAll([
+                         'userId', 'displayName', 'latitude', 'longitude', 'locationLabel',
+                         'transportLabel', 'destinationLabel', 'walkStatus',
+                         'liveLocationActive', 'authorizedViewerUids', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'displayName', 'latitude', 'longitude', 'locationLabel',
+                         'transportLabel', 'destinationLabel', 'walkStatus',
+                         'liveLocationActive', 'authorizedViewerUids', 'updatedAt'
+                       ]) &&
+                       isValidFamilyLiveLocation(incoming());
+
+      allow update: if isSignedIn() &&
+                       request.auth.uid == userId &&
+                       isValidId(userId) &&
+                       incoming().userId == existing().userId &&
+                       incoming().keys().hasAll([
+                         'userId', 'displayName', 'latitude', 'longitude', 'locationLabel',
+                         'transportLabel', 'destinationLabel', 'walkStatus',
+                         'liveLocationActive', 'authorizedViewerUids', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'displayName', 'latitude', 'longitude', 'locationLabel',
+                         'transportLabel', 'destinationLabel', 'walkStatus',
+                         'liveLocationActive', 'authorizedViewerUids', 'updatedAt'
+                       ]) &&
+                       isValidFamilyLiveLocation(incoming());
+
+      allow delete: if isSignedIn() && request.auth.uid == userId;
     }
   }
 }

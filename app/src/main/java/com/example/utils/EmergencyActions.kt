@@ -61,6 +61,61 @@ object EmergencyActions {
         runCatching { context.startActivity(chooser) }
     }
 
+    fun shareFamilyCode(context: Context, familyCode: String, userName: String) {
+        val message = "Conectate conmigo en la sección Familia de Red Activa para seguirnos en vivo al volver a casa. Mi Código Familiar de $userName es: $familyCode"
+        val intent = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_TEXT, message)
+        }
+        val chooser = Intent.createChooser(intent, "Compartir Código Familiar").apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        runCatching { context.startActivity(chooser) }
+    }
+
+    fun sendCameraEmailToLaRejaCam(
+        context: Context,
+        fullName: String,
+        phone: String,
+        locality: String,
+        propertyType: String,
+        notes: String
+    ) {
+        val subject = "Consulta La Reja Cam - $locality ($fullName)"
+        val body = buildString {
+            append("Hola equipo de La Reja Cam,\n\n")
+            append("Quisiera solicitar asesoramiento / presupuesto para instalación de cámaras:\n\n")
+            append("• Nombre: ${fullName.trim()}\n")
+            append("• Teléfono de contacto: ${phone.trim()}\n")
+            append("• Localidad / Municipio: ${locality.trim()}\n")
+            append("• Tipo de lugar: $propertyType\n")
+            if (notes.isNotBlank()) {
+                append("• Detalle / Consulta: ${notes.trim()}\n")
+            }
+            append("\nEnviado desde la app Red Activa.")
+        }
+        val mailtoUri = Uri.parse(
+            "mailto:larejacam@gmail.com" +
+                "?subject=${Uri.encode(subject)}" +
+                "&body=${Uri.encode(body)}"
+        )
+        val emailIntent = Intent(Intent.ACTION_SENDTO, mailtoUri).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        runCatching { context.startActivity(emailIntent) }.onFailure {
+            val fallback = Intent(Intent.ACTION_SEND).apply {
+                type = "message/rfc822"
+                putExtra(Intent.EXTRA_EMAIL, arrayOf("larejacam@gmail.com"))
+                putExtra(Intent.EXTRA_SUBJECT, subject)
+                putExtra(Intent.EXTRA_TEXT, body)
+            }
+            val chooser = Intent.createChooser(fallback, "Enviar consulta a larejacam@gmail.com").apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            runCatching { context.startActivity(chooser) }
+        }
+    }
+
     fun shareWalkLiveLocation(context: Context, userName: String, session: WalkSession) {
         val whereText = buildString {
             append("$userName está volviendo a casa (${session.transportLabel}).")

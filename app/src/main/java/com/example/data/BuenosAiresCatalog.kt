@@ -19,6 +19,8 @@ data class EmergencyContactItem(
 
 data class MunicipalityData(
     val name: String,
+    val officialDomain: String,
+    val portalUrl: String,
     val barrios: List<BarrioOption>,
     val localDirectory: List<EmergencyContactItem>
 )
@@ -36,6 +38,8 @@ object BuenosAiresCatalog {
     val municipalities: List<MunicipalityData> = listOf(
         MunicipalityData(
             name = "Moreno",
+            officialDomain = "moreno.gob.ar",
+            portalUrl = "https://www.moreno.gob.ar/",
             barrios = listOf(
                 BarrioOption("moreno_la_reja", "La Reja", "Moreno", -34.6365, -58.8267),
                 BarrioOption("moreno_bicentenario", "Bicentenario", "Moreno", -34.6148, -58.8095),
@@ -54,7 +58,43 @@ object BuenosAiresCatalog {
             )
         ),
         MunicipalityData(
+            name = "General Rodríguez",
+            officialDomain = "generalrodriguez.gob.ar",
+            portalUrl = "https://www.generalrodriguez.gob.ar/",
+            barrios = listOf(
+                BarrioOption("general_rodriguez_centro", "General Rodríguez Centro", "General Rodríguez", -34.6079, -58.9522),
+                BarrioOption("general_rodriguez_las_malvinas", "Las Malvinas", "General Rodríguez", -34.6215, -58.9218),
+                BarrioOption("general_rodriguez_agua_de_oro", "Agua de Oro", "General Rodríguez", -34.6124, -58.9102),
+                BarrioOption("general_rodriguez_parque_irigoyen", "Parque Irigoyen", "General Rodríguez", -34.6020, -58.9690),
+                BarrioOption("general_rodriguez_altos_del_oeste", "Altos del Oeste", "General Rodríguez", -34.6261, -58.9722)
+            ),
+            localDirectory = listOf(
+                EmergencyContactItem("COM General Rodríguez", "Centro de Operaciones Municipal (24 hs)", "08006661907", "Municipio"),
+                EmergencyContactItem("Comisaría 1ª General Rodríguez", "Guardia policial central", "02374840013", "Comisaría"),
+                EmergencyContactItem("Bomberos Voluntarios Gral. Rodríguez", "Incendios y rescates", "02374842222", "Bomberos"),
+                EmergencyContactItem("Hospital Vicente López y Planes", "Guardia general de emergencias", "02374840024", "Hospital")
+            )
+        ),
+        MunicipalityData(
+            name = "Luján",
+            officialDomain = "lujan.gob.ar",
+            portalUrl = "https://www.lujan.gob.ar/",
+            barrios = listOf(
+                BarrioOption("lujan_centro", "Luján Centro", "Luján", -34.5703, -59.1050),
+                BarrioOption("lujan_jauregui", "Jáuregui", "Luján", -34.6025, -59.1802),
+                BarrioOption("lujan_open_door", "Open Door", "Luján", -34.4961, -59.0762)
+            ),
+            localDirectory = listOf(
+                EmergencyContactItem("COM Luján", "Protección Ciudadana Municipal", "02323435722", "Municipio"),
+                EmergencyContactItem("Comisaría Luján 1ª", "Seguridad jurisdiccional", "02323420101", "Comisaría"),
+                EmergencyContactItem("Bomberos Voluntarios de Luján", "Cuartel central", "02323420222", "Bomberos"),
+                EmergencyContactItem("Hospital Zonal Nuestra Señora de Luján", "Guardia médica 24 hs", "02323420411", "Hospital")
+            )
+        ),
+        MunicipalityData(
             name = "Merlo",
+            officialDomain = "merlo.gob.ar",
+            portalUrl = "https://www.merlo.gob.ar/",
             barrios = listOf(
                 BarrioOption("merlo_padua", "San Antonio de Padua", "Merlo", -34.6669, -58.6989),
                 BarrioOption("merlo_centro", "Merlo Centro", "Merlo", -34.6656, -58.7279),
@@ -70,6 +110,8 @@ object BuenosAiresCatalog {
         ),
         MunicipalityData(
             name = "Morón",
+            officialDomain = "moron.gob.ar",
+            portalUrl = "https://www.moron.gob.ar/",
             barrios = listOf(
                 BarrioOption("moron_castelar", "Castelar", "Morón", -34.6525, -58.6416),
                 BarrioOption("moron_centro", "Morón Centro", "Morón", -34.6534, -58.6198),
@@ -85,6 +127,8 @@ object BuenosAiresCatalog {
         ),
         MunicipalityData(
             name = "Ituzaingó",
+            officialDomain = "miituzaingo.gov.ar",
+            portalUrl = "https://www.miituzaingo.gov.ar/",
             barrios = listOf(
                 BarrioOption("ituzaingo_norte", "Ituzaingó Norte", "Ituzaingó", -34.6510, -58.6725),
                 BarrioOption("ituzaingo_sur", "Ituzaingó Sur", "Ituzaingó", -34.6632, -58.6675),
@@ -99,6 +143,8 @@ object BuenosAiresCatalog {
         ),
         MunicipalityData(
             name = "La Matanza",
+            officialDomain = "lamatanza.gov.ar",
+            portalUrl = "https://www.lamatanza.gov.ar/",
             barrios = listOf(
                 BarrioOption("matanza_ramos_mejia", "Ramos Mejía", "La Matanza", -34.6407, -58.5649),
                 BarrioOption("matanza_san_justo", "San Justo", "La Matanza", -34.6788, -58.5605),
@@ -112,7 +158,40 @@ object BuenosAiresCatalog {
             )
         ),
         MunicipalityData(
+            name = "Pilar",
+            officialDomain = "pilar.gov.ar",
+            portalUrl = "https://www.pilar.gov.ar/",
+            barrios = listOf(
+                BarrioOption("pilar_centro", "Pilar Centro", "Pilar", -34.4587, -58.9142),
+                BarrioOption("pilar_del_viso", "Del Viso", "Pilar", -34.4552, -58.8022),
+                BarrioOption("pilar_derqui", "Presidente Derqui", "Pilar", -34.4926, -58.8364)
+            ),
+            localDirectory = listOf(
+                EmergencyContactItem("COM Pilar", "Centro de Operaciones y Alerta", "08001470107", "Municipio"),
+                EmergencyContactItem("Comisaría 1ª Pilar", "Seguridad zonal", "02304420113", "Comisaría"),
+                EmergencyContactItem("Bomberos Voluntarios de Pilar", "Cuartel central", "02304420222", "Bomberos"),
+                EmergencyContactItem("Hospital Central de Pilar", "Guardia 24 hs", "02304420400", "Hospital")
+            )
+        ),
+        MunicipalityData(
+            name = "San Miguel",
+            officialDomain = "msm.gov.ar",
+            portalUrl = "https://www.msm.gov.ar/",
+            barrios = listOf(
+                BarrioOption("san_miguel_centro", "San Miguel Centro", "San Miguel", -34.5425, -58.7126),
+                BarrioOption("san_miguel_muniz", "Muñiz", "San Miguel", -34.5504, -58.7042),
+                BarrioOption("san_miguel_bella_vista", "Bella Vista", "San Miguel", -34.5670, -58.6902)
+            ),
+            localDirectory = listOf(
+                EmergencyContactItem("Ojos en Alerta San Miguel", "COM / Guardia Urbana", "01146644444", "Municipio"),
+                EmergencyContactItem("Comisaría 1ª San Miguel", "Atención 24 hs", "01146640113", "Comisaría"),
+                EmergencyContactItem("Hospital Larcade", "Guardia de emergencias", "01146641800", "Hospital")
+            )
+        ),
+        MunicipalityData(
             name = "Tigre",
+            officialDomain = "tigre.gob.ar",
+            portalUrl = "https://www.tigre.gob.ar/",
             barrios = listOf(
                 BarrioOption("tigre_centro", "Tigre Centro", "Tigre", -34.4260, -58.5796),
                 BarrioOption("tigre_pacheco", "General Pacheco", "Tigre", -34.4552, -58.6361),
@@ -127,12 +206,15 @@ object BuenosAiresCatalog {
         ),
         MunicipalityData(
             name = "CABA",
+            officialDomain = "buenosaires.gob.ar",
+            portalUrl = "https://www.buenosaires.gob.ar/emergencias",
             barrios = listOf(
                 BarrioOption("caba_caballito", "Caballito", "CABA", -34.6186, -58.4426),
                 BarrioOption("caba_flores", "Flores", "CABA", -34.6286, -58.4628),
                 BarrioOption("caba_palermo", "Palermo", "CABA", -34.5889, -58.4305),
                 BarrioOption("caba_villa_urquiza", "Villa Urquiza", "CABA", -34.5736, -58.4882),
-                BarrioOption("caba_belgrano", "Belgrano", "CABA", -34.5627, -58.4582)
+                BarrioOption("caba_belgrano", "Belgrano", "CABA", -34.5627, -58.4582),
+                BarrioOption("caba_centro", "San Nicolás / Centro", "CABA", -34.6037, -58.3816)
             ),
             localDirectory = listOf(
                 EmergencyContactItem("Atención Ciudadana CABA", "Luminarias y vía pública", "147", "Municipio"),
@@ -143,9 +225,25 @@ object BuenosAiresCatalog {
         )
     )
 
+    fun findMunicipality(name: String): MunicipalityData? {
+        val norm = normalizeText(name)
+        if (norm.contains("ciudad autonoma") || norm == "caba" || norm.contains("capital federal")) {
+            return municipalities.firstOrNull { it.name == "CABA" }
+        }
+        return municipalities.firstOrNull {
+            val mNorm = normalizeText(it.name)
+            mNorm == norm || norm.contains(mNorm) || mNorm.contains(norm)
+        }
+    }
+
     fun directoryForMunicipality(municipalityName: String): List<EmergencyContactItem> {
-        val local = municipalities.firstOrNull { it.name.equals(municipalityName, ignoreCase = true) }?.localDirectory.orEmpty()
+        val local = findMunicipality(municipalityName)?.localDirectory.orEmpty()
         return nationalEmergencies + local
+    }
+
+    fun municipalityChatId(municipalityName: String): String {
+        val clean = sanitizeBarrioId(municipalityName, "chat")
+        return clean.take(64)
     }
 
     fun sanitizeBarrioId(municipality: String, barrioName: String): String {
@@ -157,5 +255,93 @@ object BuenosAiresCatalog {
             .trim('_')
             .take(64)
             .ifBlank { "buenos_aires_barrio" }
+    }
+
+    fun resolveActiveZone(
+        profile: UserProfile,
+        gpsLat: Double?,
+        gpsLng: Double?,
+        gpsMunicipalityHint: String?,
+        gpsLocalityHint: String?,
+        followCurrentGps: Boolean
+    ): ActiveZoneInfo {
+        if (!followCurrentGps || gpsLat == null || gpsLng == null) {
+            return ActiveZoneInfo(
+                municipality = profile.municipality,
+                muniChatId = municipalityChatId(profile.municipality),
+                barrioId = profile.barrioId,
+                barrioName = profile.barrioName,
+                centerLat = profile.latitude,
+                centerLng = profile.longitude,
+                trackingLiveGps = false,
+                awayFromHome = false
+            )
+        }
+
+        val distanceFromHome = GeoUtils.distanceMeters(profile.latitude, profile.longitude, gpsLat, gpsLng)
+        val away = distanceFromHome > 1_200.0
+
+        if (!away) {
+            return ActiveZoneInfo(
+                municipality = profile.municipality,
+                muniChatId = municipalityChatId(profile.municipality),
+                barrioId = profile.barrioId,
+                barrioName = profile.barrioName,
+                centerLat = gpsLat,
+                centerLng = gpsLng,
+                trackingLiveGps = true,
+                awayFromHome = false
+            )
+        }
+
+        // Si está lejos de casa, determinamos el municipio/barrio actual por geocoding y cercanía geográfica
+        val matchedMuniByHint = gpsMunicipalityHint?.let { findMunicipality(it) }
+        val allBarrios = municipalities.flatMap { it.barrios }
+        val closestBarrio = allBarrios.minByOrNull { GeoUtils.distanceMeters(gpsLat, gpsLng, it.lat, it.lng) }
+        val closestDist = closestBarrio?.let { GeoUtils.distanceMeters(gpsLat, gpsLng, it.lat, it.lng) } ?: Double.MAX_VALUE
+
+        val resolvedMunicipality = when {
+            matchedMuniByHint != null -> matchedMuniByHint.name
+            closestDist < 12_000.0 && closestBarrio != null -> closestBarrio.municipality
+            !gpsMunicipalityHint.isNullOrBlank() -> gpsMunicipalityHint
+                .replace("Partido de ", "", ignoreCase = true)
+                .trim()
+                .take(60)
+            else -> profile.municipality
+        }
+
+        val resolvedBarrio = if (closestBarrio != null &&
+            closestBarrio.municipality.equals(resolvedMunicipality, ignoreCase = true) &&
+            closestDist < 4_500.0 &&
+            (gpsLocalityHint.isNullOrBlank() || normalizeText(closestBarrio.name).contains(normalizeText(gpsLocalityHint)))
+        ) {
+            closestBarrio
+        } else {
+            val cleanLocalName = gpsLocalityHint?.trim()?.take(50).orEmpty()
+                .ifBlank { closestBarrio?.takeIf { closestDist < 8_000.0 }?.name ?: "Zona actual" }
+            BarrioOption(
+                id = sanitizeBarrioId(resolvedMunicipality, cleanLocalName),
+                name = cleanLocalName,
+                municipality = resolvedMunicipality,
+                lat = gpsLat,
+                lng = gpsLng
+            )
+        }
+
+        return ActiveZoneInfo(
+            municipality = resolvedMunicipality,
+            muniChatId = municipalityChatId(resolvedMunicipality),
+            barrioId = resolvedBarrio.id,
+            barrioName = resolvedBarrio.name,
+            centerLat = gpsLat,
+            centerLng = gpsLng,
+            trackingLiveGps = true,
+            awayFromHome = true
+        )
+    }
+
+    private fun normalizeText(input: String): String {
+        return Normalizer.normalize(input.lowercase().trim(), Normalizer.Form.NFD)
+            .replace("\\p{InCombiningDiacriticalMarks}+".toRegex(), "")
     }
 }

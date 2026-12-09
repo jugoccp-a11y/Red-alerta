@@ -478,9 +478,139 @@ test("Reports, Walk sessions, Camera inquiries, and Plus requests enforce owners
       fullName: "Juan Pérez",
       barrioId: BARRIO_ID,
       transferReference: "MP-998877",
-      amountArs: 5000,
+      amountArs: 1900,
       status: "TRIAL_ACTIVE",
       createdAt: now,
     })
+  );
+});
+
+test("Family codes, mutual links, and authorized-only live locations enforce strict isolation", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const charlieDb = testEnv.authenticatedContext("charlie_intruso").firestore();
+  const now = new Date(Date.now() - 2000);
+
+  // Alice and Bob publish non-PII family codes
+  await assertSucceeds(
+    aliceDb.collection("family_codes").doc("RA-ALIC12").set({
+      code: "RA-ALIC12",
+      userId: ALICE_UID,
+      displayName: "Juan Pérez",
+      barrioName: "La Reja",
+      municipality: "Moreno",
+      updatedAt: now,
+    })
+  );
+  await assertSucceeds(
+    bobDb.collection("family_codes").doc("RA-BOB34").set({
+      code: "RA-BOB34",
+      userId: BOB_UID,
+      displayName: "María Pérez",
+      barrioName: "La Reja",
+      municipality: "Moreno",
+      updatedAt: now,
+    })
+  );
+
+  // Lookup by code (get) succeeds; bulk listing all family codes fails
+  await assertSucceeds(bobDb.collection("family_codes").doc("RA-ALIC12").get());
+  await assertFails(charlieDb.collection("family_codes").get());
+
+  // Mutual link created by Alice -> Bob (PENDING), only Bob can accept
+  const linkId = [ALICE_UID, BOB_UID].sort().join("_");
+  await assertSucceeds(
+    aliceDb.collection("family_links").doc(linkId).set({
+      linkId,
+      memberUids: [ALICE_UID, BOB_UID],
+      requesterUid: ALICE_UID,
+      requesterName: "Juan Pérez",
+      targetUid: BOB_UID,
+      targetName: "María Pérez",
+      relationLabel: "Pareja",
+      status: "PENDING",
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Requester Alice cannot self-approve to ACTIVE
+  await assertFails(
+    aliceDb.collection("family_links").doc(linkId).update({
+      status: "ACTIVE",
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+
+  // Target Bob accepts
+  await assertSucceeds(
+    bobDb.collection("family_links").doc(linkId).update({
+      status: "ACTIVE",
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+
+  // Unrelated Charlie cannot read Alice-Bob link
+  await assertFails(charlieDb.collection("family_links").doc(linkId).get());
+
+  // Alice queries her links
+  await assertSucceeds(
+    aliceDb.collection("family_links").where("memberUids", "array-contains", ALICE_UID).get()
+  );
+
+  // Bob publishes live location authorizing ONLY Alice
+  await assertSucceeds(
+    bobDb.collection("family_locations").doc(BOB_UID).set({
+      userId: BOB_UID,
+      displayName: "María Pérez",
+      latitude: -34.6371,
+      longitude: -58.8285,
+      locationLabel: "Estación La Reja",
+      transportLabel: "Tren Sarmiento",
+      destinationLabel: "Casa Mitre 1420",
+      walkStatus: "ACTIVE",
+      liveLocationActive: true,
+      authorizedViewerUids: [ALICE_UID],
+      updatedAt: now,
+    })
+  );
+
+  // Linked Alice can read & subscribe; unauthorized Charlie gets PERMISSION_DENIED
+  await assertSucceeds(
+    aliceDb.collection("family_locations").where("authorizedViewerUids", "array-contains", ALICE_UID).get()
+  );
+  await assertSucceeds(aliceDb.collection("family_locations").doc(BOB_UID).get());
+  await assertFails(charlieDb.collection("family_locations").doc(BOB_UID).get());
+  await assertFails(charlieDb.collection("family_locations").get());
+});
+
+test("Municipality-scoped chat allows active municipality neighbors and author delete", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const muniId = "caba_chat";
+  const now = new Date(Date.now() - 1000);
+
+  await assertSucceeds(
+    aliceDb.collection("municipality_chats").doc(muniId).collection("chat_messages").doc("m1").set({
+      userId: ALICE_UID,
+      authorName: "Juan Pérez",
+      barrioName: "Palermo",
+      municipality: "CABA",
+      muniId,
+      text: "Corte total en Av. Santa Fe y Scalabrini Ortiz",
+      createdAt: now,
+    })
+  );
+
+  await assertSucceeds(
+    bobDb.collection("municipality_chats").doc(muniId).collection("chat_messages").where("muniId", "==", muniId).get()
+  );
+
+  await assertFails(
+    bobDb.collection("municipality_chats").doc(muniId).collection("chat_messages").doc("m1").delete()
+  );
+
+  await assertSucceeds(
+    aliceDb.collection("municipality_chats").doc(muniId).collection("chat_messages").doc("m1").delete()
   );
 });

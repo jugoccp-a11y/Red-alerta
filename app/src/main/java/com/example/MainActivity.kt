@@ -1,38 +1,55 @@
 package com.example
 
 import android.Manifest
+import android.app.KeyguardManager
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
+import android.view.WindowManager
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ListAlt
 import androidx.compose.material.icons.automirrored.outlined.ListAlt
+import androidx.compose.material.icons.filled.AccountBalance
 import androidx.compose.material.icons.filled.AccountCircle
-import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.ChatBubble
+import androidx.compose.material.icons.filled.FamilyRestroom
 import androidx.compose.material.icons.filled.Map
-import androidx.compose.material.icons.outlined.AccountCircle
-import androidx.compose.material.icons.outlined.Call
+import androidx.compose.material.icons.outlined.AccountBalance
 import androidx.compose.material.icons.outlined.ChatBubbleOutline
+import androidx.compose.material.icons.outlined.FamilyRestroom
 import androidx.compose.material.icons.outlined.Map
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
@@ -56,6 +73,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
@@ -67,25 +85,39 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.example.auth.attemptAutoSignIn
 import com.example.auth.signOut
+import com.example.data.ActiveZoneInfo
+import com.example.data.BarrioStats
+import com.example.data.CameraInquiry
 import com.example.data.EmergencyType
+import com.example.data.FamilyLink
+import com.example.data.FamilyLiveLocation
 import com.example.data.GeoUtils
+import com.example.data.IncidentReport
+import com.example.data.MunicipalBulletinItem
+import com.example.data.MunicipalityChatMessage
 import com.example.data.PanicAlert
 import com.example.data.RedActivaRepository
 import com.example.data.TrafficLightStatus
 import com.example.data.UserProfile
+import com.example.data.WalkSession
+import com.example.service.RedActivaAlertMonitorService
 import com.example.ui.screens.AccountNetworkScreen
 import com.example.ui.screens.ActiveAlertScreen
 import com.example.ui.screens.AuthScreen
 import com.example.ui.screens.BarrioChatScreen
-import com.example.ui.screens.EmergencyDirectoryScreen
+import com.example.ui.screens.FamiliaScreen
 import com.example.ui.screens.MapRadarScreen
+import com.example.ui.screens.MunicipioScreen
 import com.example.ui.screens.RegistrationScreen
 import com.example.ui.screens.ReportsFeedScreen
+import com.example.ui.theme.CivicSky
+import com.example.ui.theme.PanicCrimson
 import com.example.ui.theme.RedActivaTheme
+import com.example.ui.theme.SafeEmerald
 import com.example.ui.viewmodel.RedActivaViewModel
 import com.example.ui.viewmodel.UiState
+import com.example.utils.AlertMonitorPrefs
 import com.example.utils.AlertNotificationHelper
-import com.example.utils.GpsFixResult
 import com.example.utils.LocalAlertPlayer
 import com.example.utils.LocationAccuracyHelper
 import com.google.firebase.Firebase
@@ -98,24 +130,28 @@ import kotlinx.coroutines.launch
 
 private enum class MainTab {
     RADAR,
-    REPORTS,
+    FAMILY,
     CHAT,
-    EMERGENCY,
-    ACCOUNT
+    MUNICIPALITY,
+    REPORTS
 }
 
 class MainActivity : ComponentActivity() {
     private var pendingNotificationAlertId by mutableStateOf<String?>(null)
+    private var pendingOpenFamilyTab by mutableStateOf(false)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        pendingNotificationAlertId = intent?.getStringExtra(AlertNotificationHelper.EXTRA_ALERT_ID)
+        handleLockScreenWake(intent)
+        consumeIntentExtras(intent)
         setContent {
             RedActivaTheme(darkTheme = true) {
                 AppContent(
                     pendingNotificationAlertId = pendingNotificationAlertId,
-                    onConsumeNotificationAlertId = { pendingNotificationAlertId = null }
+                    pendingOpenFamilyTab = pendingOpenFamilyTab,
+                    onConsumeNotificationAlertId = { pendingNotificationAlertId = null },
+                    onConsumeOpenFamilyTab = { pendingOpenFamilyTab = false }
                 )
             }
         }
@@ -124,14 +160,41 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        pendingNotificationAlertId = intent.getStringExtra(AlertNotificationHelper.EXTRA_ALERT_ID)
+        handleLockScreenWake(intent)
+        consumeIntentExtras(intent)
+    }
+
+    private fun consumeIntentExtras(intent: Intent?) {
+        pendingNotificationAlertId = intent?.getStringExtra(AlertNotificationHelper.EXTRA_ALERT_ID)
+        if (intent?.getBooleanExtra(AlertNotificationHelper.EXTRA_OPEN_FAMILY_TAB, false) == true) {
+            pendingOpenFamilyTab = true
+        }
+    }
+
+    private fun handleLockScreenWake(intent: Intent?) {
+        val hasAlertIntent = !intent?.getStringExtra(AlertNotificationHelper.EXTRA_ALERT_ID).isNullOrBlank()
+        if (!hasAlertIntent) return
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+            setShowWhenLocked(true)
+            setTurnScreenOn(true)
+            val km = getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
+            km?.requestDismissKeyguard(this, null)
+        } else {
+            @Suppress("DEPRECATION")
+            window.addFlags(
+                WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED or
+                    WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON
+            )
+        }
     }
 }
 
 @Composable
 fun AppContent(
     pendingNotificationAlertId: String? = null,
-    onConsumeNotificationAlertId: () -> Unit = {}
+    pendingOpenFamilyTab: Boolean = false,
+    onConsumeNotificationAlertId: () -> Unit = {},
+    onConsumeOpenFamilyTab: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -184,8 +247,12 @@ fun AppContent(
                 currentUserId = uid,
                 defaultDisplayName = displayName,
                 pendingNotificationAlertId = pendingNotificationAlertId,
+                pendingOpenFamilyTab = pendingOpenFamilyTab,
                 onConsumeNotificationAlertId = onConsumeNotificationAlertId,
+                onConsumeOpenFamilyTab = onConsumeOpenFamilyTab,
                 onSignOut = {
+                    RedActivaAlertMonitorService.stop(context)
+                    AlertMonitorPrefs.clearTarget(context)
                     signOut(credentialManager, scope) {
                         currentUser = null
                     }
@@ -200,7 +267,9 @@ private fun AuthenticatedShell(
     currentUserId: String,
     defaultDisplayName: String,
     pendingNotificationAlertId: String?,
+    pendingOpenFamilyTab: Boolean,
     onConsumeNotificationAlertId: () -> Unit,
+    onConsumeOpenFamilyTab: () -> Unit,
     onSignOut: () -> Unit
 ) {
     val context = LocalContext.current
@@ -225,6 +294,9 @@ private fun AuthenticatedShell(
     )
 
     val profileState by viewModel.profileState.collectAsStateWithLifecycle()
+    val activeZoneState by viewModel.activeZoneState.collectAsStateWithLifecycle()
+    val followCurrentGps by viewModel.followCurrentGps.collectAsStateWithLifecycle()
+    val liveGpsFix by viewModel.liveGpsFix.collectAsStateWithLifecycle()
     val barrioStatsState by viewModel.barrioStatsState.collectAsStateWithLifecycle()
     val barrioMembersCountState by viewModel.barrioMembersCountState.collectAsStateWithLifecycle()
     val municipalityBarriosState by viewModel.municipalityBarriosState.collectAsStateWithLifecycle()
@@ -233,7 +305,11 @@ private fun AuthenticatedShell(
     val municipalityAlertsState by viewModel.municipalityAlertsState.collectAsStateWithLifecycle()
     val reportsState by viewModel.reportsState.collectAsStateWithLifecycle()
     val municipalityReportsState by viewModel.municipalityReportsState.collectAsStateWithLifecycle()
-    val barrioChatMessagesState by viewModel.barrioChatMessagesState.collectAsStateWithLifecycle()
+    val municipalityChatMessagesState by viewModel.municipalityChatMessagesState.collectAsStateWithLifecycle()
+    val familyLinksState by viewModel.familyLinksState.collectAsStateWithLifecycle()
+    val familyLiveLocationsState by viewModel.familyLiveLocationsState.collectAsStateWithLifecycle()
+    val municipalBulletins by viewModel.municipalBulletins.collectAsStateWithLifecycle()
+    val isLoadingBulletins by viewModel.isLoadingBulletins.collectAsStateWithLifecycle()
     val walkSessionsState by viewModel.walkSessionsState.collectAsStateWithLifecycle()
     val cameraInquiriesState by viewModel.cameraInquiriesState.collectAsStateWithLifecycle()
     val alertMessagesState by viewModel.alertMessagesState.collectAsStateWithLifecycle()
@@ -298,8 +374,22 @@ private fun AuthenticatedShell(
                     onSignOutClick = onSignOut
                 )
             } else {
+                val activeZone = activeZoneState ?: ActiveZoneInfo(
+                    municipality = profile.municipality,
+                    muniChatId = com.example.data.BuenosAiresCatalog.municipalityChatId(profile.municipality),
+                    barrioId = profile.barrioId,
+                    barrioName = profile.barrioName,
+                    centerLat = profile.latitude,
+                    centerLng = profile.longitude,
+                    trackingLiveGps = false,
+                    awayFromHome = false
+                )
+
                 RedActivaMainContent(
                     profile = profile,
+                    activeZone = activeZone,
+                    followCurrentGps = followCurrentGps,
+                    liveGpsFix = liveGpsFix,
                     barrioStats = (barrioStatsState as? UiState.Success)?.data,
                     barrioMembersCount = (barrioMembersCountState as? UiState.Success)?.data ?: 0L,
                     municipalityBarrios = (municipalityBarriosState as? UiState.Success)?.data.orEmpty(),
@@ -309,7 +399,11 @@ private fun AuthenticatedShell(
                     municipalityAlerts = (municipalityAlertsState as? UiState.Success)?.data.orEmpty(),
                     reports = (reportsState as? UiState.Success)?.data.orEmpty(),
                     municipalityReports = (municipalityReportsState as? UiState.Success)?.data.orEmpty(),
-                    barrioChatMessages = (barrioChatMessagesState as? UiState.Success)?.data.orEmpty(),
+                    municipalityChatMessages = (municipalityChatMessagesState as? UiState.Success)?.data.orEmpty(),
+                    familyLinks = (familyLinksState as? UiState.Success)?.data.orEmpty(),
+                    familyLiveLocations = (familyLiveLocationsState as? UiState.Success)?.data.orEmpty(),
+                    municipalBulletins = municipalBulletins,
+                    isLoadingBulletins = isLoadingBulletins,
                     walkSessions = (walkSessionsState as? UiState.Success)?.data.orEmpty(),
                     cameraInquiries = (cameraInquiriesState as? UiState.Success)?.data.orEmpty(),
                     alertMessages = (alertMessagesState as? UiState.Success)?.data.orEmpty(),
@@ -321,7 +415,9 @@ private fun AuthenticatedShell(
                     isBusy = isBusy,
                     snackbarHostState = snackbarHostState,
                     pendingNotificationAlertId = pendingNotificationAlertId,
+                    pendingOpenFamilyTab = pendingOpenFamilyTab,
                     onConsumeNotificationAlertId = onConsumeNotificationAlertId,
+                    onConsumeOpenFamilyTab = onConsumeOpenFamilyTab,
                     onOpenAlert = { alert ->
                         viewModel.selectAlert(alert.id)
                         if (!alert.silentMode) {
@@ -341,19 +437,19 @@ private fun AuthenticatedShell(
                             userId = profile.userId,
                             senderName = "${profile.fullName} (Simulacro)",
                             senderAddress = profile.address,
-                            barrioId = profile.barrioId,
-                            barrioName = profile.barrioName,
-                            municipality = profile.municipality,
+                            barrioId = activeZone.barrioId,
+                            barrioName = activeZone.barrioName,
+                            municipality = activeZone.municipality,
                             emergencyType = EmergencyType.SECURITY.name,
-                            latitude = profile.latitude + 0.0012,
-                            longitude = profile.longitude - 0.0009,
+                            latitude = activeZone.centerLat + 0.0012,
+                            longitude = activeZone.centerLng - 0.0009,
                             status = "ACTIVE",
                             medicalConditions = profile.medicalConditions,
                             medications = profile.medications,
                             medicalNotes = profile.medicalNotes
                         )
                         val simDist = GeoUtils.distanceMeters(
-                            profile.latitude, profile.longitude, sampleAlert.latitude, sampleAlert.longitude
+                            activeZone.centerLat, activeZone.centerLng, sampleAlert.latitude, sampleAlert.longitude
                         )
                         AlertNotificationHelper.showEmergencyNotification(
                             context = context,
@@ -380,18 +476,25 @@ private fun AuthenticatedShell(
 @Composable
 private fun RedActivaMainContent(
     profile: UserProfile,
-    barrioStats: com.example.data.BarrioStats?,
+    activeZone: ActiveZoneInfo,
+    followCurrentGps: Boolean,
+    liveGpsFix: com.example.utils.GpsFixResult?,
+    barrioStats: BarrioStats?,
     barrioMembersCount: Long,
-    municipalityBarrios: List<com.example.data.BarrioStats>,
+    municipalityBarrios: List<BarrioStats>,
     municipalityMembersCount: Long,
     trafficLightStatus: TrafficLightStatus,
     alerts: List<PanicAlert>,
     municipalityAlerts: List<PanicAlert>,
-    reports: List<com.example.data.IncidentReport>,
-    municipalityReports: List<com.example.data.IncidentReport>,
-    barrioChatMessages: List<com.example.data.BarrioChatMessage>,
-    walkSessions: List<com.example.data.WalkSession>,
-    cameraInquiries: List<com.example.data.CameraInquiry>,
+    reports: List<IncidentReport>,
+    municipalityReports: List<IncidentReport>,
+    municipalityChatMessages: List<MunicipalityChatMessage>,
+    familyLinks: List<FamilyLink>,
+    familyLiveLocations: List<FamilyLiveLocation>,
+    municipalBulletins: List<MunicipalBulletinItem>,
+    isLoadingBulletins: Boolean,
+    walkSessions: List<WalkSession>,
+    cameraInquiries: List<CameraInquiry>,
     alertMessages: List<com.example.data.AlertMessage>,
     selectedAlertId: String?,
     simulacroAlert: PanicAlert?,
@@ -401,7 +504,9 @@ private fun RedActivaMainContent(
     isBusy: Boolean,
     snackbarHostState: SnackbarHostState,
     pendingNotificationAlertId: String?,
+    pendingOpenFamilyTab: Boolean,
     onConsumeNotificationAlertId: () -> Unit,
+    onConsumeOpenFamilyTab: () -> Unit,
     onOpenAlert: (PanicAlert) -> Unit,
     onCloseAlertScreen: () -> Unit,
     onStartSimulacro: () -> Unit,
@@ -414,24 +519,29 @@ private fun RedActivaMainContent(
     val scope = rememberCoroutineScope()
 
     var activeTab by rememberSaveable { mutableStateOf(MainTab.RADAR) }
+    var showAccountScreen by rememberSaveable { mutableStateOf(false) }
     var showCreateReportDialog by remember { mutableStateOf(false) }
     var showWalkSetupDialog by remember { mutableStateOf(false) }
-
-    var liveGpsFix by remember { mutableStateOf<GpsFixResult?>(null) }
     var isLocatingGps by remember { mutableStateOf(false) }
-    var notifiedAlertIds by remember { mutableStateOf(emptySet<String>()) }
     var alertFirstSeenMs by remember { mutableStateOf(emptyMap<String, Long>()) }
 
     val activeWalkSession = remember(walkSessions) {
         walkSessions.firstOrNull { it.status == "ACTIVE" }
     }
+    val incomingFamilyCount = remember(familyLinks, profile.userId) {
+        familyLinks.count { it.isIncomingPendingFor(profile.userId) }
+    }
+    val familyOverdueCount = remember(familyLiveLocations) {
+        familyLiveLocations.count { it.walkStatus == "OVERDUE" }
+    }
+    val familyBadgeCount = incomingFamilyCount + familyOverdueCount
 
     fun fetchLiveGpsNow() {
         if (isLocatingGps) return
         scope.launch {
             isLocatingGps = true
             val fix = LocationAccuracyHelper.fetchBestGpsFix(context)
-            if (fix != null) liveGpsFix = fix
+            if (fix != null) viewModel.updateLiveGpsFix(fix)
             isLocatingGps = false
         }
     }
@@ -465,19 +575,45 @@ private fun RedActivaMainContent(
         }
     }
 
-    // Alarma sonora y notificación enriquecida para TODOS los vecinos del mismo municipio y barrio
-    LaunchedEffect(alerts, profile.barrioId, profile.latitude, profile.longitude, profile.userId) {
-        val activeAlertsInBarrio = alerts.filter { it.isAlertActive }
+    // Actualización automática de GPS mientras viaja para actualizar mapa, reportes y municipio
+    LaunchedEffect(followCurrentGps) {
+        if (!followCurrentGps) return@LaunchedEffect
+        while (isActive) {
+            delay(45_000L)
+            if (LocationAccuracyHelper.hasFineOrCoarsePermission(context)) {
+                val fix = LocationAccuracyHelper.fetchBestGpsFix(context, maxWaitMillis = 4_500L)
+                if (fix != null) viewModel.updateLiveGpsFix(fix)
+            }
+        }
+    }
+
+    // Sincronizar Servicio 24/7 en segundo plano / pantalla bloqueada con la zona activa
+    LaunchedEffect(profile.userId, activeZone.barrioId, activeZone.municipality, activeZone.centerLat, activeZone.centerLng) {
+        AlertMonitorPrefs.saveTarget(
+            context = context,
+            userId = profile.userId,
+            barrioId = activeZone.barrioId,
+            barrioName = activeZone.barrioName,
+            municipality = activeZone.municipality,
+            lat = activeZone.centerLat,
+            lng = activeZone.centerLng
+        )
+        if (AlertMonitorPrefs.isEnabled(context)) {
+            RedActivaAlertMonitorService.startOrUpdate(context)
+        }
+    }
+
+    // Alarma sonora y notificación compartida (sin duplicar si ya la disparó el Service en segundo plano)
+    LaunchedEffect(alerts, activeZone.barrioId, activeZone.centerLat, activeZone.centerLng, profile.userId) {
+        val now = System.currentTimeMillis()
+        val activeAlertsInBarrio = alerts.filter { it.isCurrentlyActive(now) }
         val activeIds = activeAlertsInBarrio.map { it.id }.toSet()
 
-        // Limpiar notificaciones de alertas ya cerradas o eliminadas
-        val finishedIds = notifiedAlertIds - activeIds
-        finishedIds.forEach { AlertNotificationHelper.cancelEmergencyNotification(context, it) }
-        if (finishedIds.isNotEmpty()) {
-            notifiedAlertIds = notifiedAlertIds - finishedIds
+        alerts.filter { it.id !in activeIds }.forEach {
+            AlertNotificationHelper.cancelEmergencyNotification(context, it.id)
+            AlertMonitorPrefs.unmarkAlert(context, it.id)
         }
 
-        val now = System.currentTimeMillis()
         val missingTimes = activeAlertsInBarrio.filter { it.id !in alertFirstSeenMs }
         val updatedFirstSeen = if (missingTimes.isNotEmpty()) {
             alertFirstSeenMs + missingTimes.associate { it.id to (it.createdAt?.toDate()?.time ?: now) }
@@ -489,11 +625,10 @@ private fun RedActivaMainContent(
         }
 
         val barrioIncoming = activeAlertsInBarrio.filter { it.userId != profile.userId }
-        val newIncoming = barrioIncoming.filter { it.id !in notifiedAlertIds }
-        if (newIncoming.isNotEmpty()) {
-            notifiedAlertIds = notifiedAlertIds + newIncoming.map { it.id }
-            val top = newIncoming.first()
-            val dist = GeoUtils.distanceMeters(profile.latitude, profile.longitude, top.latitude, top.longitude)
+        val freshToRing = barrioIncoming.filter { AlertMonitorPrefs.markAlertNotifiedIfNew(context, it.id) }
+        if (freshToRing.isNotEmpty()) {
+            val top = freshToRing.first()
+            val dist = GeoUtils.distanceMeters(activeZone.centerLat, activeZone.centerLng, top.latitude, top.longitude)
             val activatedMs = top.createdAt?.toDate()?.time ?: updatedFirstSeen[top.id] ?: now
             AlertNotificationHelper.showEmergencyNotification(context, top, dist, activatedMs)
             if (!top.silentMode) {
@@ -510,7 +645,7 @@ private fun RedActivaMainContent(
             if (LocationAccuracyHelper.hasFineOrCoarsePermission(context)) {
                 val fix = LocationAccuracyHelper.fetchBestGpsFix(context, maxWaitMillis = 4_500L)
                 if (fix != null) {
-                    liveGpsFix = fix
+                    viewModel.updateLiveGpsFix(fix)
                     val label = fix.addressLabel ?: "GPS ${String.format("%.4f", fix.latitude)}, ${String.format("%.4f", fix.longitude)}"
                     viewModel.updateWalkLiveLocation(session.id, fix.latitude, fix.longitude, label, true)
                 }
@@ -522,8 +657,17 @@ private fun RedActivaMainContent(
     LaunchedEffect(pendingNotificationAlertId) {
         val id = pendingNotificationAlertId
         if (!id.isNullOrBlank()) {
+            showAccountScreen = false
             viewModel.selectAlert(id)
             onConsumeNotificationAlertId()
+        }
+    }
+
+    LaunchedEffect(pendingOpenFamilyTab) {
+        if (pendingOpenFamilyTab) {
+            showAccountScreen = false
+            activeTab = MainTab.FAMILY
+            onConsumeOpenFamilyTab()
         }
     }
 
@@ -561,7 +705,7 @@ private fun RedActivaMainContent(
             onSendMessage = { text, quick ->
                 viewModel.sendOperationalMessage(
                     alertId = openedAlert.id,
-                    barrioId = profile.barrioId,
+                    barrioId = activeZone.barrioId,
                     authorName = profile.fullName,
                     text = text,
                     quickAction = quick
@@ -571,9 +715,91 @@ private fun RedActivaMainContent(
         return
     }
 
+    if (showAccountScreen) {
+        BackHandler { showAccountScreen = false }
+    }
+
     Scaffold(
         snackbarHost = { SnackbarHost(snackbarHostState) },
         contentWindowInsets = WindowInsets.safeDrawing,
+        topBar = {
+            Surface(
+                color = MaterialTheme.colorScheme.surface,
+                tonalElevation = 2.dp,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (showAccountScreen) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            IconButton(
+                                onClick = { showAccountScreen = false },
+                                modifier = Modifier.size(44.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                    contentDescription = "Volver"
+                                )
+                            }
+                            Column {
+                                Text("Mi Red y Perfil", style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold))
+                                Text(
+                                    text = "${profile.barrioName} (${profile.municipality})",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = CivicSky
+                                )
+                            }
+                        }
+                    } else {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = stringResource(R.string.app_name),
+                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
+                            )
+                            Text(
+                                text = if (activeZone.awayFromHome) {
+                                    "En vivo: ${activeZone.barrioName}, ${activeZone.municipality}"
+                                } else {
+                                    "${activeZone.barrioName}, ${activeZone.municipality}"
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (activeZone.awayFromHome) SafeEmerald else CivicSky
+                            )
+                        }
+                        Surface(
+                            color = MaterialTheme.colorScheme.surfaceVariant,
+                            shape = RoundedCornerShape(999.dp),
+                            modifier = Modifier
+                                .border(1.dp, CivicSky.copy(alpha = 0.45f), RoundedCornerShape(999.dp))
+                                .clickable { showAccountScreen = true }
+                                .testTag("open_account_button")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.AccountCircle,
+                                    contentDescription = "Abrir Mi Red y perfil",
+                                    tint = CivicSky,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = stringResource(R.string.nav_account),
+                                    style = MaterialTheme.typography.labelMedium
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        },
         bottomBar = {
             Surface(
                 color = MaterialTheme.colorScheme.surface,
@@ -584,69 +810,81 @@ private fun RedActivaMainContent(
                         .fillMaxWidth()
                         .windowInsetsPadding(WindowInsets.navigationBars)
                 ) {
-                    NavigationBar(
-                        windowInsets = WindowInsets(0, 0, 0, 0)
-                    ) {
-                        NavigationBarItem(
-                            selected = activeTab == MainTab.RADAR,
-                            onClick = { activeTab = MainTab.RADAR },
-                            icon = {
-                                Icon(
-                                    if (activeTab == MainTab.RADAR) Icons.Filled.Map else Icons.Outlined.Map,
-                                    contentDescription = null
-                                )
-                            },
-                            label = { Text(stringResource(R.string.nav_radar)) },
-                            modifier = Modifier.testTag("nav_radar")
-                        )
-                        NavigationBarItem(
-                            selected = activeTab == MainTab.REPORTS,
-                            onClick = { activeTab = MainTab.REPORTS },
-                            icon = {
-                                Icon(
-                                    if (activeTab == MainTab.REPORTS) Icons.AutoMirrored.Filled.ListAlt else Icons.AutoMirrored.Outlined.ListAlt,
-                                    contentDescription = null
-                                )
-                            },
-                            label = { Text(stringResource(R.string.nav_feed), maxLines = 1) },
-                            modifier = Modifier.testTag("nav_feed")
-                        )
-                        NavigationBarItem(
-                            selected = activeTab == MainTab.CHAT,
-                            onClick = { activeTab = MainTab.CHAT },
-                            icon = {
-                                Icon(
-                                    if (activeTab == MainTab.CHAT) Icons.Filled.ChatBubble else Icons.Outlined.ChatBubbleOutline,
-                                    contentDescription = null
-                                )
-                            },
-                            label = { Text(stringResource(R.string.nav_chat), maxLines = 1) },
-                            modifier = Modifier.testTag("nav_chat")
-                        )
-                        NavigationBarItem(
-                            selected = activeTab == MainTab.EMERGENCY,
-                            onClick = { activeTab = MainTab.EMERGENCY },
-                            icon = {
-                                Icon(
-                                    if (activeTab == MainTab.EMERGENCY) Icons.Filled.Call else Icons.Outlined.Call,
-                                    contentDescription = null
-                                )
-                            },
-                            label = { Text(stringResource(R.string.nav_emergency), maxLines = 1) },
-                            modifier = Modifier.testTag("nav_emergency")
-                        )
-                        NavigationBarItem(
-                            selected = activeTab == MainTab.ACCOUNT,
-                            onClick = { activeTab = MainTab.ACCOUNT },
-                            icon = {
-                                Icon(
-                                    if (activeTab == MainTab.ACCOUNT) Icons.Filled.AccountCircle else Icons.Outlined.AccountCircle,
-                                    contentDescription = null
-                                )
-                            },
-                            label = { Text(stringResource(R.string.nav_account), maxLines = 1) },
-                            modifier = Modifier.testTag("nav_account")
-                        )
+                    if (!showAccountScreen) {
+                        NavigationBar(
+                            windowInsets = WindowInsets(0, 0, 0, 0)
+                        ) {
+                            NavigationBarItem(
+                                selected = activeTab == MainTab.RADAR,
+                                onClick = { activeTab = MainTab.RADAR },
+                                icon = {
+                                    Icon(
+                                        if (activeTab == MainTab.RADAR) Icons.Filled.Map else Icons.Outlined.Map,
+                                        contentDescription = null
+                                    )
+                                },
+                                label = { Text(stringResource(R.string.nav_radar), maxLines = 1) },
+                                modifier = Modifier.testTag("nav_radar")
+                            )
+                            NavigationBarItem(
+                                selected = activeTab == MainTab.FAMILY,
+                                onClick = { activeTab = MainTab.FAMILY },
+                                icon = {
+                                    BadgedBox(
+                                        badge = {
+                                            if (familyBadgeCount > 0) {
+                                                Badge(containerColor = PanicCrimson) {
+                                                    Text("$familyBadgeCount")
+                                                }
+                                            }
+                                        }
+                                    ) {
+                                        Icon(
+                                            if (activeTab == MainTab.FAMILY) Icons.Filled.FamilyRestroom else Icons.Outlined.FamilyRestroom,
+                                            contentDescription = null
+                                        )
+                                    }
+                                },
+                                label = { Text(stringResource(R.string.nav_family), maxLines = 1) },
+                                modifier = Modifier.testTag("nav_family")
+                            )
+                            NavigationBarItem(
+                                selected = activeTab == MainTab.CHAT,
+                                onClick = { activeTab = MainTab.CHAT },
+                                icon = {
+                                    Icon(
+                                        if (activeTab == MainTab.CHAT) Icons.Filled.ChatBubble else Icons.Outlined.ChatBubbleOutline,
+                                        contentDescription = null
+                                    )
+                                },
+                                label = { Text(stringResource(R.string.nav_chat), maxLines = 1) },
+                                modifier = Modifier.testTag("nav_chat")
+                            )
+                            NavigationBarItem(
+                                selected = activeTab == MainTab.MUNICIPALITY,
+                                onClick = { activeTab = MainTab.MUNICIPALITY },
+                                icon = {
+                                    Icon(
+                                        if (activeTab == MainTab.MUNICIPALITY) Icons.Filled.AccountBalance else Icons.Outlined.AccountBalance,
+                                        contentDescription = null
+                                    )
+                                },
+                                label = { Text(stringResource(R.string.nav_municipality), maxLines = 1) },
+                                modifier = Modifier.testTag("nav_municipality")
+                            )
+                            NavigationBarItem(
+                                selected = activeTab == MainTab.REPORTS,
+                                onClick = { activeTab = MainTab.REPORTS },
+                                icon = {
+                                    Icon(
+                                        if (activeTab == MainTab.REPORTS) Icons.AutoMirrored.Filled.ListAlt else Icons.AutoMirrored.Outlined.ListAlt,
+                                        contentDescription = null
+                                    )
+                                },
+                                label = { Text(stringResource(R.string.nav_feed), maxLines = 1) },
+                                modifier = Modifier.testTag("nav_feed")
+                            )
+                        }
                     }
                     Text(
                         text = stringResource(R.string.footer_rights),
@@ -667,147 +905,8 @@ private fun RedActivaMainContent(
                 .fillMaxSize()
                 .padding(innerPadding)
         ) {
-            when (activeTab) {
-                MainTab.RADAR -> MapRadarScreen(
-                    profile = profile,
-                    barrioStats = barrioStats,
-                    barrioMembersCount = barrioMembersCount,
-                    municipalityBarrios = municipalityBarrios,
-                    municipalityMembersCount = municipalityMembersCount,
-                    trafficLightStatus = trafficLightStatus,
-                    alerts = alerts,
-                    municipalityAlerts = municipalityAlerts,
-                    alertFirstSeenMs = alertFirstSeenMs,
-                    reports = reports,
-                    municipalityReports = municipalityReports,
-                    activeWalkSession = activeWalkSession,
-                    walkRemainingSeconds = walkRemainingSeconds,
-                    liveGpsLat = liveGpsFix?.latitude,
-                    liveGpsLng = liveGpsFix?.longitude,
-                    liveGpsAccuracyMeters = liveGpsFix?.accuracyMeters,
-                    isLocatingGps = isLocatingGps,
-                    onRequestLiveGps = {
-                        if (LocationAccuracyHelper.hasFineOrCoarsePermission(context)) {
-                            fetchLiveGpsNow()
-                        } else {
-                            locationPermissionLauncher.launch(
-                                arrayOf(
-                                    Manifest.permission.ACCESS_FINE_LOCATION,
-                                    Manifest.permission.ACCESS_COARSE_LOCATION
-                                )
-                            )
-                        }
-                    },
-                    onTriggerPanic = { type, silent ->
-                        viewModel.triggerPanicAlert(
-                            profile = profile,
-                            emergencyType = type,
-                            silentMode = silent,
-                            latitude = profile.latitude,
-                            longitude = profile.longitude
-                        )
-                    },
-                    onUpdateHomeLocation = { lat, lng ->
-                        viewModel.updateHomeLocation(lat, lng)
-                    },
-                    onOpenAlert = onOpenAlert,
-                    onOpenReportDialog = {
-                        activeTab = MainTab.REPORTS
-                        showCreateReportDialog = true
-                    },
-                    onStartLocalSimulacro = onStartSimulacro,
-                    onMarkWalkArrived = { id -> viewModel.markArrivedSafe(id) },
-                    onOpenWalkSetup = {
-                        activeTab = MainTab.EMERGENCY
-                        showWalkSetupDialog = true
-                    },
-                    onActivatePlusTrial = {
-                        viewModel.activatePlusOrRequest(profile, "PRUEBA-7-DIAS", true)
-                    },
-                    onGoToAccountTab = { activeTab = MainTab.ACCOUNT }
-                )
-
-                MainTab.REPORTS -> ReportsFeedScreen(
-                    profile = profile,
-                    reports = reports,
-                    showCreateDialog = showCreateReportDialog,
-                    onOpenCreateDialog = { showCreateReportDialog = true },
-                    onDismissCreateDialog = { showCreateReportDialog = false },
-                    onSubmitReport = { category, locLabel, desc, lat, lng, photo ->
-                        viewModel.submitReport(profile, category, locLabel, desc, lat, lng, photo)
-                    },
-                    onConfirmReport = { reportId -> viewModel.confirmReport(reportId) },
-                    onResolveReport = { reportId -> viewModel.resolveReport(reportId) },
-                    onDeleteReport = { reportId -> viewModel.deleteReport(reportId) },
-                    onActivatePlusTrial = {
-                        viewModel.activatePlusOrRequest(profile, "PRUEBA-7-DIAS", true)
-                    }
-                )
-
-                MainTab.CHAT -> BarrioChatScreen(
-                    profile = profile,
-                    neighborsCount = maxOf(barrioMembersCount, barrioStats?.registeredCount ?: 0L, 1L),
-                    activeAlerts = alerts,
-                    alertFirstSeenMs = alertFirstSeenMs,
-                    messages = barrioChatMessages,
-                    onSendMessage = { text -> viewModel.sendBarrioChatMessage(profile, text) },
-                    onDeleteMessage = { msgId -> viewModel.deleteBarrioChatMessage(profile.barrioId, msgId) },
-                    onOpenAlert = onOpenAlert,
-                    onDeleteAlert = { alertId ->
-                        onStopSiren()
-                        viewModel.deleteAlert(alertId)
-                    }
-                )
-
-                MainTab.EMERGENCY -> EmergencyDirectoryScreen(
-                    profile = profile,
-                    activeWalkSession = activeWalkSession,
-                    walkRemainingSeconds = walkRemainingSeconds,
-                    showWalkSetupDialog = showWalkSetupDialog,
-                    onOpenWalkSetup = { showWalkSetupDialog = true },
-                    onDismissWalkSetup = { showWalkSetupDialog = false },
-                    onStartWalkSession = { dest, mins, notifyName, transportType, transportLine, locLabel, lat, lng, liveActive ->
-                        val initLat = lat ?: liveGpsFix?.latitude
-                        val initLng = lng ?: liveGpsFix?.longitude
-                        val initLabel = locLabel.ifBlank { liveGpsFix?.addressLabel.orEmpty() }
-                        viewModel.startWalkSession(
-                            destinationLabel = dest,
-                            durationMinutes = mins,
-                            notifyTargetName = notifyName,
-                            transportType = transportType,
-                            transportLine = transportLine,
-                            currentLocationLabel = initLabel,
-                            currentLat = initLat,
-                            currentLng = initLng,
-                            liveLocationActive = liveActive
-                        )
-                    },
-                    onRefreshWalkLocation = { session ->
-                        if (LocationAccuracyHelper.hasFineOrCoarsePermission(context)) {
-                            scope.launch {
-                                val fix = LocationAccuracyHelper.fetchBestGpsFix(context)
-                                if (fix != null) {
-                                    liveGpsFix = fix
-                                    val label = fix.addressLabel ?: "GPS ${String.format("%.4f", fix.latitude)}, ${String.format("%.4f", fix.longitude)}"
-                                    viewModel.updateWalkLiveLocation(session.id, fix.latitude, fix.longitude, label, true)
-                                }
-                            }
-                        } else {
-                            locationPermissionLauncher.launch(
-                                arrayOf(
-                                    Manifest.permission.ACCESS_FINE_LOCATION,
-                                    Manifest.permission.ACCESS_COARSE_LOCATION
-                                )
-                            )
-                        }
-                    },
-                    onMarkWalkArrived = { id -> viewModel.markArrivedSafe(id) },
-                    onActivatePlusTrial = {
-                        viewModel.activatePlusOrRequest(profile, "PRUEBA-7-DIAS", true)
-                    }
-                )
-
-                MainTab.ACCOUNT -> AccountNetworkScreen(
+            if (showAccountScreen) {
+                AccountNetworkScreen(
                     profile = profile,
                     barrioStats = barrioStats,
                     cameraInquiries = cameraInquiries,
@@ -819,16 +918,206 @@ private fun RedActivaMainContent(
                     onUpdateProfile = { name, phone, muni, bId, bName, addr, lat, lng ->
                         viewModel.updateProfile(name, phone, muni, bId, bName, addr, lat, lng)
                     },
-                    onUpdateTrustedContact = { name, phone -> viewModel.updateTrustedContact(name, phone) },
                     onUpdateMedicalInfo = { conditions, meds, notes ->
                         viewModel.updateMedicalInfo(conditions, meds, notes)
                     },
-                    onSubmitCameraInquiry = { type, notes ->
-                        viewModel.submitCameraInquiry(profile, type, notes)
+                    onSubmitCameraInquiry = { contactName, contactPhone, localityLabel, type, notes ->
+                        viewModel.submitCameraInquiry(profile, contactName, contactPhone, localityLabel, type, notes)
                     },
                     onStartLocalSimulacro = onStartSimulacro,
                     onSignOut = onSignOut
                 )
+            } else {
+                when (activeTab) {
+                    MainTab.RADAR -> MapRadarScreen(
+                        profile = profile,
+                        activeZone = activeZone,
+                        followCurrentGps = followCurrentGps,
+                        barrioStats = barrioStats,
+                        barrioMembersCount = barrioMembersCount,
+                        municipalityBarrios = municipalityBarrios,
+                        municipalityMembersCount = municipalityMembersCount,
+                        trafficLightStatus = trafficLightStatus,
+                        alerts = alerts,
+                        municipalityAlerts = municipalityAlerts,
+                        alertFirstSeenMs = alertFirstSeenMs,
+                        reports = reports,
+                        municipalityReports = municipalityReports,
+                        activeWalkSession = activeWalkSession,
+                        walkRemainingSeconds = walkRemainingSeconds,
+                        liveGpsLat = liveGpsFix?.latitude,
+                        liveGpsLng = liveGpsFix?.longitude,
+                        liveGpsAccuracyMeters = liveGpsFix?.accuracyMeters,
+                        isLocatingGps = isLocatingGps,
+                        onToggleFollowGps = { enabled ->
+                            viewModel.setFollowCurrentGps(enabled)
+                            if (enabled && LocationAccuracyHelper.hasFineOrCoarsePermission(context)) {
+                                fetchLiveGpsNow()
+                            }
+                        },
+                        onRequestLiveGps = {
+                            if (LocationAccuracyHelper.hasFineOrCoarsePermission(context)) {
+                                fetchLiveGpsNow()
+                            } else {
+                                locationPermissionLauncher.launch(
+                                    arrayOf(
+                                        Manifest.permission.ACCESS_FINE_LOCATION,
+                                        Manifest.permission.ACCESS_COARSE_LOCATION
+                                    )
+                                )
+                            }
+                        },
+                        onTriggerPanic = { type, silent ->
+                            viewModel.triggerPanicAlert(
+                                profile = profile,
+                                emergencyType = type,
+                                silentMode = silent,
+                                latitude = activeZone.centerLat,
+                                longitude = activeZone.centerLng,
+                                targetBarrioId = activeZone.barrioId,
+                                targetBarrioName = activeZone.barrioName,
+                                targetMunicipality = activeZone.municipality,
+                                locationAddress = if (activeZone.awayFromHome) {
+                                    liveGpsFix?.addressLabel ?: "Zona ${activeZone.barrioName}"
+                                } else {
+                                    profile.address
+                                }
+                            )
+                        },
+                        onUpdateHomeLocation = { lat, lng ->
+                            viewModel.updateHomeLocation(lat, lng)
+                        },
+                        onOpenAlert = onOpenAlert,
+                        onOpenReportDialog = {
+                            activeTab = MainTab.REPORTS
+                            showCreateReportDialog = true
+                        },
+                        onStartLocalSimulacro = onStartSimulacro,
+                        onMarkWalkArrived = { id -> viewModel.markArrivedSafe(id) },
+                        onGoToFamilyTab = { activeTab = MainTab.FAMILY }
+                    )
+
+                    MainTab.FAMILY -> FamiliaScreen(
+                        profile = profile,
+                        activeZone = activeZone,
+                        familyLinks = familyLinks,
+                        familyLiveLocations = familyLiveLocations,
+                        activeWalkSession = activeWalkSession,
+                        walkRemainingSeconds = walkRemainingSeconds,
+                        showWalkSetupDialog = showWalkSetupDialog,
+                        isBusy = isBusy,
+                        onOpenWalkSetup = { showWalkSetupDialog = true },
+                        onDismissWalkSetup = { showWalkSetupDialog = false },
+                        onStartWalkSession = { dest, mins, notifyName, transportType, transportLine, locLabel, lat, lng, liveActive ->
+                            val initLat = lat ?: liveGpsFix?.latitude
+                            val initLng = lng ?: liveGpsFix?.longitude
+                            val initLabel = locLabel.ifBlank { liveGpsFix?.addressLabel.orEmpty() }
+                            viewModel.startWalkSession(
+                                destinationLabel = dest,
+                                durationMinutes = mins,
+                                notifyTargetName = notifyName,
+                                transportType = transportType,
+                                transportLine = transportLine,
+                                currentLocationLabel = initLabel,
+                                currentLat = initLat,
+                                currentLng = initLng,
+                                liveLocationActive = liveActive
+                            )
+                        },
+                        onRefreshWalkLocation = { session ->
+                            if (LocationAccuracyHelper.hasFineOrCoarsePermission(context)) {
+                                scope.launch {
+                                    val fix = LocationAccuracyHelper.fetchBestGpsFix(context)
+                                    if (fix != null) {
+                                        viewModel.updateLiveGpsFix(fix)
+                                        val label = fix.addressLabel ?: "GPS ${String.format("%.4f", fix.latitude)}, ${String.format("%.4f", fix.longitude)}"
+                                        viewModel.updateWalkLiveLocation(session.id, fix.latitude, fix.longitude, label, true)
+                                    }
+                                }
+                            } else {
+                                locationPermissionLauncher.launch(
+                                    arrayOf(
+                                        Manifest.permission.ACCESS_FINE_LOCATION,
+                                        Manifest.permission.ACCESS_COARSE_LOCATION
+                                    )
+                                )
+                            }
+                        },
+                        onMarkWalkArrived = { id -> viewModel.markArrivedSafe(id) },
+                        onRequestFamilyLink = { code, relation ->
+                            viewModel.requestFamilyLink(profile, code, relation)
+                        },
+                        onAcceptFamilyLink = { linkId -> viewModel.acceptFamilyLink(linkId) },
+                        onRemoveFamilyLink = { linkId -> viewModel.removeFamilyLink(linkId) },
+                        onGoToPlansTab = { showAccountScreen = true }
+                    )
+
+                    MainTab.CHAT -> BarrioChatScreen(
+                        profile = profile,
+                        activeZone = activeZone,
+                        municipalityNeighborsCount = maxOf(
+                            municipalityMembersCount,
+                            municipalityBarrios.sumOf { it.registeredCount },
+                            barrioMembersCount,
+                            1L
+                        ),
+                        activeAlerts = alerts,
+                        alertFirstSeenMs = alertFirstSeenMs,
+                        messages = municipalityChatMessages,
+                        municipalBulletins = municipalBulletins,
+                        onSendMessage = { text ->
+                            viewModel.sendMunicipalityChatMessage(
+                                profile = profile,
+                                activeMunicipality = activeZone.municipality,
+                                activeBarrioName = activeZone.barrioName,
+                                text = text
+                            )
+                        },
+                        onDeleteMessage = { msgId ->
+                            viewModel.deleteMunicipalityChatMessage(activeZone.muniChatId, msgId)
+                        },
+                        onOpenAlert = onOpenAlert,
+                        onDeleteAlert = { alertId ->
+                            onStopSiren()
+                            viewModel.deleteAlert(alertId)
+                        },
+                        onOpenMunicipioTab = { activeTab = MainTab.MUNICIPALITY }
+                    )
+
+                    MainTab.MUNICIPALITY -> MunicipioScreen(
+                        profile = profile,
+                        activeZone = activeZone,
+                        bulletins = municipalBulletins,
+                        isLoadingBulletins = isLoadingBulletins,
+                        onRefreshBulletins = { viewModel.refreshMunicipalBulletins(activeZone.municipality) }
+                    )
+
+                    MainTab.REPORTS -> ReportsFeedScreen(
+                        profile = profile,
+                        activeZone = activeZone,
+                        reports = reports,
+                        showCreateDialog = showCreateReportDialog,
+                        onOpenCreateDialog = { showCreateReportDialog = true },
+                        onDismissCreateDialog = { showCreateReportDialog = false },
+                        onSubmitReport = { category, locLabel, desc, lat, lng, photo ->
+                            viewModel.submitReport(
+                                profile = profile,
+                                category = category,
+                                locationLabel = locLabel,
+                                description = desc,
+                                latitude = lat,
+                                longitude = lng,
+                                photoData = photo,
+                                targetBarrioId = activeZone.barrioId,
+                                targetBarrioName = activeZone.barrioName,
+                                targetMunicipality = activeZone.municipality
+                            )
+                        },
+                        onConfirmReport = { reportId -> viewModel.confirmReport(reportId) },
+                        onResolveReport = { reportId -> viewModel.resolveReport(reportId) },
+                        onDeleteReport = { reportId -> viewModel.deleteReport(reportId) }
+                    )
+                }
             }
         }
     }

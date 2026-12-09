@@ -1,6 +1,7 @@
 package com.example.utils
 
 import android.Manifest
+import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
@@ -19,7 +20,13 @@ import com.example.data.PanicAlert
 object AlertNotificationHelper {
     private const val CHANNEL_ID = "red_activa_emergency_alerts"
     private const val CHANNEL_NAME = "Alertas vecinales Red Activa"
+    private const val MONITOR_CHANNEL_ID = "red_activa_monitor_service"
+    private const val MONITOR_CHANNEL_NAME = "Escucha vecinal 24/7"
+    private const val FAMILY_CHANNEL_ID = "red_activa_family_alerts"
+    private const val FAMILY_CHANNEL_NAME = "Avisos Familia y Volviendo a Casa"
+    const val MONITOR_NOTIFICATION_ID = 7001
     const val EXTRA_ALERT_ID = "extra_open_alert_id"
+    const val EXTRA_OPEN_FAMILY_TAB = "extra_open_family_tab"
 
     fun ensureChannel(context: Context) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -30,13 +37,65 @@ object AlertNotificationHelper {
                     CHANNEL_NAME,
                     NotificationManager.IMPORTANCE_HIGH
                 ).apply {
-                    description = "Avisos urgentes de siniestros vecinales en tu barrio"
+                    description = "Avisos urgentes de siniestros vecinales incluso con pantalla bloqueada"
+                    lockscreenVisibility = Notification.VISIBILITY_PUBLIC
                     setSound(null, null) // LocalAlertPlayer reproduce la alarma sonora del dispositivo
                     enableVibration(false)
                 }
                 manager.createNotificationChannel(channel)
             }
+            if (manager.getNotificationChannel(MONITOR_CHANNEL_ID) == null) {
+                val monitorChannel = NotificationChannel(
+                    MONITOR_CHANNEL_ID,
+                    MONITOR_CHANNEL_NAME,
+                    NotificationManager.IMPORTANCE_LOW
+                ).apply {
+                    description = "Mantiene activa la recepción de alertas vecinales en segundo plano"
+                    setSound(null, null)
+                    enableVibration(false)
+                }
+                manager.createNotificationChannel(monitorChannel)
+            }
+            if (manager.getNotificationChannel(FAMILY_CHANNEL_ID) == null) {
+                val familyChannel = NotificationChannel(
+                    FAMILY_CHANNEL_ID,
+                    FAMILY_CHANNEL_NAME,
+                    NotificationManager.IMPORTANCE_HIGH
+                ).apply {
+                    description = "Avisos de llegada o demora de familiares vinculados"
+                    lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+                }
+                manager.createNotificationChannel(familyChannel)
+            }
         }
+    }
+
+    fun buildMonitorServiceNotification(
+        context: Context,
+        barrioName: String,
+        municipality: String
+    ): Notification {
+        ensureChannel(context)
+        val openIntent = Intent(context, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        }
+        val pendingIntent = PendingIntent.getActivity(
+            context,
+            MONITOR_NOTIFICATION_ID,
+            openIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val label = if (barrioName.isNotBlank()) "$barrioName ($municipality)" else "Tu barrio"
+        return NotificationCompat.Builder(context, MONITOR_CHANNEL_ID)
+            .setSmallIcon(R.mipmap.ic_launcher)
+            .setContentTitle("Red Activa · Guardia activa")
+            .setContentText("Escuchando alertas de pánico en $label aun con pantalla bloqueada")
+            .setOngoing(true)
+            .setSilent(true)
+            .setPriority(NotificationCompat.PRIORITY_LOW)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setContentIntent(pendingIntent)
+            .build()
     }
 
     fun showEmergencyNotification(
@@ -66,7 +125,7 @@ object AlertNotificationHelper {
         }
 
         val tapIntent = Intent(context, MainActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
             putExtra(EXTRA_ALERT_ID, alert.id)
         }
         val pendingIntent = PendingIntent.getActivity(
@@ -76,23 +135,64 @@ object AlertNotificationHelper {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        val notification = NotificationCompat.Builder(context, CHANNEL_ID)
+        val builder = NotificationCompat.Builder(context, CHANNEL_ID)
             .setSmallIcon(R.mipmap.ic_launcher)
             .setContentTitle(title)
             .setContentText(baseLine)
             .setStyle(NotificationCompat.BigTextStyle().bigText(bigText))
-            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setPriority(NotificationCompat.PRIORITY_MAX)
             .setCategory(NotificationCompat.CATEGORY_ALARM)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .setColor(0xFFD32F2F.toInt())
             .setWhen(activatedAtMs)
             .setShowWhen(true)
             .setUsesChronometer(true)
             .setAutoCancel(true)
             .setContentIntent(pendingIntent)
+            .setFullScreenIntent(pendingIntent, true)
+
+        runCatching {
+            NotificationManagerCompat.from(context).notify(alert.id.hashCode(), builder.build())
+        }
+    }
+
+    fun showFamilyStatusNotification(
+        context: Context,
+        memberId: String,
+        title: String,
+        message: String
+    ) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val granted = ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.POST_NOTIFICATIONS
+            ) == PackageManager.PERMISSION_GRANTED
+            if (!granted) return
+        }
+        ensureChannel(context)
+        val openIntent = Intent(context, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            putExtra(EXTRA_OPEN_FAMILY_TAB, true)
+        }
+        val pendingIntent = PendingIntent.getActivity(
+            context,
+            ("family_$memberId").hashCode(),
+            openIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val notification = NotificationCompat.Builder(context, FAMILY_CHANNEL_ID)
+            .setSmallIcon(R.mipmap.ic_launcher)
+            .setContentTitle(title)
+            .setContentText(message)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(message))
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setAutoCancel(true)
+            .setContentIntent(pendingIntent)
             .build()
 
         runCatching {
-            NotificationManagerCompat.from(context).notify(alert.id.hashCode(), notification)
+            NotificationManagerCompat.from(context).notify(("family_$memberId").hashCode(), notification)
         }
     }
 

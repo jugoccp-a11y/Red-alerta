@@ -221,7 +221,7 @@
     },
     "PlusRequest": {
       "title": "PlusRequest",
-      "description": "Solicitud de alta o activacion del Plan Plus ($5.000 ARS/mes).",
+      "description": "Solicitud de alta o activacion del Plan Familia Plus.",
       "type": "object",
       "properties": {
         "userId": { "type": "string" },
@@ -233,6 +233,72 @@
         "createdAt": { "type": "string", "format": "date-time", "description": "Escrito con FieldValue.serverTimestamp()." }
       },
       "required": ["userId", "fullName", "barrioId", "transferReference", "amountArs", "status", "createdAt"]
+    },
+    "FamilyCode": {
+      "title": "FamilyCode",
+      "description": "Indice publico sin PII para vincular familiares dentro de la app mediante codigo.",
+      "type": "object",
+      "properties": {
+        "code": { "type": "string" },
+        "userId": { "type": "string" },
+        "displayName": { "type": "string" },
+        "barrioName": { "type": "string" },
+        "municipality": { "type": "string" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["code", "userId", "displayName", "barrioName", "municipality", "updatedAt"]
+    },
+    "FamilyLink": {
+      "title": "FamilyLink",
+      "description": "Vinculo bidireccional autorizado entre dos familiares en Red Activa.",
+      "type": "object",
+      "properties": {
+        "linkId": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "requesterUid": { "type": "string" },
+        "requesterName": { "type": "string" },
+        "targetUid": { "type": "string" },
+        "targetName": { "type": "string" },
+        "relationLabel": { "type": "string" },
+        "status": { "type": "string", "enum": ["PENDING", "ACTIVE"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["linkId", "memberUids", "requesterUid", "requesterName", "targetUid", "targetName", "relationLabel", "status", "createdAt", "updatedAt"]
+    },
+    "FamilyLiveLocation": {
+      "title": "FamilyLiveLocation",
+      "description": "Ubicacion y estado de regreso en tiempo real visible unicamente para familiares enlazados.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "displayName": { "type": "string" },
+        "latitude": { "type": "number" },
+        "longitude": { "type": "number" },
+        "locationLabel": { "type": "string" },
+        "transportLabel": { "type": "string" },
+        "destinationLabel": { "type": "string" },
+        "walkStatus": { "type": "string", "enum": ["IDLE", "ACTIVE", "ARRIVED", "OVERDUE"] },
+        "liveLocationActive": { "type": "boolean" },
+        "authorizedViewerUids": { "type": "array" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "displayName", "latitude", "longitude", "locationLabel", "transportLabel", "destinationLabel", "walkStatus", "liveLocationActive", "authorizedViewerUids", "updatedAt"]
+    },
+    "MunicipalityChatMessage": {
+      "title": "MunicipalityChatMessage",
+      "description": "Mensaje del chat vecinal agrupado por municipio activo.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "authorName": { "type": "string" },
+        "barrioName": { "type": "string" },
+        "municipality": { "type": "string" },
+        "muniId": { "type": "string" },
+        "text": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "authorName", "barrioName", "municipality", "muniId", "text", "createdAt"]
     }
   },
   "firestore": {
@@ -246,11 +312,27 @@
     },
     "/barrios/{barrioId}/chat_messages/{messageId}": {
       "schema": { "$ref": "#/entities/BarrioChatMessage" },
-      "description": "Chat vecinal del barrio."
+      "description": "Chat vecinal heredado por barrio."
+    },
+    "/municipality_chats/{muniId}/chat_messages/{messageId}": {
+      "schema": { "$ref": "#/entities/MunicipalityChatMessage" },
+      "description": "Chat vecinal dinamico por municipio actual."
     },
     "/barrio_members/{userId}": {
       "schema": { "$ref": "#/entities/BarrioMember" },
       "description": "Membresia anonimizada por usuario para conteo exacto de vecinos."
+    },
+    "/family_codes/{code}": {
+      "schema": { "$ref": "#/entities/FamilyCode" },
+      "description": "Codigos de vinculacion familiar sin PII."
+    },
+    "/family_links/{linkId}": {
+      "schema": { "$ref": "#/entities/FamilyLink" },
+      "description": "Vinculos familiares mutuos aprobados o pendientes."
+    },
+    "/family_locations/{userId}": {
+      "schema": { "$ref": "#/entities/FamilyLiveLocation" },
+      "description": "Seguimiento en tiempo real restringido a familiares vinculados."
     },
     "/alerts/{alertId}": {
       "schema": { "$ref": "#/entities/PanicAlert" },
@@ -274,7 +356,7 @@
     },
     "/plus_requests/{requestId}": {
       "schema": { "$ref": "#/entities/PlusRequest" },
-      "description": "Solicitudes de activacion Plan Plus $5.000 ARS/mes."
+      "description": "Solicitudes de activacion Plan Familia Plus."
     }
   }
 }

@@ -3,6 +3,8 @@ package com.example.ui.screens
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -14,17 +16,17 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Email
 import androidx.compose.material.icons.filled.GroupAdd
 import androidx.compose.material.icons.filled.MedicalServices
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material3.Button
@@ -37,6 +39,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -55,11 +58,13 @@ import com.example.data.BarrioStats
 import com.example.data.CameraInquiry
 import com.example.data.PlanTier
 import com.example.data.UserProfile
+import com.example.service.RedActivaAlertMonitorService
 import com.example.ui.theme.CautionAmber
 import com.example.ui.theme.CivicSky
 import com.example.ui.theme.NightCanvas
 import com.example.ui.theme.PanicCrimson
 import com.example.ui.theme.SafeEmerald
+import com.example.utils.AlertMonitorPrefs
 import com.example.utils.EmergencyActions
 
 private val MEDICAL_CONDITION_PRESETS = listOf(
@@ -92,20 +97,30 @@ fun AccountNetworkScreen(
         latitude: Double,
         longitude: Double
     ) -> Unit,
-    onUpdateTrustedContact: (name: String, phone: String) -> Unit,
     onUpdateMedicalInfo: (conditions: String, medications: String, notes: String) -> Unit,
-    onSubmitCameraInquiry: (propertyType: String, notes: String) -> Unit,
+    onSubmitCameraInquiry: (
+        contactName: String,
+        contactPhone: String,
+        localityLabel: String,
+        propertyType: String,
+        notes: String
+    ) -> Unit,
     onStartLocalSimulacro: () -> Unit,
     onSignOut: () -> Unit
 ) {
     val context = LocalContext.current
     var showEditProfileDialog by remember { mutableStateOf(false) }
+    var backgroundGuardEnabled by remember { mutableStateOf(AlertMonitorPrefs.isEnabled(context)) }
     var transferRef by remember { mutableStateOf("") }
-    var trustedName by remember(profile.trustedContactName) { mutableStateOf(profile.trustedContactName) }
-    var trustedPhone by remember(profile.trustedContactPhone) { mutableStateOf(profile.trustedContactPhone) }
     var medicalConditions by remember(profile.medicalConditions) { mutableStateOf(profile.medicalConditions) }
     var medications by remember(profile.medications) { mutableStateOf(profile.medications) }
     var medicalNotes by remember(profile.medicalNotes) { mutableStateOf(profile.medicalNotes) }
+
+    var camName by remember(profile.fullName) { mutableStateOf(profile.fullName) }
+    var camPhone by remember(profile.phone) { mutableStateOf(profile.phone) }
+    var camLocality by remember(profile.barrioName, profile.municipality) {
+        mutableStateOf("${profile.barrioName}, ${profile.municipality}")
+    }
     var propertyType by remember { mutableStateOf("CASA") }
     var cameraNotes by remember { mutableStateOf("") }
 
@@ -166,7 +181,69 @@ fun AccountNetworkScreen(
             }
         }
 
-        // 2. Ficha Médica de Emergencia (condiciones y medicación visibles en alertas reales)
+        // 2. Guardia Vecinal 24/7 (Pantalla bloqueada / Segundo plano) + Simulacro
+        item {
+            Card(
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                shape = RoundedCornerShape(18.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .border(
+                        1.dp,
+                        if (backgroundGuardEnabled) SafeEmerald.copy(alpha = 0.6f) else MaterialTheme.colorScheme.outline,
+                        RoundedCornerShape(18.dp)
+                    )
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                            Icon(Icons.Filled.Shield, contentDescription = null, tint = SafeEmerald)
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Column {
+                                Text("Guardia vecinal 24/7", style = MaterialTheme.typography.titleMedium)
+                                Text(
+                                    text = "Suena la alarma aunque la app esté cerrada o el celular bloqueado.",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                        Switch(
+                            checked = backgroundGuardEnabled,
+                            onCheckedChange = { enabled ->
+                                backgroundGuardEnabled = enabled
+                                AlertMonitorPrefs.setEnabled(context, enabled)
+                                if (enabled) {
+                                    RedActivaAlertMonitorService.startOrUpdate(context)
+                                } else {
+                                    RedActivaAlertMonitorService.stop(context)
+                                }
+                            }
+                        )
+                    }
+                    OutlinedButton(
+                        onClick = onStartLocalSimulacro,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("account_simulacro_button")
+                    ) {
+                        Icon(Icons.Filled.NotificationsActive, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Probar Simulacro Local (sin avisar a nadie)")
+                    }
+                }
+            }
+        }
+
+        // 3. Ficha Médica de Emergencia (condiciones y medicación visibles en alertas reales)
         item {
             Card(
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -268,57 +345,7 @@ fun AccountNetworkScreen(
             }
         }
 
-        // 3. Contacto familiar de confianza + Simulacro Local
-        item {
-            Card(
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                shape = RoundedCornerShape(18.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(18.dp))
-            ) {
-                Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Text("Contacto familiar y Simulacro", style = MaterialTheme.typography.titleMedium)
-                    OutlinedTextField(
-                        value = trustedName,
-                        onValueChange = { trustedName = it },
-                        label = { Text("Nombre del familiar") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    OutlinedTextField(
-                        value = trustedPhone,
-                        onValueChange = { trustedPhone = it },
-                        label = { Text("Teléfono familiar") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    OutlinedButton(
-                        onClick = { onUpdateTrustedContact(trustedName, trustedPhone) },
-                        enabled = trustedName.trim().length >= 2 && trustedPhone.trim().length >= 6,
-                        modifier = Modifier.fillMaxWidth().height(48.dp)
-                    ) {
-                        Text("Guardar contacto familiar")
-                    }
-                    OutlinedButton(
-                        onClick = onStartLocalSimulacro,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(48.dp)
-                            .testTag("account_simulacro_button")
-                    ) {
-                        Icon(Icons.Filled.NotificationsActive, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text("Probar Simulacro Local (sin avisar a nadie)")
-                    }
-                }
-            }
-        }
-
-        // 4. Plan Freemium vs Plan Plus ($5.000 ARS/mes)
+        // 4. Plan Vecino (Gratis y completo) vs Plan Familia Plus ($1.900 ARS/mes)
         item {
             val isPlus = profile.hasPlusAccess
             Card(
@@ -332,27 +359,21 @@ fun AccountNetworkScreen(
                     modifier = Modifier.padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(
-                                imageVector = Icons.Filled.Star,
-                                contentDescription = null,
-                                tint = if (isPlus) SafeEmerald else CautionAmber
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(
-                                text = profile.tierEnum.label,
-                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
-                            )
-                        }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            imageVector = Icons.Filled.Star,
+                            contentDescription = null,
+                            tint = if (isPlus) SafeEmerald else CautionAmber
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = profile.tierEnum.label,
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
+                        )
                     }
 
                     Text(
-                        text = "• Plan Vecino ($0): Recibís alertas de todo ${profile.barrioName}, ves mapa semáforo y llamás rápido al 911/100/107.\n• Plan Plus ($5.000 ARS/mes): Botón de Pánico, Reportes con foto, Chat operativo, Volviendo a Casa y grupo familiar.",
+                        text = "• Plan Vecino ($0 GRATIS): Botón de Pánico, Mapa Semáforo en vivo (500m donde vayas), Reportes, Chat Municipal, Volviendo a Casa y hasta 2 familiares vinculados.\n• Plan Familia Plus ($1.900 ARS/mes): Familiares ilimitados enlazados, monitoreo prioritario y bonificación especial en instalación de cámaras La Reja Cam.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -367,7 +388,7 @@ fun AccountNetworkScreen(
                                 .height(48.dp)
                                 .testTag("activate_plus_trial_button")
                         ) {
-                            Text("Activar prueba Plus gratis (7 días)")
+                            Text("Probar Plan Familia Plus gratis (7 días)")
                         }
 
                         Surface(
@@ -380,7 +401,7 @@ fun AccountNetworkScreen(
                                 verticalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
                                 Text(
-                                    text = "Suscripción mensual: $5.000 ARS · Alias: redactiva.vecinal.mp",
+                                    text = "Suscripción mensual: $1.900 ARS · Alias: redactiva.vecinal.mp",
                                     style = MaterialTheme.typography.labelMedium,
                                     color = CivicSky
                                 )
@@ -401,7 +422,7 @@ fun AccountNetworkScreen(
                                     enabled = transferRef.trim().length >= 2 && !isBusy,
                                     modifier = Modifier.fillMaxWidth().height(48.dp)
                                 ) {
-                                    Text("Informar pago $5.000 ARS")
+                                    Text("Informar pago $1.900 ARS")
                                 }
                             }
                         }
@@ -410,7 +431,7 @@ fun AccountNetworkScreen(
                             onClick = { onSwitchPlanPreview(PlanTier.FREE) },
                             modifier = Modifier.fillMaxWidth().height(48.dp)
                         ) {
-                            Text("Probar vista de Plan Vecino (Gratis)")
+                            Text("Volver a Plan Vecino ($0)")
                         }
                     }
                 }
@@ -436,7 +457,7 @@ fun AccountNetworkScreen(
                         Text("Invitá a tu barrio", style = MaterialTheme.typography.titleMedium)
                     }
                     Text(
-                        text = "Tu código de invitación: ${profile.inviteCode}",
+                        text = "Tu código vecinal y familiar: ${profile.inviteCode}",
                         style = MaterialTheme.typography.titleLarge,
                         color = CivicSky
                     )
@@ -451,13 +472,13 @@ fun AccountNetworkScreen(
                     ) {
                         Icon(Icons.Filled.Share, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(modifier = Modifier.width(8.dp))
-                        Text("Compartir invitación por WhatsApp")
+                        Text("Compartir invitación a vecinos")
                     }
                 }
             }
         }
 
-        // 6. Sección Futura: La Reja Cam - Instalación de Cámaras
+        // 6. La Reja Cam - Instalación de Cámaras (envía directo a larejacam@gmail.com)
         item {
             Card(
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
@@ -479,9 +500,30 @@ fun AccountNetworkScreen(
                         )
                     }
                     Text(
-                        text = "¿Querés reforzar tu vivienda, comercio o cuadra con cámaras de seguridad? Dejanos tu consulta para presupuestar.",
+                        text = "Completá tus datos para enviarnos la consulta directa por mail a larejacam@gmail.com y recibir asesoramiento.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    OutlinedTextField(
+                        value = camName,
+                        onValueChange = { if (it.length <= 80) camName = it },
+                        label = { Text("Nombre completo") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = camPhone,
+                        onValueChange = { if (it.length <= 30) camPhone = it },
+                        label = { Text("Número de contacto") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = camLocality,
+                        onValueChange = { if (it.length <= 80) camLocality = it },
+                        label = { Text("Localidad / Barrio / Municipio") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
                     )
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         listOf("CASA" to "Casa", "COMERCIO" to "Comercio", "CUADRA" to "Cuadra").forEach { (key, label) ->
@@ -496,21 +538,32 @@ fun AccountNetworkScreen(
                         value = cameraNotes,
                         onValueChange = { if (it.length <= 300) cameraNotes = it },
                         label = { Text("Cantidad aprox. de cámaras o consulta") },
+                        placeholder = { Text("Ej. 4 cámaras exteriores, visión nocturna y acceso desde el celular...") },
                         maxLines = 3,
                         modifier = Modifier.fillMaxWidth()
                     )
                     Button(
                         onClick = {
-                            onSubmitCameraInquiry(propertyType, cameraNotes)
+                            onSubmitCameraInquiry(camName, camPhone, camLocality, propertyType, cameraNotes)
+                            EmergencyActions.sendCameraEmailToLaRejaCam(
+                                context = context,
+                                fullName = camName,
+                                phone = camPhone,
+                                locality = camLocality,
+                                propertyType = propertyType,
+                                notes = cameraNotes
+                            )
                             cameraNotes = ""
                         },
-                        enabled = !isBusy,
+                        enabled = !isBusy && camName.trim().length >= 2 && camPhone.trim().length >= 6 && camLocality.trim().length >= 2,
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(48.dp)
                             .testTag("camera_inquiry_submit_button")
                     ) {
-                        Text("Solicitar presupuesto La Reja Cam")
+                        Icon(Icons.Filled.Email, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Enviar consulta a larejacam@gmail.com")
                     }
                     if (cameraInquiries.isNotEmpty()) {
                         Row(verticalAlignment = Alignment.CenterVertically) {

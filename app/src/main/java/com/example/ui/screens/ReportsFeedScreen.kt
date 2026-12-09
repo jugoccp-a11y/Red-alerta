@@ -32,6 +32,7 @@ import androidx.compose.material.icons.filled.AddPhotoAlternate
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.FlashOff
+import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.ReportProblem
 import androidx.compose.material.icons.filled.ThumbUp
@@ -67,6 +68,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import com.example.data.ActiveZoneInfo
 import com.example.data.GeoUtils
 import com.example.data.IncidentReport
 import com.example.data.ReportCategory
@@ -79,10 +81,19 @@ import com.example.ui.theme.SafeEmerald
 import com.example.utils.EmergencyActions
 import com.example.utils.LocationAccuracyHelper
 import kotlinx.coroutines.launch
+import java.text.SimpleDateFormat
+import java.util.Locale
+
+private enum class ReportAgeFilter(val label: String) {
+    ALL("Todos"),
+    FRESH("Vigentes (<24h)"),
+    HISTORY("Historial (>24h)")
+}
 
 @Composable
 fun ReportsFeedScreen(
     profile: UserProfile,
+    activeZone: ActiveZoneInfo,
     reports: List<IncidentReport>,
     showCreateDialog: Boolean,
     onOpenCreateDialog: () -> Unit,
@@ -97,15 +108,24 @@ fun ReportsFeedScreen(
     ) -> Unit,
     onConfirmReport: (String) -> Unit,
     onResolveReport: (String) -> Unit,
-    onDeleteReport: (String) -> Unit,
-    onActivatePlusTrial: () -> Unit
+    onDeleteReport: (String) -> Unit
 ) {
     var selectedCategory by remember { mutableStateOf<ReportCategory?>(null) }
-    var showPlusGate by remember { mutableStateOf(false) }
+    var ageFilter by remember { mutableStateOf(ReportAgeFilter.ALL) }
     var pendingDeleteReport by remember { mutableStateOf<IncidentReport?>(null) }
+    val dateTimeFormatter = remember { SimpleDateFormat("dd/MM/yy HH:mm", Locale.getDefault()) }
 
-    val filteredReports = remember(reports, selectedCategory) {
-        if (selectedCategory == null) reports else reports.filter { it.categoryEnum == selectedCategory }
+    val nowMs = System.currentTimeMillis()
+    val filteredReports = remember(reports, selectedCategory, ageFilter) {
+        reports.filter { rep ->
+            val catOk = selectedCategory == null || rep.categoryEnum == selectedCategory
+            val ageOk = when (ageFilter) {
+                ReportAgeFilter.ALL -> true
+                ReportAgeFilter.FRESH -> rep.isFreshForMap(nowMs)
+                ReportAgeFilter.HISTORY -> !rep.isFreshForMap(nowMs)
+            }
+            catOk && ageOk
+        }
     }
 
     Box(modifier = Modifier.fillMaxSize()) {
@@ -116,14 +136,24 @@ fun ReportsFeedScreen(
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Text(
-                text = "Novedades de ${profile.barrioName}",
+                text = "Novedades de ${activeZone.barrioName}",
                 style = MaterialTheme.typography.headlineMedium
             )
             Text(
-                text = "Reportes preventivos del sector. Por privacidad se muestran esquinas o alturas aproximadas.",
+                text = "${activeZone.municipality} · Solo los reportes de las últimas 24 hs encienden el mapa; los anteriores quedan en el historial con fecha y hora.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
+
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                items(ReportAgeFilter.entries) { f ->
+                    FilterChip(
+                        selected = ageFilter == f,
+                        onClick = { ageFilter = f },
+                        label = { Text(f.label) }
+                    )
+                }
+            }
 
             LazyRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -132,7 +162,7 @@ fun ReportsFeedScreen(
                     FilterChip(
                         selected = selectedCategory == null,
                         onClick = { selectedCategory = null },
-                        label = { Text("Todos") }
+                        label = { Text("Todas las categ.") }
                     )
                 }
                 items(ReportCategory.entries) { cat ->
@@ -166,11 +196,11 @@ fun ReportsFeedScreen(
                             modifier = Modifier.size(40.dp)
                         )
                         Text(
-                            text = "Sin reportes en esta categoría",
+                            text = "Sin reportes en este filtro",
                             style = MaterialTheme.typography.titleMedium
                         )
                         Text(
-                            text = "Si notás una luminaria apagada o movimiento extraño en tu cuadra, podés reportarlo para mantener actualizado el semáforo.",
+                            text = "Si notás una luminaria apagada o movimiento extraño en tu cuadra, tocá '+' para avisar al barrio.",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -185,8 +215,9 @@ fun ReportsFeedScreen(
                         ReportCard(
                             report = report,
                             currentUserId = profile.userId,
-                            userLat = profile.latitude,
-                            userLng = profile.longitude,
+                            userLat = activeZone.centerLat,
+                            userLng = activeZone.centerLng,
+                            dateTimeFormatter = dateTimeFormatter,
                             onConfirm = { onConfirmReport(report.id) },
                             onResolve = { onResolveReport(report.id) },
                             onRequestDelete = { pendingDeleteReport = report }
@@ -197,9 +228,7 @@ fun ReportsFeedScreen(
         }
 
         FloatingActionButton(
-            onClick = {
-                if (profile.hasPlusAccess) onOpenCreateDialog() else showPlusGate = true
-            },
+            onClick = onOpenCreateDialog,
             containerColor = MaterialTheme.colorScheme.primary,
             contentColor = NightCanvas,
             modifier = Modifier
@@ -213,34 +242,12 @@ fun ReportsFeedScreen(
 
     if (showCreateDialog) {
         CreateReportDialog(
-            profile = profile,
+            activeZone = activeZone,
             onDismiss = onDismissCreateDialog,
             onSubmit = onSubmitReport
         )
     }
 
-    if (showPlusGate) {
-        AlertDialog(
-            onDismissRequest = { showPlusGate = false },
-            title = { Text("Publicar reportes es Plan Plus") },
-            text = {
-                Text("Con el Plan Plus ($5.000 ARS/mes) podés subir reportes con foto y esquina exacta para actualizar el semáforo de tu barrio. ¿Querés activar la prueba gratuita de 7 días?")
-            },
-            confirmButton = {
-                Button(onClick = {
-                    showPlusGate = false
-                    onActivatePlusTrial()
-                }) {
-                    Text("Activar prueba 7 días")
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showPlusGate = false }) {
-                    Text("Cancelar")
-                }
-            }
-        )
-    }
     if (pendingDeleteReport != null) {
         val target = pendingDeleteReport!!
         AlertDialog(
@@ -274,26 +281,32 @@ private fun ReportCard(
     currentUserId: String,
     userLat: Double,
     userLng: Double,
+    dateTimeFormatter: SimpleDateFormat,
     onConfirm: () -> Unit,
     onResolve: () -> Unit,
     onRequestDelete: () -> Unit
 ) {
     val isOpen = report.status == "OPEN"
+    val isFresh = report.isFreshForMap()
+    val isExpired = report.isExpiredFromMap()
     val isCreator = report.userId == currentUserId
     val alreadyConfirmed = report.confirmedByUids.contains(currentUserId)
-    val catColor = when (report.categoryEnum) {
-        ReportCategory.THEFT -> PanicCrimson
-        ReportCategory.HAZARD -> CautionAmber
-        ReportCategory.OUTAGE -> CivicSky
-        ReportCategory.SUSPICIOUS -> CautionAmber
+    val catColor = when {
+        !isOpen || isExpired -> MaterialTheme.colorScheme.onSurfaceVariant
+        report.categoryEnum == ReportCategory.THEFT -> PanicCrimson
+        report.categoryEnum == ReportCategory.HAZARD -> CautionAmber
+        report.categoryEnum == ReportCategory.OUTAGE -> CivicSky
+        else -> CautionAmber
     }
-    val catIcon = when (report.categoryEnum) {
-        ReportCategory.THEFT -> Icons.Filled.Warning
-        ReportCategory.HAZARD -> Icons.Filled.ReportProblem
-        ReportCategory.OUTAGE -> Icons.Filled.FlashOff
-        ReportCategory.SUSPICIOUS -> Icons.Filled.Visibility
+    val catIcon = when {
+        isExpired -> Icons.Filled.History
+        report.categoryEnum == ReportCategory.THEFT -> Icons.Filled.Warning
+        report.categoryEnum == ReportCategory.HAZARD -> Icons.Filled.ReportProblem
+        report.categoryEnum == ReportCategory.OUTAGE -> Icons.Filled.FlashOff
+        else -> Icons.Filled.Visibility
     }
     val dist = GeoUtils.distanceMeters(userLat, userLng, report.latitude, report.longitude)
+    val timestampLabel = report.createdAt?.toDate()?.let { dateTimeFormatter.format(it) } ?: "Reciente"
 
     val decodedBitmap = remember(report.photoData) {
         if (report.photoData.isNotBlank()) {
@@ -332,14 +345,19 @@ private fun ReportCard(
                         color = catColor
                     )
                 }
+                val (badgeLabel, badgeColor) = when {
+                    !isOpen -> "Solucionado" to SafeEmerald
+                    isFresh -> "Vigente (<24h)" to catColor
+                    else -> "Historial (>24h)" to MaterialTheme.colorScheme.onSurfaceVariant
+                }
                 Surface(
-                    color = if (isOpen) catColor.copy(alpha = 0.16f) else SafeEmerald.copy(alpha = 0.16f),
+                    color = badgeColor.copy(alpha = 0.16f),
                     shape = RoundedCornerShape(999.dp)
                 ) {
                     Text(
-                        text = if (isOpen) "Activo" else "Solucionado",
+                        text = badgeLabel,
                         style = MaterialTheme.typography.labelSmall,
-                        color = if (isOpen) catColor else SafeEmerald,
+                        color = badgeColor,
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                     )
                 }
@@ -382,13 +400,20 @@ private fun ReportCard(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(
-                    text = "Por ${report.authorName}",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Por ${report.authorName}",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Text(
+                        text = "Publicado: $timestampLabel",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = CivicSky
+                    )
+                }
                 Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
-                    if (isOpen) {
+                    if (isFresh) {
                         OutlinedButton(
                             onClick = onConfirm,
                             enabled = !alreadyConfirmed,
@@ -427,7 +452,7 @@ private fun ReportCard(
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun CreateReportDialog(
-    profile: UserProfile,
+    activeZone: ActiveZoneInfo,
     onDismiss: () -> Unit,
     onSubmit: (
         category: ReportCategory,
@@ -457,7 +482,7 @@ private fun CreateReportDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Nuevo reporte en ${profile.barrioName}") },
+        title = { Text("Nuevo reporte en ${activeZone.barrioName}") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 FlowRow(
@@ -520,11 +545,11 @@ private fun CreateReportDialog(
                                 val geocoded = LocationAccuracyHelper.geocodeStreetAddress(
                                     context = context,
                                     streetAddress = locationLabel,
-                                    barrioName = profile.barrioName,
-                                    municipality = profile.municipality
+                                    barrioName = activeZone.barrioName,
+                                    municipality = activeZone.municipality
                                 )
-                                val lat = geocoded?.first ?: profile.latitude
-                                val lng = geocoded?.second ?: profile.longitude
+                                val lat = geocoded?.first ?: activeZone.centerLat
+                                val lng = geocoded?.second ?: activeZone.centerLng
                                 isLocating = false
                                 onSubmit(
                                     category,

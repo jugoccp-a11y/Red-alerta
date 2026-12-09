@@ -12,12 +12,15 @@ import kotlin.math.sin
 import kotlin.math.sqrt
 
 const val PANIC_RADIUS_METERS = 550.0 // ~5 cuadras a la redonda en Buenos Aires
+const val ALERT_TTL_MS = 6L * 60L * 60L * 1000L // Las alertas vencen del radar luego de 6 horas
+const val REPORT_MAP_TTL_MS = 24L * 60L * 60L * 1000L // Reportes de más de 24 hs pasan al historial sin encender el semáforo
+const val MAX_FREE_FAMILY_LINKS = 2
 const val CHAT_MAX_CHARS = 120
 const val CHAT_COOLDOWN_SECONDS = 45
 
 enum class PlanTier(val label: String) {
     FREE("Plan Vecino (Gratis)"),
-    PLUS("Plan Plus ($5.000 ARS/mes)")
+    PLUS("Plan Familia Plus ($1.900 ARS/mes)")
 }
 
 enum class EmergencyType(val label: String, val shortLabel: String, val incidentPhrase: String) {
@@ -124,6 +127,12 @@ data class PanicAlert(
     val isAlertActive: Boolean
         get() = status == "ACTIVE"
 
+    fun isCurrentlyActive(nowMs: Long = System.currentTimeMillis()): Boolean {
+        if (status != "ACTIVE") return false
+        val createdMs = createdAt?.toDate()?.time ?: return true
+        return (nowMs - createdMs) <= ALERT_TTL_MS
+    }
+
     val hasMedicalInfo: Boolean
         get() = medicalConditions.isNotBlank() || medications.isNotBlank() || medicalNotes.isNotBlank()
 
@@ -182,6 +191,18 @@ data class IncidentReport(
 ) {
     val categoryEnum: ReportCategory
         get() = enumValues<ReportCategory>().firstOrNull { it.name == category } ?: ReportCategory.SUSPICIOUS
+
+    fun isFreshForMap(nowMs: Long = System.currentTimeMillis()): Boolean {
+        if (status != "OPEN") return false
+        val createdMs = createdAt?.toDate()?.time ?: return true
+        return (nowMs - createdMs) <= REPORT_MAP_TTL_MS
+    }
+
+    fun isExpiredFromMap(nowMs: Long = System.currentTimeMillis()): Boolean {
+        if (status != "OPEN") return false
+        val createdMs = createdAt?.toDate()?.time ?: return false
+        return (nowMs - createdMs) > REPORT_MAP_TTL_MS
+    }
 }
 
 @Keep
@@ -238,9 +259,108 @@ data class PlusRequest(
     val fullName: String = "",
     val barrioId: String = "",
     val transferReference: String = "",
-    val amountArs: Long = 5000L,
+    val amountArs: Long = 1900L,
     val status: String = "TRIAL_ACTIVE",
     @ServerTimestamp val createdAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class FamilyCodeEntry(
+    @DocumentId val id: String = "",
+    val code: String = "",
+    val userId: String = "",
+    val displayName: String = "",
+    val barrioName: String = "",
+    val municipality: String = "",
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class FamilyLink(
+    @DocumentId val id: String = "",
+    val linkId: String = "",
+    val memberUids: List<String> = emptyList(),
+    val requesterUid: String = "",
+    val requesterName: String = "",
+    val targetUid: String = "",
+    val targetName: String = "",
+    val relationLabel: String = "Familiar",
+    val status: String = "PENDING",
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+) {
+    fun relativeUid(myUid: String): String =
+        if (requesterUid == myUid) targetUid else requesterUid
+
+    fun relativeName(myUid: String): String =
+        if (requesterUid == myUid) targetName else requesterName
+
+    fun isIncomingPendingFor(myUid: String): Boolean =
+        status == "PENDING" && targetUid == myUid
+
+    val isAccepted: Boolean
+        get() = status == "ACTIVE"
+}
+
+@Keep
+@IgnoreExtraProperties
+data class FamilyLiveLocation(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val displayName: String = "",
+    val latitude: Double = 0.0,
+    val longitude: Double = 0.0,
+    val locationLabel: String = "",
+    val transportLabel: String = "",
+    val destinationLabel: String = "",
+    val walkStatus: String = "IDLE",
+    val liveLocationActive: Boolean = false,
+    val authorizedViewerUids: List<String> = emptyList(),
+    @ServerTimestamp val updatedAt: Timestamp? = null
+) {
+    val hasCoordinates: Boolean
+        get() = latitude != 0.0 && longitude != 0.0
+}
+
+@Keep
+@IgnoreExtraProperties
+data class MunicipalityChatMessage(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val authorName: String = "",
+    val barrioName: String = "",
+    val municipality: String = "",
+    val muniId: String = "",
+    val text: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null
+)
+
+data class ActiveZoneInfo(
+    val municipality: String,
+    val muniChatId: String,
+    val barrioId: String,
+    val barrioName: String,
+    val centerLat: Double,
+    val centerLng: Double,
+    val trackingLiveGps: Boolean,
+    val awayFromHome: Boolean
+)
+
+enum class MunicipalBulletinCategory(val label: String) {
+    WEATHER("Tormenta / Clima"),
+    TRAFFIC("Tránsito / Cortes"),
+    MUNICIPAL("Boletín Oficial")
+}
+
+data class MunicipalBulletinItem(
+    val id: String,
+    val title: String,
+    val source: String,
+    val publishedLabel: String,
+    val url: String,
+    val category: MunicipalBulletinCategory
 )
 
 object GeoUtils {

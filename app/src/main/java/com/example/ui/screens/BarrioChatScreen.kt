@@ -22,6 +22,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.filled.AccountBalance
 import androidx.compose.material.icons.filled.ChatBubble
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Group
@@ -49,16 +50,20 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import com.example.data.BarrioChatMessage
+import com.example.data.ActiveZoneInfo
 import com.example.data.GeoUtils
+import com.example.data.MunicipalBulletinItem
+import com.example.data.MunicipalityChatMessage
 import com.example.data.PanicAlert
 import com.example.data.UserProfile
 import com.example.ui.theme.CivicSky
 import com.example.ui.theme.PanicCrimson
 import com.example.ui.theme.PanicCrimsonDark
+import com.example.utils.MunicipalBulletinFetcher
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import java.text.SimpleDateFormat
@@ -67,24 +72,28 @@ import java.util.Locale
 @Composable
 fun BarrioChatScreen(
     profile: UserProfile,
-    neighborsCount: Long,
+    activeZone: ActiveZoneInfo,
+    municipalityNeighborsCount: Long,
     activeAlerts: List<PanicAlert>,
     alertFirstSeenMs: Map<String, Long> = emptyMap(),
-    messages: List<BarrioChatMessage>,
+    messages: List<MunicipalityChatMessage>,
+    municipalBulletins: List<MunicipalBulletinItem>,
     onSendMessage: (String) -> Unit,
     onDeleteMessage: (String) -> Unit,
     onOpenAlert: (PanicAlert) -> Unit,
-    onDeleteAlert: (String) -> Unit
+    onDeleteAlert: (String) -> Unit,
+    onOpenMunicipioTab: () -> Unit
 ) {
+    val context = LocalContext.current
     var messageInput by remember { mutableStateOf("") }
     var alertPendingDelete by remember { mutableStateOf<PanicAlert?>(null) }
     val listState = rememberLazyListState()
     val timeFormatter = remember { SimpleDateFormat("HH:mm", Locale.getDefault()) }
 
-    val openAlerts = remember(activeAlerts) {
-        activeAlerts.filter { it.isAlertActive }
-    }
     var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    val openAlerts = remember(activeAlerts, nowMs) {
+        activeAlerts.filter { it.isCurrentlyActive(nowMs) }
+    }
     LaunchedEffect(openAlerts.isNotEmpty()) {
         if (openAlerts.isNotEmpty()) {
             while (isActive) {
@@ -105,7 +114,7 @@ fun BarrioChatScreen(
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
     ) {
-        // Cabecera del Chat Vecinal
+        // Cabecera del Chat Municipal (cambia automáticamente al municipio donde estés)
         Surface(
             color = MaterialTheme.colorScheme.surface,
             tonalElevation = 2.dp,
@@ -129,7 +138,7 @@ fun BarrioChatScreen(
                         )
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
-                            text = "Chat de ${profile.barrioName}",
+                            text = "Chat · ${activeZone.municipality}",
                             style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold)
                         )
                     }
@@ -149,14 +158,18 @@ fun BarrioChatScreen(
                             )
                             Spacer(modifier = Modifier.width(4.dp))
                             Text(
-                                text = "$neighborsCount ${if (neighborsCount == 1L) "vecino" else "vecinos"}",
+                                text = "$municipalityNeighborsCount ${if (municipalityNeighborsCount == 1L) "vecino" else "vecinos"}",
                                 style = MaterialTheme.typography.labelSmall
                             )
                         }
                     }
                 }
                 Text(
-                    text = "${profile.municipality} · Coordinación directa entre vecinos",
+                    text = if (activeZone.awayFromHome) {
+                        "Estás ahora en ${activeZone.barrioName} (${activeZone.municipality}) · Solo ves mensajes de este municipio"
+                    } else {
+                        "Canal abierto de todo ${activeZone.municipality} · Tu barrio: ${activeZone.barrioName}"
+                    },
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -224,7 +237,7 @@ fun BarrioChatScreen(
             }
         }
 
-        // Lista de mensajes del barrio
+        // Lista de mensajes del municipio
         LazyColumn(
             state = listState,
             modifier = Modifier
@@ -257,11 +270,11 @@ fun BarrioChatScreen(
                                 modifier = Modifier.size(34.dp)
                             )
                             Text(
-                                text = "Todavía no hay mensajes en ${profile.barrioName}",
+                                text = "Todavía no hay mensajes en ${activeZone.municipality}",
                                 style = MaterialTheme.typography.titleMedium
                             )
                             Text(
-                                text = "Escribí abajo para avisar novedades de la cuadra o saludar a los vecinos conectados.",
+                                text = "Escribí abajo para avisar cortes de calle, movimiento sospechoso o novedades en ${activeZone.barrioName}.",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -296,8 +309,9 @@ fun BarrioChatScreen(
                                     modifier = Modifier.weight(1f),
                                     verticalArrangement = Arrangement.spacedBy(3.dp)
                                 ) {
+                                    val barrioBadge = if (msg.barrioName.isNotBlank()) " · ${msg.barrioName}" else ""
                                     Text(
-                                        text = if (isMine) "Vos · $formattedTime" else "${msg.authorName} · $formattedTime",
+                                        text = if (isMine) "Vos$barrioBadge · $formattedTime" else "${msg.authorName}$barrioBadge · $formattedTime",
                                         style = MaterialTheme.typography.labelSmall,
                                         color = CivicSky
                                     )
@@ -327,7 +341,7 @@ fun BarrioChatScreen(
             }
         }
 
-        // Chips rápidos + caja de texto
+        // Chips rápidos + caja de texto + resumen de Información del Municipio por debajo del chat
         Surface(
             color = MaterialTheme.colorScheme.surface,
             tonalElevation = 4.dp,
@@ -340,9 +354,9 @@ fun BarrioChatScreen(
                 LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     items(
                         listOf(
-                            "Todo tranquilo por mi cuadra",
+                            "Todo tranquilo por ${activeZone.barrioName}",
                             "¿Vieron movimiento recién?",
-                            "Corte de luz en la zona",
+                            "Corte de calle / luz por la zona",
                             "Pasó el patrullero"
                         )
                     ) { quick ->
@@ -361,7 +375,7 @@ fun BarrioChatScreen(
                     OutlinedTextField(
                         value = messageInput,
                         onValueChange = { if (it.length <= 300) messageInput = it },
-                        placeholder = { Text("Escribí al chat de ${profile.barrioName}...") },
+                        placeholder = { Text("Escribí al chat de ${activeZone.municipality}...") },
                         singleLine = true,
                         modifier = Modifier
                             .weight(1f)
@@ -381,9 +395,55 @@ fun BarrioChatScreen(
                     ) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Filled.Send,
-                            contentDescription = "Enviar mensaje al barrio",
+                            contentDescription = "Enviar mensaje al municipio",
                             tint = CivicSky
                         )
+                    }
+                }
+
+                // Sección compacta debajo del chat sobre boletín e información oficial del municipio
+                val latestBulletin = municipalBulletins.firstOrNull()
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceVariant,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { onOpenMunicipioTab() }
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(Icons.Filled.AccountBalance, contentDescription = null, tint = CivicSky, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = latestBulletin?.let { "Boletín ${activeZone.municipality}: ${it.title}" }
+                                    ?: "Información oficial de ${activeZone.municipality} (tormentas, cortes y emergencias)",
+                                style = MaterialTheme.typography.labelSmall,
+                                maxLines = 1
+                            )
+                        }
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            if (latestBulletin != null) {
+                                TextButton(
+                                    onClick = { MunicipalBulletinFetcher.openBulletinLink(context, latestBulletin.url) },
+                                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp)
+                                ) {
+                                    Text("Nota", style = MaterialTheme.typography.labelSmall)
+                                }
+                            }
+                            TextButton(
+                                onClick = onOpenMunicipioTab,
+                                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp)
+                            ) {
+                                Text("Ver Municipio", style = MaterialTheme.typography.labelSmall)
+                            }
+                        }
                     }
                 }
             }
