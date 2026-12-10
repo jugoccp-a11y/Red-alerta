@@ -207,6 +207,18 @@ data class IncidentReport(
 
 @Keep
 @IgnoreExtraProperties
+data class ReportComment(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val authorName: String = "",
+    val barrioId: String = "",
+    val text: String = "",
+    val photoData: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
 data class WalkSession(
     @DocumentId val id: String = "",
     val userId: String = "",
@@ -316,6 +328,8 @@ data class FamilyLiveLocation(
     val transportLabel: String = "",
     val destinationLabel: String = "",
     val walkStatus: String = "IDLE",
+    val walkSessionId: String = "",
+    val walkEventAtMs: Long = 0L,
     val liveLocationActive: Boolean = false,
     val authorizedViewerUids: List<String> = emptyList(),
     @ServerTimestamp val updatedAt: Timestamp? = null
@@ -361,6 +375,21 @@ data class MunicipalBulletinItem(
     val publishedLabel: String,
     val url: String,
     val category: MunicipalBulletinCategory
+)
+
+data class MunicipalWeatherInfo(
+    val locationName: String,
+    val conditionLabel: String,
+    val temperatureC: Int,
+    val feelsLikeC: Int,
+    val minTempC: Int,
+    val maxTempC: Int,
+    val humidityPct: Int,
+    val windKmh: Int,
+    val rainChancePct: Int,
+    val isStormOrHeavyRain: Boolean,
+    val updatedAtLabel: String,
+    val sourceUrl: String = "https://www.smn.gob.ar/"
 )
 
 object GeoUtils {

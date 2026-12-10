@@ -7,18 +7,107 @@ import android.util.Xml
 import com.example.data.BuenosAiresCatalog
 import com.example.data.MunicipalBulletinCategory
 import com.example.data.MunicipalBulletinItem
+import com.example.data.MunicipalWeatherInfo
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import org.json.JSONObject
 import org.xmlpull.v1.XmlPullParser
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
 import java.text.SimpleDateFormat
+import java.util.Date
 import java.util.Locale
+import kotlin.math.roundToInt
 
 object MunicipalBulletinFetcher {
 
-    suspend fun fetchBulletinsForMunicipality(municipality: String): List<MunicipalBulletinItem> =
+    suspend fun fetchWeatherForCoordinates(
+        latitude: Double,
+        longitude: Double,
+        locationName: String
+    ): MunicipalWeatherInfo? = withContext(Dispatchers.IO) {
+        val url = "https://api.open-meteo.com/v1/forecast" +
+            "?latitude=$latitude" +
+            "&longitude=$longitude" +
+            "&current=temperature_2m,apparent_temperature,relative_humidity_2m,precipitation,rain,weather_code,wind_speed_10m" +
+            "&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max" +
+            "&timezone=America%2FArgentina%2FBuenos_Aires" +
+            "&forecast_days=1"
+
+        val connection = (URL(url).openConnection() as HttpURLConnection).apply {
+            requestMethod = "GET"
+            connectTimeout = 6_000
+            readTimeout = 6_000
+            setRequestProperty("User-Agent", "RedActivaAndroid/1.0")
+        }
+        try {
+            if (connection.responseCode !in 200..299) return@withContext null
+            val body = connection.inputStream.bufferedReader().use { it.readText() }
+            val json = JSONObject(body)
+            val current = json.optJSONObject("current") ?: return@withContext null
+            val daily = json.optJSONObject("daily")
+
+            val temp = current.optDouble("temperature_2m", 20.0).roundToInt()
+            val feelsLike = current.optDouble("apparent_temperature", temp.toDouble()).roundToInt()
+            val humidity = current.optDouble("relative_humidity_2m", 60.0).roundToInt()
+            val wind = current.optDouble("wind_speed_10m", 10.0).roundToInt()
+            val code = current.optInt("weather_code", 0)
+
+            val minTemp = daily?.optJSONArray("temperature_2m_min")?.optDouble(0, temp.toDouble())?.roundToInt() ?: temp
+            val maxTemp = daily?.optJSONArray("temperature_2m_max")?.optDouble(0, temp.toDouble())?.roundToInt() ?: temp
+            val rainChance = daily?.optJSONArray("precipitation_probability_max")?.optDouble(0, 0.0)?.roundToInt() ?: 0
+
+            val (conditionLabel, isStormOrHeavy) = decodeWmoWeatherCode(code)
+            val updatedLabel = SimpleDateFormat("HH:mm", Locale("es", "AR")).format(Date())
+
+            MunicipalWeatherInfo(
+                locationName = locationName,
+                conditionLabel = conditionLabel,
+                temperatureC = temp,
+                feelsLikeC = feelsLike,
+                minTempC = minTemp,
+                maxTempC = maxTemp,
+                humidityPct = humidity,
+                windKmh = wind,
+                rainChancePct = rainChance,
+                isStormOrHeavyRain = isStormOrHeavy,
+                updatedAtLabel = updatedLabel,
+                sourceUrl = "https://www.smn.gob.ar/"
+            )
+        } catch (_: Exception) {
+            null
+        } finally {
+            connection.disconnect()
+        }
+    }
+
+    private fun decodeWmoWeatherCode(code: Int): Pair<String, Boolean> {
+        return when (code) {
+            0 -> "Despejado" to false
+            1 -> "Mayormente despejado" to false
+            2 -> "Parcialmente nublado" to false
+            3 -> "Nublado" to false
+            45, 48 -> "Niebla / neblina" to false
+            51, 53, 55 -> "Llovizna" to false
+            56, 57 -> "Llovizna fría" to false
+            61 -> "Lluvioso (lluvia leve)" to true
+            63 -> "Lluvioso (lluvia moderada)" to true
+            65 -> "Lluvioso (lluvia fuerte)" to true
+            66, 67 -> "Lluvia intensa" to true
+            71, 73, 75, 77 -> "Nieve / agua nieve" to true
+            80, 81 -> "Chaparrones" to true
+            82 -> "Chaparrones fuertes" to true
+            95 -> "Tormenta eléctrica" to true
+            96, 99 -> "Tormenta eléctrica con posible granizo" to true
+            else -> "Variable" to false
+        }
+    }
+
+    suspend fun fetchBulletinsForMunicipality(
+        municipality: String,
+        weather: MunicipalWeatherInfo? = null
+    ): List<MunicipalBulletinItem> =
         withContext(Dispatchers.IO) {
             val muniData = BuenosAiresCatalog.findMunicipality(municipality)
             val domainClause = if (muniData != null && muniData.officialDomain.isNotBlank()) {
@@ -31,11 +120,33 @@ object MunicipalBulletinFetcher {
             val rssUrl = "https://news.google.com/rss/search?q=$encoded&hl=es-419&gl=AR&ceid=AR:es-419"
 
             val parsed = runCatching { downloadAndParseRss(rssUrl) }.getOrElse { emptyList() }
-            if (parsed.isNotEmpty()) {
+            val baseList = if (parsed.isNotEmpty()) {
                 parsed.take(15)
             } else {
                 buildOfficialFallbackLinks(municipality, muniData?.portalUrl)
             }
+            val liveWeatherItem = weather?.let { w ->
+                listOf(
+                    MunicipalBulletinItem(
+                        id = "live_weather_${municipality}",
+                        title = "Clima en ${w.locationName}: ${w.conditionLabel}, ${w.temperatureC}°C (prob. lluvia ${w.rainChancePct}%, viento ${w.windKmh} km/h).",
+                        source = "Open-Meteo / SMN",
+                        publishedLabel = "En vivo ${w.updatedAtLabel}",
+                        url = w.sourceUrl,
+                        category = MunicipalBulletinCategory.WEATHER
+                    )
+                )
+            } ?: listOf(
+                MunicipalBulletinItem(
+                    id = "smn_live_always_$municipality",
+                    title = "Pronóstico y alertas meteorológicas oficiales para $municipality",
+                    source = "SMN Argentina",
+                    publishedLabel = "En vivo",
+                    url = "https://www.smn.gob.ar/alertas",
+                    category = MunicipalBulletinCategory.WEATHER
+                )
+            )
+            (liveWeatherItem + baseList).distinctBy { it.id }
         }
 
     private fun downloadAndParseRss(feedUrl: String): List<MunicipalBulletinItem> {

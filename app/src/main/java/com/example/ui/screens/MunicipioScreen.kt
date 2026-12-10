@@ -20,6 +20,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccountBalance
+import androidx.compose.material.icons.filled.Air
 import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.LocalHospital
 import androidx.compose.material.icons.filled.LocalPolice
@@ -28,6 +29,8 @@ import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Thunderstorm
 import androidx.compose.material.icons.filled.Traffic
+import androidx.compose.material.icons.filled.WaterDrop
+import androidx.compose.material.icons.filled.WbSunny
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -54,6 +57,7 @@ import com.example.data.BuenosAiresCatalog
 import com.example.data.EmergencyContactItem
 import com.example.data.MunicipalBulletinCategory
 import com.example.data.MunicipalBulletinItem
+import com.example.data.MunicipalWeatherInfo
 import com.example.data.UserProfile
 import com.example.ui.theme.CautionAmber
 import com.example.ui.theme.CivicSky
@@ -66,6 +70,7 @@ import com.example.utils.MunicipalBulletinFetcher
 fun MunicipioScreen(
     profile: UserProfile,
     activeZone: ActiveZoneInfo,
+    weather: MunicipalWeatherInfo?,
     bulletins: List<MunicipalBulletinItem>,
     isLoadingBulletins: Boolean,
     onRefreshBulletins: () -> Unit
@@ -119,6 +124,25 @@ fun MunicipioScreen(
                     Icon(Icons.Filled.Refresh, contentDescription = "Actualizar avisos del municipio", tint = CivicSky)
                 }
             }
+        }
+
+        // Clima en tiempo real de la zona activa (Open-Meteo + enlace oficial SMN)
+        item {
+            LiveMunicipalWeatherCard(
+                weather = weather,
+                zoneLabel = if (activeZone.barrioName.equals(activeZone.municipality, ignoreCase = true)) {
+                    activeZone.municipality
+                } else {
+                    "${activeZone.barrioName}, ${activeZone.municipality}"
+                },
+                isLoading = isLoadingBulletins,
+                onOpenSmn = {
+                    MunicipalBulletinFetcher.openBulletinLink(
+                        context,
+                        weather?.sourceUrl ?: "https://www.smn.gob.ar/alertas"
+                    )
+                }
+            )
         }
 
         // Categorías de avisos oficiales
@@ -262,6 +286,116 @@ fun MunicipioScreen(
                 contact = contact,
                 onCall = { EmergencyActions.dialPhoneNumber(context, contact.phone) }
             )
+        }
+    }
+}
+
+@Composable
+private fun LiveMunicipalWeatherCard(
+    weather: MunicipalWeatherInfo?,
+    zoneLabel: String,
+    isLoading: Boolean,
+    onOpenSmn: () -> Unit
+) {
+    val accentColor = when {
+        weather?.isStormOrHeavyRain == true -> CautionAmber
+        else -> CivicSky
+    }
+    Card(
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        shape = RoundedCornerShape(18.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .border(1.dp, accentColor.copy(alpha = 0.65f), RoundedCornerShape(18.dp))
+            .clickable { onOpenSmn() }
+            .testTag("municipio_live_weather_card")
+    ) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                    Icon(
+                        imageVector = if (weather?.isStormOrHeavyRain == true) Icons.Filled.Thunderstorm else Icons.Filled.WbSunny,
+                        contentDescription = null,
+                        tint = accentColor,
+                        modifier = Modifier.size(24.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Column {
+                        Text(
+                            text = "Clima en ${weather?.locationName ?: zoneLabel}",
+                            style = MaterialTheme.typography.titleMedium
+                        )
+                        Text(
+                            text = if (weather != null) {
+                                "${weather.conditionLabel} · Act. ${weather.updatedAtLabel}"
+                            } else if (isLoading) {
+                                "Consultando pronóstico actual..."
+                            } else {
+                                "Tocá para ver alertas del Servicio Meteorológico Nacional"
+                            },
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = accentColor
+                        )
+                    }
+                }
+                if (weather != null) {
+                    Text(
+                        text = "${weather.temperatureC}°C",
+                        style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.Bold),
+                        color = accentColor
+                    )
+                }
+            }
+
+            if (weather != null) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Filled.WaterDrop, contentDescription = null, tint = CivicSky, modifier = Modifier.size(15.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            text = "Lluvia ${weather.rainChancePct}% · Hum. ${weather.humidityPct}%",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Filled.Air, contentDescription = null, tint = CivicSky, modifier = Modifier.size(15.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            text = "Viento ${weather.windKmh} km/h",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Sensación ${weather.feelsLikeC}° · Mín ${weather.minTempC}° / Máx ${weather.maxTempC}°",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("Ver SMN", style = MaterialTheme.typography.labelSmall, color = CivicSky)
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Icon(Icons.Filled.OpenInNew, contentDescription = null, tint = CivicSky, modifier = Modifier.size(13.dp))
+                    }
+                }
+            }
         }
     }
 }

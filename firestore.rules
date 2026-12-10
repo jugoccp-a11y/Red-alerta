@@ -126,6 +126,15 @@ service cloud.firestore {
              isValidTimestamp(data.updatedAt);
     }
 
+    function isValidReportComment(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.authorName is string && data.authorName.size() >= 2 && data.authorName.size() <= 60 &&
+             isValidId(data.barrioId) && data.barrioId.size() >= 2 && data.barrioId.size() <= 64 &&
+             data.text is string && data.text.size() >= 1 && data.text.size() <= 250 &&
+             (!('photoData' in data) || (data.photoData is string && data.photoData.size() <= 180000)) &&
+             isValidTimestamp(data.createdAt);
+    }
+
     function isValidWalkSession(data) {
       return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
              data.destinationLabel is string && data.destinationLabel.size() >= 2 && data.destinationLabel.size() <= 100 &&
@@ -198,6 +207,8 @@ service cloud.firestore {
              data.transportLabel is string && data.transportLabel.size() <= 60 &&
              data.destinationLabel is string && data.destinationLabel.size() <= 120 &&
              data.walkStatus in ['IDLE', 'ACTIVE', 'ARRIVED', 'OVERDUE'] &&
+             (!('walkSessionId' in data) || (data.walkSessionId is string && data.walkSessionId.size() <= 128)) &&
+             (!('walkEventAtMs' in data) || (data.walkEventAtMs is int && data.walkEventAtMs >= 0)) &&
              data.liveLocationActive is bool &&
              data.authorizedViewerUids is list && data.authorizedViewerUids.size() <= 25 &&
              (data.authorizedViewerUids.size() == 0 || data.authorizedViewerUids[0] is string) &&
@@ -465,6 +476,26 @@ service cloud.firestore {
                        );
 
       allow delete: if isSignedIn() && resource.data.userId == request.auth.uid;
+
+      match /comments/{commentId} {
+        allow get, list: if isSignedIn() && resource.data.barrioId is string;
+
+        allow create: if isSignedIn() &&
+                         isValidId(reportId) &&
+                         isValidId(commentId) &&
+                         exists(/databases/$(database)/documents/reports/$(reportId)) &&
+                         incoming().userId == request.auth.uid &&
+                         incoming().keys().hasAll([
+                           'userId', 'authorName', 'barrioId', 'text', 'createdAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'userId', 'authorName', 'barrioId', 'text', 'photoData', 'createdAt'
+                         ]) &&
+                         isValidReportComment(incoming());
+
+        allow update: if false;
+        allow delete: if isSignedIn() && resource.data.userId == request.auth.uid;
+      }
     }
 
     match /camera_inquiries/{inquiryId} {
@@ -617,6 +648,7 @@ service cloud.firestore {
                        incoming().keys().hasOnly([
                          'userId', 'displayName', 'latitude', 'longitude', 'locationLabel',
                          'transportLabel', 'destinationLabel', 'walkStatus',
+                         'walkSessionId', 'walkEventAtMs',
                          'liveLocationActive', 'authorizedViewerUids', 'updatedAt'
                        ]) &&
                        isValidFamilyLiveLocation(incoming());
@@ -633,6 +665,7 @@ service cloud.firestore {
                        incoming().keys().hasOnly([
                          'userId', 'displayName', 'latitude', 'longitude', 'locationLabel',
                          'transportLabel', 'destinationLabel', 'walkStatus',
+                         'walkSessionId', 'walkEventAtMs',
                          'liveLocationActive', 'authorizedViewerUids', 'updatedAt'
                        ]) &&
                        isValidFamilyLiveLocation(incoming());

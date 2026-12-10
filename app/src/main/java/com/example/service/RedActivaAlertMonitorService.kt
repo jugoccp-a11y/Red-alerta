@@ -128,19 +128,44 @@ class RedActivaAlertMonitorService : Service() {
             .whereArrayContains("authorizedViewerUids", uid)
             .addSnapshotListener { snapshot, error ->
                 if (error != null || snapshot == null) return@addSnapshotListener
+                val now = System.currentTimeMillis()
                 val locs = snapshot.toObjects(FamilyLiveLocation::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
                 locs.forEach { loc ->
-                    if (loc.walkStatus == "OVERDUE") {
-                        val stampKey = "${loc.userId}_${loc.updatedAt?.seconds ?: 0L}_OVERDUE"
-                        if (AlertMonitorPrefs.markFamilyOverdueIfNew(this, stampKey)) {
-                            acquireBriefWakeLock()
-                            AlertNotificationHelper.showFamilyStatusNotification(
-                                context = this,
-                                memberId = loc.userId,
-                                title = "\u2757 ${loc.displayName} no confirmó llegada",
-                                message = "Se cumplió el tiempo de 'Volviendo a Casa' (${loc.transportLabel}). Última zona: ${loc.locationLabel.ifBlank { loc.destinationLabel }}."
-                            )
-                            localPlayer?.startSirenAndVibration(serviceScope, durationMillis = 7_000L)
+                    val sessionKey = loc.walkSessionId.ifBlank { "legacy_${loc.updatedAt?.seconds ?: 0L}" }
+                    val eventMs = loc.walkEventAtMs.takeIf { it > 0L } ?: (loc.updatedAt?.toDate()?.time ?: 0L)
+                    val ageMs = if (eventMs > 0L) (now - eventMs).coerceAtLeast(0L) else Long.MAX_VALUE
+
+                    when (loc.walkStatus) {
+                        "OVERDUE" -> {
+                            // Solo alertar viajes recientes (< 90 min) y 1 sola vez por walkSessionId
+                            if (loc.walkSessionId.isNotBlank() && ageMs <= 90L * 60L * 1000L) {
+                                val key = "${loc.userId}_${sessionKey}_OVERDUE"
+                                if (AlertMonitorPrefs.markFamilyEventIfNew(this, key)) {
+                                    acquireBriefWakeLock()
+                                    AlertNotificationHelper.showFamilyStatusNotification(
+                                        context = this,
+                                        memberId = loc.userId,
+                                        title = "\u2757 ${loc.displayName} no confirmó llegada",
+                                        message = "Se cumplió el tiempo de 'Volviendo a Casa' (${loc.transportLabel}). Última zona: ${loc.locationLabel.ifBlank { loc.destinationLabel }}."
+                                    )
+                                    localPlayer?.startSirenAndVibration(serviceScope, durationMillis = 7_000L)
+                                }
+                            }
+                        }
+
+                        "ARRIVED" -> {
+                            if (loc.walkSessionId.isNotBlank() && ageMs <= 20L * 60L * 1000L) {
+                                val key = "${loc.userId}_${sessionKey}_ARRIVED"
+                                if (AlertMonitorPrefs.markFamilyEventIfNew(this, key)) {
+                                    AlertNotificationHelper.showFamilyArrivalOkNotification(
+                                        context = this,
+                                        memberId = loc.userId,
+                                        displayName = loc.displayName,
+                                        destinationLabel = loc.destinationLabel
+                                    )
+                                    localPlayer?.playArrivalOkChime(serviceScope)
+                                }
+                            }
                         }
                     }
                 }

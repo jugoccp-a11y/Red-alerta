@@ -402,11 +402,28 @@ class RedActivaRepository(
         }
     }
 
-    suspend fun syncBarrioMembership(profile: UserProfile): Result<Unit> {
+    suspend fun syncBarrioMembership(profile: UserProfile): Result<Unit> =
+        syncBarrioMembershipForZone(
+            barrioId = profile.barrioId,
+            barrioName = profile.barrioName,
+            municipality = profile.municipality,
+            centerLat = profile.latitude,
+            centerLng = profile.longitude
+        )
+
+    suspend fun syncBarrioMembershipForZone(
+        barrioId: String,
+        barrioName: String,
+        municipality: String,
+        centerLat: Double,
+        centerLng: Double
+    ): Result<Unit> {
         var path = "barrio_members/${auth.currentUser?.uid ?: "unauthenticated"}"
         return try {
             val uid = requireUserId()
-            if (profile.barrioId.isBlank() || profile.municipality.isBlank()) {
+            val cleanBarrioId = barrioId.trim().take(64)
+            val cleanMuni = municipality.trim().take(60)
+            if (cleanBarrioId.length < 2 || cleanMuni.length < 2) {
                 return Result.success(Unit)
             }
             val memberRef = db.collection("barrio_members").document(uid)
@@ -414,28 +431,28 @@ class RedActivaRepository(
             val memberSnap = memberRef.get().await()
             val prevBarrio = memberSnap.getString("barrioId")
             val prevMuni = memberSnap.getString("municipality")
-            if (!memberSnap.exists() || prevBarrio != profile.barrioId || prevMuni != profile.municipality) {
+            if (!memberSnap.exists() || prevBarrio != cleanBarrioId || prevMuni != cleanMuni) {
                 memberRef.set(
                     mapOf(
                         "userId" to uid,
-                        "barrioId" to profile.barrioId,
-                        "municipality" to profile.municipality.take(60),
+                        "barrioId" to cleanBarrioId,
+                        "municipality" to cleanMuni,
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
                 ).await()
             }
 
-            val barrioRef = db.collection("barrios").document(profile.barrioId)
+            val barrioRef = db.collection("barrios").document(cleanBarrioId)
             path = barrioRef.path
             val barrioSnap = barrioRef.get().await()
             if (!barrioSnap.exists()) {
                 barrioRef.set(
                     mapOf(
-                        "barrioId" to profile.barrioId,
-                        "name" to profile.barrioName.take(60).ifBlank { "Barrio" },
-                        "municipality" to profile.municipality.take(60),
-                        "centerLat" to profile.latitude,
-                        "centerLng" to profile.longitude,
+                        "barrioId" to cleanBarrioId,
+                        "name" to barrioName.take(60).ifBlank { "Barrio" },
+                        "municipality" to cleanMuni,
+                        "centerLat" to centerLat,
+                        "centerLng" to centerLng,
                         "registeredCount" to 1L,
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
@@ -947,6 +964,70 @@ class RedActivaRepository(
         }
     }
 
+    fun observeReportComments(reportId: String, barrioId: String): Flow<List<ReportComment>> = flow {
+        val uid = requireUserId()
+        val path = "reports/$reportId/comments"
+        emitAll(
+            db.collection("reports").document(reportId).collection("comments")
+                .whereEqualTo("barrioId", barrioId)
+                .snapshots()
+                .map { snapshot ->
+                    snapshot.toObjects(ReportComment::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        .sortedBy { it.createdAt?.seconds ?: Long.MAX_VALUE }
+                }
+                .logFirestoreErrors(uid, OperationType.LIST, path)
+        )
+    }
+
+    suspend fun submitReportComment(
+        profile: UserProfile,
+        report: IncidentReport,
+        text: String,
+        photoData: String?
+    ): Result<Unit> {
+        var path = "reports/${report.id}/comments"
+        return try {
+            val uid = requireUserId()
+            val cleanText = text.trim().take(250)
+            require(cleanText.isNotEmpty()) { "Escribí un comentario antes de publicar." }
+            val commentId = "repcmt_${UUID.randomUUID().toString().replace("-", "").take(16)}"
+            val ref = db.collection("reports").document(report.id).collection("comments").document(commentId)
+            path = ref.path
+            val payload = mutableMapOf<String, Any?>(
+                "userId" to uid,
+                "authorName" to profile.fullName.trim().take(60).ifBlank { "Vecino" },
+                "barrioId" to report.barrioId.take(64),
+                "text" to cleanText,
+                "createdAt" to FieldValue.serverTimestamp()
+            )
+            if (!photoData.isNullOrBlank() && photoData.length <= 180_000) {
+                payload["photoData"] = photoData
+            }
+            ref.set(payload.filterValues { it != null }).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteReportComment(reportId: String, commentId: String): Result<Unit> {
+        val path = "reports/$reportId/comments/$commentId"
+        return try {
+            requireUserId()
+            require(reportId.isNotBlank() && commentId.isNotBlank())
+            db.collection("reports").document(reportId).collection("comments").document(commentId).delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(e)
+        }
+    }
+
     suspend fun startWalkSession(
         destinationLabel: String,
         durationMinutes: Long,
@@ -1295,6 +1376,8 @@ class RedActivaRepository(
         transportLabel: String,
         destinationLabel: String,
         walkStatus: String,
+        walkSessionId: String,
+        walkEventAtMs: Long,
         liveLocationActive: Boolean
     ): Result<Unit> {
         val uid = auth.currentUser?.uid ?: return Result.success(Unit)
@@ -1313,6 +1396,8 @@ class RedActivaRepository(
                     "transportLabel" to transportLabel.trim().take(60),
                     "destinationLabel" to destinationLabel.trim().take(120),
                     "walkStatus" to validStatus,
+                    "walkSessionId" to walkSessionId.trim().take(128),
+                    "walkEventAtMs" to walkEventAtMs.coerceAtLeast(0L),
                     "liveLocationActive" to liveLocationActive,
                     "authorizedViewerUids" to cleanViewers,
                     "updatedAt" to FieldValue.serverTimestamp()

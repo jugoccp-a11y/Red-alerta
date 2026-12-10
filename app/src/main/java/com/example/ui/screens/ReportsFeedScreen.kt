@@ -7,7 +7,9 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -16,20 +18,26 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Comment
+import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AddPhotoAlternate
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.FlashOff
 import androidx.compose.material.icons.filled.History
@@ -45,6 +53,7 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -67,11 +76,15 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import com.example.data.ActiveZoneInfo
 import com.example.data.GeoUtils
 import com.example.data.IncidentReport
 import com.example.data.ReportCategory
+import com.example.data.ReportComment
 import com.example.data.UserProfile
 import com.example.ui.theme.CautionAmber
 import com.example.ui.theme.CivicSky
@@ -95,7 +108,9 @@ fun ReportsFeedScreen(
     profile: UserProfile,
     activeZone: ActiveZoneInfo,
     reports: List<IncidentReport>,
+    reportComments: List<ReportComment>,
     showCreateDialog: Boolean,
+    isBusy: Boolean,
     onOpenCreateDialog: () -> Unit,
     onDismissCreateDialog: () -> Unit,
     onSubmitReport: (
@@ -108,12 +123,20 @@ fun ReportsFeedScreen(
     ) -> Unit,
     onConfirmReport: (String) -> Unit,
     onResolveReport: (String) -> Unit,
-    onDeleteReport: (String) -> Unit
+    onDeleteReport: (String) -> Unit,
+    onSelectReportForDetail: (IncidentReport?) -> Unit,
+    onSubmitComment: (IncidentReport, String, String?) -> Unit,
+    onDeleteComment: (reportId: String, commentId: String) -> Unit
 ) {
     var selectedCategory by remember { mutableStateOf<ReportCategory?>(null) }
     var ageFilter by remember { mutableStateOf(ReportAgeFilter.ALL) }
     var pendingDeleteReport by remember { mutableStateOf<IncidentReport?>(null) }
+    var selectedDetailReportId by remember { mutableStateOf<String?>(null) }
     val dateTimeFormatter = remember { SimpleDateFormat("dd/MM/yy HH:mm", Locale.getDefault()) }
+
+    val selectedDetailReport = remember(selectedDetailReportId, reports) {
+        selectedDetailReportId?.let { id -> reports.firstOrNull { it.id == id } }
+    }
 
     val nowMs = System.currentTimeMillis()
     val filteredReports = remember(reports, selectedCategory, ageFilter) {
@@ -218,6 +241,10 @@ fun ReportsFeedScreen(
                             userLat = activeZone.centerLat,
                             userLng = activeZone.centerLng,
                             dateTimeFormatter = dateTimeFormatter,
+                            onOpenDetail = {
+                                selectedDetailReportId = report.id
+                                onSelectReportForDetail(report)
+                            },
                             onConfirm = { onConfirmReport(report.id) },
                             onResolve = { onResolveReport(report.id) },
                             onRequestDelete = { pendingDeleteReport = report }
@@ -248,6 +275,26 @@ fun ReportsFeedScreen(
         )
     }
 
+    if (selectedDetailReport != null) {
+        ReportDetailCommentsDialog(
+            report = selectedDetailReport,
+            profile = profile,
+            comments = reportComments,
+            dateTimeFormatter = dateTimeFormatter,
+            isBusy = isBusy,
+            onDismiss = {
+                selectedDetailReportId = null
+                onSelectReportForDetail(null)
+            },
+            onSubmitComment = { text, photo ->
+                onSubmitComment(selectedDetailReport, text, photo)
+            },
+            onDeleteComment = { commentId ->
+                onDeleteComment(selectedDetailReport.id, commentId)
+            }
+        )
+    }
+
     if (pendingDeleteReport != null) {
         val target = pendingDeleteReport!!
         AlertDialog(
@@ -258,6 +305,10 @@ fun ReportsFeedScreen(
                 Button(
                     onClick = {
                         onDeleteReport(target.id)
+                        if (selectedDetailReportId == target.id) {
+                            selectedDetailReportId = null
+                            onSelectReportForDetail(null)
+                        }
                         pendingDeleteReport = null
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = PanicCrimson, contentColor = Color.White),
@@ -282,6 +333,7 @@ private fun ReportCard(
     userLat: Double,
     userLng: Double,
     dateTimeFormatter: SimpleDateFormat,
+    onOpenDetail: () -> Unit,
     onConfirm: () -> Unit,
     onResolve: () -> Unit,
     onRequestDelete: () -> Unit
@@ -326,6 +378,8 @@ private fun ReportCard(
         modifier = Modifier
             .fillMaxWidth()
             .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(18.dp))
+            .clickable { onOpenDetail() }
+            .testTag("report_card_${report.id}")
     ) {
         Column(
             modifier = Modifier.padding(14.dp),
@@ -441,6 +495,298 @@ private fun ReportCard(
                                 tint = PanicCrimson,
                                 modifier = Modifier.size(20.dp)
                             )
+                        }
+                    }
+                }
+            }
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { onOpenDetail() }
+                    .padding(top = 2.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.Comment,
+                    contentDescription = null,
+                    tint = CivicSky,
+                    modifier = Modifier.size(16.dp)
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                    text = "Tocá para ver comentarios de vecinos o subir foto",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = CivicSky
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ReportDetailCommentsDialog(
+    report: IncidentReport,
+    profile: UserProfile,
+    comments: List<ReportComment>,
+    dateTimeFormatter: SimpleDateFormat,
+    isBusy: Boolean,
+    onDismiss: () -> Unit,
+    onSubmitComment: (String, String?) -> Unit,
+    onDeleteComment: (String) -> Unit
+) {
+    val context = LocalContext.current
+    var commentText by remember { mutableStateOf("") }
+    var commentPhotoBase64 by remember { mutableStateOf<String?>(null) }
+
+    val commentPhotoPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) {
+            commentPhotoBase64 = EmergencyActions.compressPickedImageToBase64(context, uri)
+        }
+    }
+
+    val reportBitmap = remember(report.photoData) {
+        if (report.photoData.isNotBlank()) {
+            runCatching {
+                val bytes = Base64.decode(report.photoData, Base64.DEFAULT)
+                val opts = BitmapFactory.Options().apply { inPreferredConfig = Bitmap.Config.RGB_565 }
+                BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)?.asImageBitmap()
+            }.getOrNull()
+        } else null
+    }
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(NightCanvas)
+                .windowInsetsPadding(WindowInsets.safeDrawing)
+        ) {
+            Column(modifier = Modifier.fillMaxSize()) {
+                // Header del reporte
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = report.categoryEnum.label,
+                            style = MaterialTheme.typography.labelLarge,
+                            color = CautionAmber
+                        )
+                        Text(
+                            text = report.locationLabel,
+                            style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold)
+                        )
+                    }
+                    IconButton(onClick = onDismiss) {
+                        Icon(Icons.Filled.Close, contentDescription = "Cerrar detalle")
+                    }
+                }
+
+                HorizontalDivider(color = MaterialTheme.colorScheme.outline)
+
+                LazyColumn(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth(),
+                    contentPadding = PaddingValues(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    item {
+                        Card(
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                            shape = RoundedCornerShape(16.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(16.dp))
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(14.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(
+                                    text = report.description,
+                                    style = MaterialTheme.typography.bodyLarge
+                                )
+                                if (reportBitmap != null) {
+                                    Image(
+                                        bitmap = reportBitmap,
+                                        contentDescription = "Foto del reporte",
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(180.dp)
+                                            .clip(RoundedCornerShape(12.dp))
+                                    )
+                                }
+                                val ts = report.createdAt?.toDate()?.let { dateTimeFormatter.format(it) } ?: "Reciente"
+                                Text(
+                                    text = "Por ${report.authorName} · ${report.barrioName} · $ts",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = CivicSky
+                                )
+                            }
+                        }
+                    }
+
+                    item {
+                        Text(
+                            text = "Comentarios de vecinos (${comments.size})",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = CivicSky
+                        )
+                    }
+
+                    if (comments.isEmpty()) {
+                        item {
+                            Text(
+                                text = "Todavía no hay comentarios. Podés sumar información útil o una foto opcional del lugar.",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    } else {
+                        items(comments, key = { it.id }) { comment ->
+                            val cBitmap = remember(comment.photoData) {
+                                if (comment.photoData.isNotBlank()) {
+                                    runCatching {
+                                        val bytes = Base64.decode(comment.photoData, Base64.DEFAULT)
+                                        val opts = BitmapFactory.Options().apply { inPreferredConfig = Bitmap.Config.RGB_565 }
+                                        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)?.asImageBitmap()
+                                    }.getOrNull()
+                                } else null
+                            }
+                            Surface(
+                                color = MaterialTheme.colorScheme.surface,
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(14.dp))
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        val cTime = comment.createdAt?.toDate()?.let { dateTimeFormatter.format(it) } ?: "Reciente"
+                                        Text(
+                                            text = "${comment.authorName} · $cTime",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = CivicSky
+                                        )
+                                        if (comment.userId == profile.userId) {
+                                            IconButton(
+                                                onClick = { onDeleteComment(comment.id) },
+                                                modifier = Modifier.size(32.dp)
+                                            ) {
+                                                Icon(
+                                                    Icons.Filled.Delete,
+                                                    contentDescription = "Eliminar comentario",
+                                                    tint = PanicCrimson,
+                                                    modifier = Modifier.size(16.dp)
+                                                )
+                                            }
+                                        }
+                                    }
+                                    if (comment.text.isNotBlank()) {
+                                        Text(comment.text, style = MaterialTheme.typography.bodyMedium)
+                                    }
+                                    if (cBitmap != null) {
+                                        Image(
+                                            bitmap = cBitmap,
+                                            contentDescription = "Foto agregada por vecino",
+                                            contentScale = ContentScale.Crop,
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .height(150.dp)
+                                                .clip(RoundedCornerShape(10.dp))
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Compositor abajo
+                HorizontalDivider(color = MaterialTheme.colorScheme.outline)
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(MaterialTheme.colorScheme.surface)
+                        .padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    if (commentPhotoBase64 != null) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = "Foto lista para adjuntar ✓",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = SafeEmerald
+                            )
+                            TextButton(onClick = { commentPhotoBase64 = null }) {
+                                Text("Quitar foto")
+                            }
+                        }
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        IconButton(
+                            onClick = {
+                                commentPhotoPicker.launch(
+                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                )
+                            },
+                            modifier = Modifier.testTag("comment_attach_photo_button")
+                        ) {
+                            Icon(
+                                Icons.Filled.AddPhotoAlternate,
+                                contentDescription = "Adjuntar foto al comentario",
+                                tint = if (commentPhotoBase64 != null) SafeEmerald else CivicSky
+                            )
+                        }
+                        OutlinedTextField(
+                            value = commentText,
+                            onValueChange = { if (it.length <= 220) commentText = it },
+                            placeholder = { Text("Comentá algo a los vecinos...") },
+                            maxLines = 3,
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("report_comment_input")
+                        )
+                        Button(
+                            onClick = {
+                                onSubmitComment(commentText, commentPhotoBase64)
+                                commentText = ""
+                                commentPhotoBase64 = null
+                            },
+                            enabled = !isBusy && (commentText.trim().length >= 2 || commentPhotoBase64 != null),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                            modifier = Modifier
+                                .height(50.dp)
+                                .testTag("submit_report_comment_button")
+                        ) {
+                            Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "Enviar comentario", modifier = Modifier.size(18.dp))
                         }
                     }
                 }

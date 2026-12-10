@@ -279,11 +279,27 @@
         "transportLabel": { "type": "string" },
         "destinationLabel": { "type": "string" },
         "walkStatus": { "type": "string", "enum": ["IDLE", "ACTIVE", "ARRIVED", "OVERDUE"] },
+        "walkSessionId": { "type": "string" },
+        "walkEventAtMs": { "type": "integer" },
         "liveLocationActive": { "type": "boolean" },
         "authorizedViewerUids": { "type": "array" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["userId", "displayName", "latitude", "longitude", "locationLabel", "transportLabel", "destinationLabel", "walkStatus", "liveLocationActive", "authorizedViewerUids", "updatedAt"]
+    },
+    "ReportComment": {
+      "title": "ReportComment",
+      "description": "Comentario de vecino con foto opcional dentro de un reporte vecinal.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "authorName": { "type": "string" },
+        "barrioId": { "type": "string" },
+        "text": { "type": "string" },
+        "photoData": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "authorName", "barrioId", "text", "createdAt"]
     },
     "MunicipalityChatMessage": {
       "title": "MunicipalityChatMessage",
@@ -345,6 +361,10 @@
     "/reports/{reportId}": {
       "schema": { "$ref": "#/entities/IncidentReport" },
       "description": "Reportes preventivos del barrio para el mapa semaforo y feed."
+    },
+    "/reports/{reportId}/comments/{commentId}": {
+      "schema": { "$ref": "#/entities/ReportComment" },
+      "description": "Comentarios vecinales y foto opcional en cada reporte."
     },
     "/users/{userId}/walk_sessions/{sessionId}": {
       "schema": { "$ref": "#/entities/WalkSession" },

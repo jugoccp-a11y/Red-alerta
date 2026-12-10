@@ -82,6 +82,10 @@ import coil.request.CachePolicy
 import coil.request.ImageRequest
 import android.content.Context
 import android.graphics.Bitmap
+import okhttp3.ConnectionPool
+import okhttp3.Dispatcher
+import okhttp3.OkHttpClient
+import java.util.concurrent.TimeUnit
 import com.example.data.GeoUtils
 import com.example.data.PANIC_RADIUS_METERS
 import com.example.data.PanicAlert
@@ -162,18 +166,30 @@ private object MapTileImageLoader {
 
     fun get(context: Context): ImageLoader {
         return instance ?: synchronized(this) {
+            val tileDispatcher = Dispatcher().apply {
+                maxRequests = 24
+                maxRequestsPerHost = 12
+            }
+            val httpClient = OkHttpClient.Builder()
+                .dispatcher(tileDispatcher)
+                .connectionPool(ConnectionPool(12, 5, TimeUnit.MINUTES))
+                .connectTimeout(5, TimeUnit.SECONDS)
+                .readTimeout(6, TimeUnit.SECONDS)
+                .build()
+
             instance ?: ImageLoader.Builder(context.applicationContext)
+                .okHttpClient(httpClient)
                 .allowRgb565(true)
                 .crossfade(false)
                 .memoryCache {
                     MemoryCache.Builder(context.applicationContext)
-                        .maxSizePercent(0.12)
+                        .maxSizePercent(0.20)
                         .build()
                 }
                 .diskCache {
                     DiskCache.Builder()
                         .directory(context.applicationContext.cacheDir.resolve("map_tiles_cache"))
-                        .maxSizeBytes(32L * 1024L * 1024L)
+                        .maxSizeBytes(64L * 1024L * 1024L)
                         .build()
                 }
                 .build()
@@ -285,6 +301,29 @@ fun BarrioStreetMap(
             val maxTy = floor(centerWorldY + halfTilesY).toInt()
 
             val tileSizeDp = with(density) { (tilePx + 1.5f).toDp() }
+
+            // Precarga silenciosa del anillo de tiles alrededor del viewport para desplazamientos instantáneos
+            LaunchedEffect(tileStyle, zoom, minTx, maxTx, minTy, maxTy) {
+                for (tx in (minTx - 1)..(maxTx + 1)) {
+                    val wrapped = ((tx % maxTiles) + maxTiles) % maxTiles
+                    for (ty in (minTy - 1)..(maxTy + 1)) {
+                        if (ty < 0 || ty >= maxTiles) continue
+                        val isBorderRing = tx < minTx || tx > maxTx || ty < minTy || ty > maxTy
+                        if (!isBorderRing) continue
+                        val (prefetchUrl, _) = buildTileUrls(tileStyle, zoom, wrapped, ty)
+                        tileImageLoader.enqueue(
+                            ImageRequest.Builder(context)
+                                .data(prefetchUrl)
+                                .addHeader("User-Agent", "RedActivaAndroid/1.0 (com.aistudio.redactiva.mqtbrx)")
+                                .bitmapConfig(Bitmap.Config.RGB_565)
+                                .allowRgb565(true)
+                                .diskCachePolicy(CachePolicy.ENABLED)
+                                .memoryCachePolicy(CachePolicy.ENABLED)
+                                .build()
+                        )
+                    }
+                }
+            }
 
             // Capa interactiva navegable por todo Buenos Aires (sin API keys)
             Box(

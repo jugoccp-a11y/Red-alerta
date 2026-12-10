@@ -310,15 +310,30 @@ object BuenosAiresCatalog {
             else -> profile.municipality
         }
 
-        val resolvedBarrio = if (closestBarrio != null &&
+        val cleanLocalityHint = gpsLocalityHint
+            ?.replace("Partido de ", "", ignoreCase = true)
+            ?.trim()
+            .orEmpty()
+        val hintNorm = normalizeText(cleanLocalityHint)
+        val muniNorm = normalizeText(resolvedMunicipality)
+        val hintIsJustMunicipality = hintNorm.isBlank() || hintNorm == muniNorm
+
+        val resolvedBarrio = if (
+            closestBarrio != null &&
             closestBarrio.municipality.equals(resolvedMunicipality, ignoreCase = true) &&
-            closestDist < 4_500.0 &&
-            (gpsLocalityHint.isNullOrBlank() || normalizeText(closestBarrio.name).contains(normalizeText(gpsLocalityHint)))
+            (
+                closestDist < 2_500.0 ||
+                    (closestDist < 5_000.0 && (hintIsJustMunicipality || normalizeText(closestBarrio.name).contains(hintNorm)))
+                )
         ) {
             closestBarrio
         } else {
-            val cleanLocalName = gpsLocalityHint?.trim()?.take(50).orEmpty()
-                .ifBlank { closestBarrio?.takeIf { closestDist < 8_000.0 }?.name ?: "Zona actual" }
+            val cleanLocalName = cleanLocalityHint
+                .takeIf { it.isNotBlank() && !hintIsJustMunicipality }
+                ?.take(50)
+                ?: closestBarrio?.takeIf { closestDist < 8_000.0 }?.name
+                ?: cleanLocalityHint.takeIf { it.isNotBlank() }?.take(50)
+                ?: "Zona actual"
             BarrioOption(
                 id = sanitizeBarrioId(resolvedMunicipality, cleanLocalName),
                 name = cleanLocalName,

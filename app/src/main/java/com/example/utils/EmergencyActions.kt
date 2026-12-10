@@ -224,6 +224,83 @@ class LocalAlertPlayer(private val context: Context) {
     }
 
     /**
+     * Sonido suave y positivo ("Ok, llegué bien") con dos notas cálidas ascendentes (Do5 -> Sol5)
+     * y vibración corta de confirmación, distinto a la sirena de emergencia.
+     */
+    fun playArrivalOkChime(scope: CoroutineScope) {
+        if (alarmJob?.isActive == true) return
+        alarmJob = scope.launch(Dispatchers.Default) {
+            triggerShortHaptic()
+            val sampleRate = 22_050
+            val pcmSamples = buildArrivalOkChime(sampleRate = sampleRate)
+            val bufferBytes = pcmSamples.size * 2
+            val track = runCatching {
+                AudioTrack.Builder()
+                    .setAudioAttributes(
+                        AudioAttributes.Builder()
+                            .setUsage(AudioAttributes.USAGE_NOTIFICATION)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                            .build()
+                    )
+                    .setAudioFormat(
+                        AudioFormat.Builder()
+                            .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                            .setSampleRate(sampleRate)
+                            .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+                            .build()
+                    )
+                    .setBufferSizeInBytes(bufferBytes)
+                    .setTransferMode(AudioTrack.MODE_STATIC)
+                    .build()
+            }.getOrNull()
+
+            if (track != null && track.state == AudioTrack.STATE_INITIALIZED) {
+                activeTrack = track
+                runCatching {
+                    track.setVolume(0.72f)
+                    track.write(pcmSamples, 0, pcmSamples.size)
+                    track.play()
+                }
+                delay(900L)
+            } else {
+                val generator = runCatching { ToneGenerator(AudioManager.STREAM_NOTIFICATION, 70) }.getOrNull()
+                fallbackToneGenerator = generator
+                runCatching { generator?.startTone(ToneGenerator.TONE_PROP_ACK, 260) }
+                delay(450L)
+            }
+            stop()
+        }
+    }
+
+    private fun buildArrivalOkChime(sampleRate: Int): ShortArray {
+        val note1Samples = (sampleRate * 0.17).toInt()
+        val gapSamples = (sampleRate * 0.04).toInt()
+        val note2Samples = (sampleRate * 0.28).toInt()
+        val total = note1Samples + gapSamples + note2Samples
+        val out = ShortArray(total)
+
+        fun writeChimeNote(offset: Int, length: Int, freqHz: Double, peakAmp: Double) {
+            val attack = (length * 0.08).toInt().coerceAtLeast(1)
+            for (i in 0 until length) {
+                val env = if (i < attack) {
+                    i.toDouble() / attack
+                } else {
+                    val decayProgress = (i - attack).toDouble() / (length - attack).coerceAtLeast(1)
+                    (1.0 - decayProgress) * (1.0 - decayProgress * 0.35)
+                }.coerceIn(0.0, 1.0)
+                val t = i.toDouble() / sampleRate
+                val tone = sin(2.0 * PI * freqHz * t) + 0.18 * sin(2.0 * PI * (freqHz * 2.0) * t)
+                val sample = (tone / 1.18) * peakAmp * env * Short.MAX_VALUE
+                out[offset + i] = sample.toInt().coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).toShort()
+            }
+        }
+
+        writeChimeNote(0, note1Samples, 523.25, 0.72) // Do5
+        writeChimeNote(note1Samples + gapSamples, note2Samples, 783.99, 0.78) // Sol5
+        return out
+    }
+
+    /**
      * Motivo de alarma vecinal potente y claro (988 Hz <-> 740 Hz con armónicos pensados para parlantes de celular),
      * lo suficientemente fuerte para despertar o alertar rápido sin distorsión molesta.
      */

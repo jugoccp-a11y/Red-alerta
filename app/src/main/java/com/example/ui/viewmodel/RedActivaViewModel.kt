@@ -15,12 +15,14 @@ import com.example.data.FamilyLiveLocation
 import com.example.data.GeoUtils
 import com.example.data.IncidentReport
 import com.example.data.MunicipalBulletinItem
+import com.example.data.MunicipalWeatherInfo
 import com.example.data.MunicipalityChatMessage
 import com.example.data.PANIC_RADIUS_METERS
 import com.example.data.PanicAlert
 import com.example.data.PlanTier
 import com.example.data.RedActivaRepository
 import com.example.data.ReportCategory
+import com.example.data.ReportComment
 import com.example.data.TrafficLightStatus
 import com.example.data.UserProfile
 import com.example.data.WalkSession
@@ -204,6 +206,14 @@ class RedActivaViewModel(
             else repository.observeAlertMessages(alertId, barrioId)
         }.toUiStateFlow("Error al observar chat operativo")
 
+    private val _selectedReportKey = MutableStateFlow<Pair<String, String>?>(null)
+
+    val reportCommentsState: StateFlow<UiState<List<ReportComment>>> =
+        _selectedReportKey.flatMapLatest { key ->
+            if (key == null) flowOf(emptyList())
+            else repository.observeReportComments(key.first, key.second)
+        }.toUiStateFlow("Error al observar comentarios del reporte")
+
     private val _tickerNowMs = MutableStateFlow(System.currentTimeMillis())
 
     val trafficLightStatus: StateFlow<TrafficLightStatus> =
@@ -224,6 +234,9 @@ class RedActivaViewModel(
 
     private val _municipalBulletins = MutableStateFlow<List<MunicipalBulletinItem>>(emptyList())
     val municipalBulletins: StateFlow<List<MunicipalBulletinItem>> = _municipalBulletins.asStateFlow()
+
+    private val _municipalWeather = MutableStateFlow<MunicipalWeatherInfo?>(null)
+    val municipalWeather: StateFlow<MunicipalWeatherInfo?> = _municipalWeather.asStateFlow()
 
     private val _isLoadingBulletins = MutableStateFlow(false)
     val isLoadingBulletins: StateFlow<Boolean> = _isLoadingBulletins.asStateFlow()
@@ -250,7 +263,8 @@ class RedActivaViewModel(
     val isBusy: StateFlow<Boolean> = _isBusy.asStateFlow()
 
     private var syncedProfileSignature: String? = null
-    private var lastLoadedBulletinMuni: String? = null
+    private var syncedActiveZoneSignature: String? = null
+    private var lastLoadedBulletinKey: String? = null
 
     init {
         viewModelScope.launch {
@@ -263,20 +277,46 @@ class RedActivaViewModel(
             profileState.collect { ui ->
                 val profile = (ui as? UiState.Success)?.data
                 if (profile != null && profile.barrioId.isNotBlank()) {
-                    val sig = "${profile.userId}|${profile.barrioId}|${profile.municipality}|${profile.fullName}|${profile.inviteCode}"
+                    val sig = "${profile.userId}|${profile.fullName}|${profile.inviteCode}"
                     if (syncedProfileSignature != sig) {
                         syncedProfileSignature = sig
-                        repository.syncBarrioMembership(profile)
                         repository.syncFamilyCode(profile)
                     }
                 }
             }
         }
+        // Sincronizar presencia vecinal del usuario con la zona GPS/barrio activa para que el conteo de vecinos sea real al viajar
         viewModelScope.launch {
-            activeMunicipalityFlow.collect { municipality ->
-                if (!municipality.isNullOrBlank() && lastLoadedBulletinMuni != municipality) {
-                    lastLoadedBulletinMuni = municipality
-                    refreshMunicipalBulletins(municipality)
+            combine(profileState, activeZoneState) { pUi, zone ->
+                (pUi as? UiState.Success)?.data to zone
+            }.collect { (profile, zone) ->
+                if (profile == null) return@collect
+                val targetBarrioId = zone?.barrioId ?: profile.barrioId
+                val targetBarrioName = zone?.barrioName ?: profile.barrioName
+                val targetMuni = zone?.municipality ?: profile.municipality
+                val targetLat = zone?.centerLat ?: profile.latitude
+                val targetLng = zone?.centerLng ?: profile.longitude
+                val sig = "$currentUserId|$targetBarrioId|$targetMuni"
+                if (targetBarrioId.isNotBlank() && syncedActiveZoneSignature != sig) {
+                    syncedActiveZoneSignature = sig
+                    repository.syncBarrioMembershipForZone(
+                        barrioId = targetBarrioId,
+                        barrioName = targetBarrioName,
+                        municipality = targetMuni,
+                        centerLat = targetLat,
+                        centerLng = targetLng
+                    )
+                }
+            }
+        }
+        viewModelScope.launch {
+            activeZoneState.collect { zone ->
+                if (zone != null && zone.municipality.isNotBlank()) {
+                    val key = "${zone.municipality}|${zone.barrioName}"
+                    if (lastLoadedBulletinKey != key) {
+                        lastLoadedBulletinKey = key
+                        refreshMunicipalBulletins(zone.municipality, zone.centerLat, zone.centerLng, zone.barrioName)
+                    }
                 }
             }
         }
@@ -293,7 +333,7 @@ class RedActivaViewModel(
                 }
             }
         }
-        // Mantener actualizada la ubicacion y estado para familiares autorizados cuando cambian los vinculos o sesion
+        // Mantener actualizada la ubicacion y estado para familiares autorizados con viajes independientes y sin alarmas viejas
         viewModelScope.launch {
             combine(profileState, familyLinksState, walkSessionsState, _liveGpsFix) { pUi, linksUi, walksUi, fix ->
                 Quad(
@@ -304,29 +344,49 @@ class RedActivaViewModel(
                 )
             }.collect { (profile, links, walks, fix) ->
                 if (profile == null) return@collect
+                val now = System.currentTimeMillis()
                 val viewers = links.filter { it.isAccepted }.map { it.relativeUid(profile.userId) }
                 val activeWalk = walks.firstOrNull { it.status == "ACTIVE" }
                 val latestWalk = walks.firstOrNull()
+
+                val latestExpectedEndMs = latestWalk?.let { w ->
+                    when (w.status) {
+                        "ARRIVED" -> w.updatedAt?.toDate()?.time ?: 0L
+                        "OVERDUE" -> {
+                            val createdMs = w.createdAt?.toDate()?.time ?: 0L
+                            if (createdMs > 0L) createdMs + w.durationMinutes * 60_000L
+                            else (w.updatedAt?.toDate()?.time ?: 0L)
+                        }
+                        else -> 0L
+                    }
+                } ?: 0L
+
+                val (status, sessionIdForEvent, eventAtMs) = when {
+                    activeWalk != null -> Triple("ACTIVE", activeWalk.id, activeWalk.createdAt?.toDate()?.time ?: now)
+                    latestWalk?.status == "ARRIVED" && latestExpectedEndMs > 0L && (now - latestExpectedEndMs) <= 15L * 60L * 1000L ->
+                        Triple("ARRIVED", latestWalk.id, latestExpectedEndMs)
+                    latestWalk?.status == "OVERDUE" && latestExpectedEndMs > 0L && (now - latestExpectedEndMs) <= 90L * 60L * 1000L ->
+                        Triple("OVERDUE", latestWalk.id, latestExpectedEndMs)
+                    else -> Triple("IDLE", "", 0L)
+                }
+
                 val lat = fix?.latitude ?: activeWalk?.currentLat?.takeIf { it != 0.0 } ?: profile.latitude
                 val lng = fix?.longitude ?: activeWalk?.currentLng?.takeIf { it != 0.0 } ?: profile.longitude
                 val label = fix?.addressLabel
                     ?: activeWalk?.currentLocationLabel?.takeIf { it.isNotBlank() }
                     ?: "${profile.barrioName}, ${profile.municipality}"
-                val status = when {
-                    activeWalk != null -> "ACTIVE"
-                    latestWalk?.status == "OVERDUE" -> "OVERDUE"
-                    latestWalk?.status == "ARRIVED" -> "ARRIVED"
-                    else -> "IDLE"
-                }
+
                 repository.publishFamilyLiveLocation(
                     profile = profile,
                     authorizedViewerUids = viewers,
                     latitude = lat,
                     longitude = lng,
                     locationLabel = label,
-                    transportLabel = activeWalk?.transportLabel ?: latestWalk?.transportLabel.orEmpty(),
-                    destinationLabel = activeWalk?.destinationLabel ?: "${profile.barrioName}",
+                    transportLabel = activeWalk?.transportLabel ?: if (status != "IDLE") latestWalk?.transportLabel.orEmpty() else "",
+                    destinationLabel = activeWalk?.destinationLabel ?: if (status != "IDLE") latestWalk?.destinationLabel.orEmpty() else profile.barrioName,
                     walkStatus = status,
+                    walkSessionId = sessionIdForEvent,
+                    walkEventAtMs = eventAtMs,
                     liveLocationActive = activeWalk?.liveLocationActive == true || fix != null
                 )
             }
@@ -343,11 +403,22 @@ class RedActivaViewModel(
         _followCurrentGps.value = enabled
     }
 
-    fun refreshMunicipalBulletins(municipalityOverride: String? = null) {
-        val targetMuni = municipalityOverride ?: activeZoneState.value?.municipality ?: return
+    fun refreshMunicipalBulletins(
+        municipalityOverride: String? = null,
+        latOverride: Double? = null,
+        lngOverride: Double? = null,
+        localityOverride: String? = null
+    ) {
+        val zone = activeZoneState.value
+        val targetMuni = municipalityOverride ?: zone?.municipality ?: return
+        val lat = latOverride ?: zone?.centerLat ?: -34.6037
+        val lng = lngOverride ?: zone?.centerLng ?: -58.3816
+        val locationLabel = localityOverride ?: zone?.barrioName ?: targetMuni
         viewModelScope.launch {
             _isLoadingBulletins.value = true
-            val list = MunicipalBulletinFetcher.fetchBulletinsForMunicipality(targetMuni)
+            val weather = MunicipalBulletinFetcher.fetchWeatherForCoordinates(lat, lng, "$locationLabel, $targetMuni")
+            _municipalWeather.value = weather
+            val list = MunicipalBulletinFetcher.fetchBulletinsForMunicipality(targetMuni, weather)
             _municipalBulletins.value = list
             _isLoadingBulletins.value = false
         }
@@ -651,8 +722,39 @@ class RedActivaViewModel(
             _isBusy.value = true
             val res = repository.deleteReport(reportId)
             _isBusy.value = false
-            res.onSuccess { _actionMessage.value = "Reporte eliminado." }
-                .onFailure { _actionMessage.value = it.localizedMessage ?: "No se pudo eliminar el reporte" }
+            res.onSuccess {
+                if (_selectedReportKey.value?.first == reportId) {
+                    _selectedReportKey.value = null
+                }
+                _actionMessage.value = "Reporte eliminado."
+            }.onFailure { _actionMessage.value = it.localizedMessage ?: "No se pudo eliminar el reporte" }
+        }
+    }
+
+    fun selectReportForComments(report: IncidentReport?) {
+        _selectedReportKey.value = report?.let { it.id to it.barrioId }
+    }
+
+    fun submitReportComment(
+        profile: UserProfile,
+        report: IncidentReport,
+        text: String,
+        photoData: String?
+    ) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            val res = repository.submitReportComment(profile, report, text, photoData)
+            _isBusy.value = false
+            res.onSuccess { _actionMessage.value = "Comentario publicado." }
+                .onFailure { _actionMessage.value = it.localizedMessage ?: "No se pudo publicar el comentario" }
+        }
+    }
+
+    fun deleteReportComment(reportId: String, commentId: String) {
+        viewModelScope.launch {
+            repository.deleteReportComment(reportId, commentId)
+                .onSuccess { _actionMessage.value = "Comentario eliminado." }
+                .onFailure { _actionMessage.value = it.localizedMessage ?: "No se pudo eliminar el comentario" }
         }
     }
 

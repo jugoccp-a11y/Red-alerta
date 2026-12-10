@@ -98,18 +98,20 @@ object AlertMonitorPrefs {
         }
     }
 
-    fun markFamilyOverdueIfNew(context: Context, key: String): Boolean {
+    fun markFamilyEventIfNew(context: Context, key: String): Boolean {
         if (key.isBlank()) return false
         synchronized(lock) {
             val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             val existing = prefs.getStringSet(KEY_SEEN_FAMILY_OVERDUE, emptySet()).orEmpty().toMutableSet()
             if (key in existing) return false
             existing.add(key)
-            val trimmed = if (existing.size > 30) existing.drop(existing.size - 30).toSet() else existing
+            val trimmed = if (existing.size > 40) existing.drop(existing.size - 40).toSet() else existing
             prefs.edit().putStringSet(KEY_SEEN_FAMILY_OVERDUE, trimmed).commit()
             return true
         }
     }
+
+    fun markFamilyOverdueIfNew(context: Context, key: String): Boolean = markFamilyEventIfNew(context, key)
 
     fun clearTarget(context: Context) {
         context.applicationContext

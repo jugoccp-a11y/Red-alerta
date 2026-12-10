@@ -52,6 +52,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -263,7 +264,7 @@ fun FamiliaScreen(
                         ) {
                             Icon(Icons.Filled.CheckCircle, contentDescription = null)
                             Spacer(modifier = Modifier.width(8.dp))
-                            Text("Ya entré a casa · Avisar que llegué bien")
+                            Text("Ya llegué bien ✔ · Avisar Ok a mi Familia")
                         }
                     } else {
                         Text(
@@ -349,40 +350,89 @@ fun FamiliaScreen(
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     Text(
-                        text = "Mis Familiares Enlazados (${acceptedLinks.size})",
+                        text = "Mis Familiares (${acceptedLinks.size})",
                         style = MaterialTheme.typography.titleMedium
                     )
 
                     if (acceptedLinks.isEmpty()) {
                         Text(
-                            text = "Todavía no enlazaste ningún familiar dentro de la app. Compartí tu Código Familiar abajo o ingresá el código de tu familiar.",
+                            text = "Todavía no vinculaste familiares dentro de la app. Compartí tu Código Familiar abajo o ingresá el código de tu familiar.",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     } else {
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
+                        Text(
+                            text = "Quedan guardados siempre en esta lista. Tocá cualquiera para ver dónde está en tiempo real.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             acceptedLinks.forEach { link ->
                                 val relUid = link.relativeUid(profile.userId)
+                                val relName = link.relativeName(profile.userId)
                                 val relLoc = familyLiveLocations.firstOrNull { it.userId == relUid }
                                 val isSelected = relUid == selectedRelativeUid
-                                val isOverdue = relLoc?.walkStatus == "OVERDUE"
-                                val isMoving = relLoc?.walkStatus == "ACTIVE"
-                                FilterChip(
-                                    selected = isSelected,
-                                    onClick = { selectedRelativeUid = relUid },
-                                    label = {
-                                        Text(
-                                            text = buildString {
-                                                append(link.relativeName(profile.userId))
-                                                if (isOverdue) append(" (!)")
-                                                else if (isMoving) append(" · En viaje")
-                                            }
+                                val (pillText, pillColor) = when (relLoc?.walkStatus) {
+                                    "OVERDUE" -> "Tiempo cumplido (!)" to PanicCrimson
+                                    "ACTIVE" -> "En viaje · ${relLoc.transportLabel.ifBlank { "En camino" }}" to SafeEmerald
+                                    "ARRIVED" -> "Llegó bien ✔" to CivicSky
+                                    else -> "Enlazado · Disponible" to MaterialTheme.colorScheme.onSurfaceVariant
+                                }
+                                Surface(
+                                    color = if (isSelected) CivicSky.copy(alpha = 0.14f) else MaterialTheme.colorScheme.surfaceVariant,
+                                    shape = RoundedCornerShape(14.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .border(
+                                            width = if (isSelected) 1.5.dp else 1.dp,
+                                            color = if (isSelected) CivicSky else MaterialTheme.colorScheme.outline,
+                                            shape = RoundedCornerShape(14.dp)
                                         )
+                                        .clickable { selectedRelativeUid = relUid }
+                                        .testTag("family_member_card_$relUid")
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                            Text(
+                                                text = "$relName · ${link.relationLabel}",
+                                                style = MaterialTheme.typography.titleMedium
+                                            )
+                                            Text(
+                                                text = relLoc?.locationLabel?.takeIf { it.isNotBlank() } ?: "Esperando señal GPS",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            Surface(
+                                                color = pillColor.copy(alpha = 0.16f),
+                                                shape = RoundedCornerShape(999.dp)
+                                            ) {
+                                                Text(
+                                                    text = pillText,
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = pillColor,
+                                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                                )
+                                            }
+                                            IconButton(onClick = { onRemoveFamilyLink(link.id) }) {
+                                                Icon(
+                                                    Icons.Filled.Delete,
+                                                    contentDescription = "Quitar familiar",
+                                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    modifier = Modifier.size(18.dp)
+                                                )
+                                            }
+                                        }
                                     }
-                                )
+                                }
                             }
                         }
 
@@ -392,8 +442,8 @@ fun FamiliaScreen(
                             val statusText = when (loc?.walkStatus) {
                                 "ACTIVE" -> "En camino (${loc.transportLabel.ifBlank { "En viaje" }}) hacia ${loc.destinationLabel}"
                                 "OVERDUE" -> "Tiempo cumplido sin confirmar llegada (${loc.transportLabel})"
-                                "ARRIVED" -> "Confirmó que llegó bien a destino"
-                                else -> "Ubicación compartida en tiempo real"
+                                "ARRIVED" -> "Confirmó que llegó bien ✔"
+                                else -> "Ubicación actual guardada en tiempo real"
                             }
                             val statusColor = when (loc?.walkStatus) {
                                 "OVERDUE" -> PanicCrimson
@@ -408,81 +458,73 @@ fun FamiliaScreen(
                                 shape = RoundedCornerShape(14.dp),
                                 modifier = Modifier.fillMaxWidth()
                             ) {
-                                Row(
+                                Column(
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .padding(12.dp),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
+                                    verticalArrangement = Arrangement.spacedBy(3.dp)
                                 ) {
-                                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                                        Row(verticalAlignment = Alignment.CenterVertically) {
-                                            if (loc?.walkStatus == "OVERDUE") {
-                                                Icon(
-                                                    Icons.Filled.Warning,
-                                                    contentDescription = null,
-                                                    tint = PanicCrimson,
-                                                    modifier = Modifier.size(16.dp)
-                                                )
-                                                Spacer(modifier = Modifier.width(5.dp))
-                                            }
-                                            Text(
-                                                text = "$relName (${selectedLink.relationLabel})",
-                                                style = MaterialTheme.typography.titleMedium
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        if (loc?.walkStatus == "OVERDUE") {
+                                            Icon(
+                                                Icons.Filled.Warning,
+                                                contentDescription = null,
+                                                tint = PanicCrimson,
+                                                modifier = Modifier.size(16.dp)
                                             )
+                                            Spacer(modifier = Modifier.width(5.dp))
                                         }
-                                        Text(statusText, style = MaterialTheme.typography.bodyMedium, color = statusColor)
-                                        if (loc != null && loc.locationLabel.isNotBlank()) {
-                                            Text(
-                                                text = "Zona: ${loc.locationLabel} · Act. $updatedText",
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                                            )
-                                        }
+                                        Text(
+                                            text = "Mapa en vivo: $relName",
+                                            style = MaterialTheme.typography.titleMedium
+                                        )
                                     }
-                                    IconButton(onClick = { onRemoveFamilyLink(selectedLink.id) }) {
-                                        Icon(
-                                            Icons.Filled.Delete,
-                                            contentDescription = "Quitar familiar",
-                                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                    Text(statusText, style = MaterialTheme.typography.bodyMedium, color = statusColor)
+                                    if (loc != null && loc.locationLabel.isNotBlank()) {
+                                        Text(
+                                            text = "Zona: ${loc.locationLabel} · Act. $updatedText",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
                                     }
                                 }
                             }
 
                             if (loc != null && loc.hasCoordinates) {
-                                val familyPin = MapPinItem(
-                                    id = "family_${loc.userId}",
-                                    title = "$relName · ${loc.transportLabel.ifBlank { "Familiar" }}",
-                                    subtitle = loc.locationLabel.ifBlank { statusText },
-                                    lat = loc.latitude,
-                                    lng = loc.longitude,
-                                    isAlert = loc.walkStatus == "OVERDUE",
-                                    isOpen = true,
-                                    isWalkLive = loc.walkStatus != "OVERDUE"
-                                )
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(250.dp)
-                                        .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(16.dp))
-                                ) {
-                                    BarrioStreetMap(
-                                        homeLat = loc.latitude,
-                                        homeLng = loc.longitude,
-                                        barrioName = relName,
-                                        trafficLightStatus = if (loc.walkStatus == "OVERDUE") TrafficLightStatus.RED else TrafficLightStatus.GREEN,
-                                        mapPins = listOf(familyPin),
-                                        selectedPin = selectedMapPin,
-                                        onSelectPin = { selectedMapPin = it },
-                                        onOpenAlert = {},
-                                        onOpenExternalMap = { pin ->
-                                            EmergencyActions.openExternalMap(context, pin.lat, pin.lng, pin.title)
-                                        },
-                                        onSaveHomeLocation = { _, _ -> },
-                                        showHomePickerButton = false,
-                                        modifier = Modifier.fillMaxSize()
+                                key(loc.userId) {
+                                    val familyPin = MapPinItem(
+                                        id = "family_${loc.userId}",
+                                        title = "$relName · ${loc.transportLabel.ifBlank { "Familiar" }}",
+                                        subtitle = loc.locationLabel.ifBlank { statusText },
+                                        lat = loc.latitude,
+                                        lng = loc.longitude,
+                                        isAlert = loc.walkStatus == "OVERDUE",
+                                        isOpen = true,
+                                        isWalkLive = loc.walkStatus != "OVERDUE"
                                     )
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(250.dp)
+                                            .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(16.dp))
+                                    ) {
+                                        BarrioStreetMap(
+                                            homeLat = loc.latitude,
+                                            homeLng = loc.longitude,
+                                            barrioName = relName,
+                                            trafficLightStatus = if (loc.walkStatus == "OVERDUE") TrafficLightStatus.RED else TrafficLightStatus.GREEN,
+                                            mapPins = listOf(familyPin),
+                                            selectedPin = selectedMapPin,
+                                            onSelectPin = { selectedMapPin = it },
+                                            onOpenAlert = {},
+                                            onOpenExternalMap = { pin ->
+                                                EmergencyActions.openExternalMap(context, pin.lat, pin.lng, pin.title)
+                                            },
+                                            onSaveHomeLocation = { _, _ -> },
+                                            showHomePickerButton = false,
+                                            modifier = Modifier.fillMaxSize()
+                                        )
+                                    }
                                 }
                                 OutlinedButton(
                                     onClick = {
@@ -496,7 +538,7 @@ fun FamiliaScreen(
                                 }
                             } else {
                                 Text(
-                                    text = "Cuando $relName abra la app o inicie 'Volviendo a Casa', su punto en el mapa aparecerá aquí automáticamente.",
+                                    text = "Cuando $relName abra la app o inicie 'Volviendo a Casa', su ubicación en vivo aparecerá en el mapa aquí.",
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -505,11 +547,25 @@ fun FamiliaScreen(
                     }
 
                     if (outgoingPending.isNotEmpty()) {
-                        Text(
-                            text = "Solicitudes enviadas esperando aceptación: ${outgoingPending.joinToString { it.targetName }}",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = CivicSky
-                        )
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            outgoingPending.forEach { pending ->
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = "Solicitud enviada a ${pending.targetName} (esperando aceptación)",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = CivicSky,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    TextButton(onClick = { onRemoveFamilyLink(pending.id) }) {
+                                        Text("Cancelar", style = MaterialTheme.typography.labelSmall)
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }

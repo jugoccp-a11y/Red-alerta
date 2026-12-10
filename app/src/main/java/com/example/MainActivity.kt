@@ -28,6 +28,7 @@ import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -63,6 +64,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -76,6 +78,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.credentials.CredentialManager
 import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
@@ -94,9 +97,11 @@ import com.example.data.FamilyLiveLocation
 import com.example.data.GeoUtils
 import com.example.data.IncidentReport
 import com.example.data.MunicipalBulletinItem
+import com.example.data.MunicipalWeatherInfo
 import com.example.data.MunicipalityChatMessage
 import com.example.data.PanicAlert
 import com.example.data.RedActivaRepository
+import com.example.data.ReportComment
 import com.example.data.TrafficLightStatus
 import com.example.data.UserProfile
 import com.example.data.WalkSession
@@ -124,8 +129,6 @@ import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.FirebaseFirestore
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 private enum class MainTab {
@@ -309,10 +312,12 @@ private fun AuthenticatedShell(
     val familyLinksState by viewModel.familyLinksState.collectAsStateWithLifecycle()
     val familyLiveLocationsState by viewModel.familyLiveLocationsState.collectAsStateWithLifecycle()
     val municipalBulletins by viewModel.municipalBulletins.collectAsStateWithLifecycle()
+    val municipalWeather by viewModel.municipalWeather.collectAsStateWithLifecycle()
     val isLoadingBulletins by viewModel.isLoadingBulletins.collectAsStateWithLifecycle()
     val walkSessionsState by viewModel.walkSessionsState.collectAsStateWithLifecycle()
     val cameraInquiriesState by viewModel.cameraInquiriesState.collectAsStateWithLifecycle()
     val alertMessagesState by viewModel.alertMessagesState.collectAsStateWithLifecycle()
+    val reportCommentsState by viewModel.reportCommentsState.collectAsStateWithLifecycle()
     val trafficLightStatus by viewModel.trafficLightStatus.collectAsStateWithLifecycle()
     val selectedAlertId by viewModel.selectedAlertId.collectAsStateWithLifecycle()
     val simulacroAlert by viewModel.simulacroAlert.collectAsStateWithLifecycle()
@@ -403,10 +408,12 @@ private fun AuthenticatedShell(
                     familyLinks = (familyLinksState as? UiState.Success)?.data.orEmpty(),
                     familyLiveLocations = (familyLiveLocationsState as? UiState.Success)?.data.orEmpty(),
                     municipalBulletins = municipalBulletins,
+                    municipalWeather = municipalWeather,
                     isLoadingBulletins = isLoadingBulletins,
                     walkSessions = (walkSessionsState as? UiState.Success)?.data.orEmpty(),
                     cameraInquiries = (cameraInquiriesState as? UiState.Success)?.data.orEmpty(),
                     alertMessages = (alertMessagesState as? UiState.Success)?.data.orEmpty(),
+                    reportComments = (reportCommentsState as? UiState.Success)?.data.orEmpty(),
                     selectedAlertId = selectedAlertId,
                     simulacroAlert = simulacroAlert,
                     simulacroMessages = simulacroMessages,
@@ -461,6 +468,9 @@ private fun AuthenticatedShell(
                     onPlayBalancedAlarm = {
                         localAlertPlayer.startSirenAndVibration(scope, durationMillis = 10_000L)
                     },
+                    onPlayArrivalOkChime = {
+                        localAlertPlayer.playArrivalOkChime(scope)
+                    },
                     onStopSiren = { localAlertPlayer.stop() },
                     viewModel = viewModel,
                     onSignOut = {
@@ -492,10 +502,12 @@ private fun RedActivaMainContent(
     familyLinks: List<FamilyLink>,
     familyLiveLocations: List<FamilyLiveLocation>,
     municipalBulletins: List<MunicipalBulletinItem>,
+    municipalWeather: MunicipalWeatherInfo?,
     isLoadingBulletins: Boolean,
     walkSessions: List<WalkSession>,
     cameraInquiries: List<CameraInquiry>,
     alertMessages: List<com.example.data.AlertMessage>,
+    reportComments: List<ReportComment>,
     selectedAlertId: String?,
     simulacroAlert: PanicAlert?,
     simulacroMessages: List<com.example.data.AlertMessage>,
@@ -511,6 +523,7 @@ private fun RedActivaMainContent(
     onCloseAlertScreen: () -> Unit,
     onStartSimulacro: () -> Unit,
     onPlayBalancedAlarm: () -> Unit,
+    onPlayArrivalOkChime: () -> Unit,
     onStopSiren: () -> Unit,
     viewModel: RedActivaViewModel,
     onSignOut: () -> Unit
@@ -523,7 +536,11 @@ private fun RedActivaMainContent(
     var showCreateReportDialog by remember { mutableStateOf(false) }
     var showWalkSetupDialog by remember { mutableStateOf(false) }
     var isLocatingGps by remember { mutableStateOf(false) }
+    var hasLocationPermission by remember {
+        mutableStateOf(LocationAccuracyHelper.hasFineOrCoarsePermission(context))
+    }
     var alertFirstSeenMs by remember { mutableStateOf(emptyMap<String, Long>()) }
+    var lastWalkLocationPushMs by remember { mutableLongStateOf(0L) }
 
     val activeWalkSession = remember(walkSessions) {
         walkSessions.firstOrNull { it.status == "ACTIVE" }
@@ -551,6 +568,7 @@ private fun RedActivaMainContent(
     ) { perms ->
         val granted = perms[Manifest.permission.ACCESS_FINE_LOCATION] == true ||
             perms[Manifest.permission.ACCESS_COARSE_LOCATION] == true
+        hasLocationPermission = granted
         if (granted) {
             fetchLiveGpsNow()
         }
@@ -570,20 +588,23 @@ private fun RedActivaMainContent(
                 notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
             }
         }
-        if (LocationAccuracyHelper.hasFineOrCoarsePermission(context)) {
+        val locOk = LocationAccuracyHelper.hasFineOrCoarsePermission(context)
+        hasLocationPermission = locOk
+        if (locOk) {
             fetchLiveGpsNow()
         }
     }
 
-    // Actualización automática de GPS mientras viaja para actualizar mapa, reportes y municipio
-    LaunchedEffect(followCurrentGps) {
-        if (!followCurrentGps) return@LaunchedEffect
-        while (isActive) {
-            delay(45_000L)
-            if (LocationAccuracyHelper.hasFineOrCoarsePermission(context)) {
-                val fix = LocationAccuracyHelper.fetchBestGpsFix(context, maxWaitMillis = 4_500L)
-                if (fix != null) viewModel.updateLiveGpsFix(fix)
-            }
+    // Flujo continuo en tiempo real (cada ~5s / 25m) para actualizar mapa, barrio y notificación del servicio sin demoras
+    val shouldStreamGps = followCurrentGps || activeWalkSession?.liveLocationActive == true
+    LaunchedEffect(shouldStreamGps, hasLocationPermission) {
+        if (!shouldStreamGps || !hasLocationPermission) return@LaunchedEffect
+        LocationAccuracyHelper.observeLiveLocationUpdates(
+            context = context,
+            intervalMillis = 5_000L,
+            minDistanceMeters = 25f
+        ).collect { fix ->
+            viewModel.updateLiveGpsFix(fix)
         }
     }
 
@@ -637,20 +658,54 @@ private fun RedActivaMainContent(
         }
     }
 
-    // Seguimiento GPS en tiempo real mientras esté activo "Volviendo a Casa"
-    LaunchedEffect(activeWalkSession?.id, activeWalkSession?.liveLocationActive) {
-        val session = activeWalkSession ?: return@LaunchedEffect
-        if (session.status != "ACTIVE" || !session.liveLocationActive) return@LaunchedEffect
-        while (isActive) {
-            if (LocationAccuracyHelper.hasFineOrCoarsePermission(context)) {
-                val fix = LocationAccuracyHelper.fetchBestGpsFix(context, maxWaitMillis = 4_500L)
-                if (fix != null) {
-                    viewModel.updateLiveGpsFix(fix)
-                    val label = fix.addressLabel ?: "GPS ${String.format("%.4f", fix.latitude)}, ${String.format("%.4f", fix.longitude)}"
-                    viewModel.updateWalkLiveLocation(session.id, fix.latitude, fix.longitude, label, true)
+    // Eventos de familiares en primer plano (cada viaje independiente; sin repetir al aceptar vínculo)
+    LaunchedEffect(familyLiveLocations, profile.userId) {
+        val now = System.currentTimeMillis()
+        familyLiveLocations.forEach { loc ->
+            if (loc.userId == profile.userId) return@forEach
+            val sessionKey = loc.walkSessionId.takeIf { it.isNotBlank() } ?: return@forEach
+            val eventTimeMs = if (loc.walkEventAtMs > 0L) loc.walkEventAtMs else (loc.updatedAt?.toDate()?.time ?: 0L)
+            if (eventTimeMs <= 0L) return@forEach
+            val ageMs = (now - eventTimeMs).coerceAtLeast(0L)
+            when (loc.walkStatus) {
+                "OVERDUE" -> if (ageMs <= 90L * 60L * 1000L) {
+                    val key = "${loc.userId}_${sessionKey}_OVERDUE"
+                    if (AlertMonitorPrefs.markFamilyEventIfNew(context, key)) {
+                        AlertNotificationHelper.showFamilyStatusNotification(
+                            context = context,
+                            memberId = loc.userId,
+                            title = "\u2757 ${loc.displayName} no confirmó llegada",
+                            message = "Se cumplió el tiempo de 'Volviendo a Casa' (${loc.transportLabel}). Última zona: ${loc.locationLabel.ifBlank { loc.destinationLabel }}."
+                        )
+                        onPlayBalancedAlarm()
+                    }
+                }
+                "ARRIVED" -> if (ageMs <= 20L * 60L * 1000L) {
+                    val key = "${loc.userId}_${sessionKey}_ARRIVED"
+                    if (AlertMonitorPrefs.markFamilyEventIfNew(context, key)) {
+                        AlertNotificationHelper.showFamilyArrivalOkNotification(
+                            context = context,
+                            memberId = loc.userId,
+                            displayName = loc.displayName,
+                            destinationLabel = loc.destinationLabel
+                        )
+                        onPlayArrivalOkChime()
+                    }
                 }
             }
-            delay(15_000L)
+        }
+    }
+
+    // Publicar cada actualización GPS en vivo mientras esté activo "Volviendo a Casa"
+    LaunchedEffect(activeWalkSession?.id, activeWalkSession?.liveLocationActive, liveGpsFix) {
+        val session = activeWalkSession ?: return@LaunchedEffect
+        val fix = liveGpsFix ?: return@LaunchedEffect
+        if (session.status != "ACTIVE" || !session.liveLocationActive) return@LaunchedEffect
+        val now = System.currentTimeMillis()
+        if ((now - lastWalkLocationPushMs) >= 8_000L) {
+            lastWalkLocationPushMs = now
+            val label = fix.addressLabel ?: "GPS ${String.format("%.4f", fix.latitude)}, ${String.format("%.4f", fix.longitude)}"
+            viewModel.updateWalkLiveLocation(session.id, fix.latitude, fix.longitude, label, true)
         }
     }
 
@@ -731,6 +786,7 @@ private fun RedActivaMainContent(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .windowInsetsPadding(WindowInsets.statusBars)
                         .padding(horizontal = 14.dp, vertical = 10.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
@@ -761,11 +817,16 @@ private fun RedActivaMainContent(
                                 text = stringResource(R.string.app_name),
                                 style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
                             )
+                            val topZoneLabel = if (activeZone.barrioName.equals(activeZone.municipality, ignoreCase = true)) {
+                                activeZone.municipality
+                            } else {
+                                "${activeZone.barrioName}, ${activeZone.municipality}"
+                            }
                             Text(
                                 text = if (activeZone.awayFromHome) {
-                                    "En vivo: ${activeZone.barrioName}, ${activeZone.municipality}"
+                                    "En vivo: $topZoneLabel"
                                 } else {
-                                    "${activeZone.barrioName}, ${activeZone.municipality}"
+                                    topZoneLabel
                                 },
                                 style = MaterialTheme.typography.labelSmall,
                                 color = if (activeZone.awayFromHome) SafeEmerald else CivicSky
@@ -823,7 +884,7 @@ private fun RedActivaMainContent(
                                         contentDescription = null
                                     )
                                 },
-                                label = { Text(stringResource(R.string.nav_radar), maxLines = 1) },
+                                label = { Text(stringResource(R.string.nav_radar), fontSize = 11.sp, softWrap = false, maxLines = 1) },
                                 modifier = Modifier.testTag("nav_radar")
                             )
                             NavigationBarItem(
@@ -845,7 +906,7 @@ private fun RedActivaMainContent(
                                         )
                                     }
                                 },
-                                label = { Text(stringResource(R.string.nav_family), maxLines = 1) },
+                                label = { Text(stringResource(R.string.nav_family), fontSize = 11.sp, softWrap = false, maxLines = 1) },
                                 modifier = Modifier.testTag("nav_family")
                             )
                             NavigationBarItem(
@@ -857,7 +918,7 @@ private fun RedActivaMainContent(
                                         contentDescription = null
                                     )
                                 },
-                                label = { Text(stringResource(R.string.nav_chat), maxLines = 1) },
+                                label = { Text(stringResource(R.string.nav_chat), fontSize = 11.sp, softWrap = false, maxLines = 1) },
                                 modifier = Modifier.testTag("nav_chat")
                             )
                             NavigationBarItem(
@@ -869,7 +930,7 @@ private fun RedActivaMainContent(
                                         contentDescription = null
                                     )
                                 },
-                                label = { Text(stringResource(R.string.nav_municipality), maxLines = 1) },
+                                label = { Text(stringResource(R.string.nav_municipality), fontSize = 11.sp, softWrap = false, maxLines = 1) },
                                 modifier = Modifier.testTag("nav_municipality")
                             )
                             NavigationBarItem(
@@ -881,7 +942,7 @@ private fun RedActivaMainContent(
                                         contentDescription = null
                                     )
                                 },
-                                label = { Text(stringResource(R.string.nav_feed), maxLines = 1) },
+                                label = { Text(stringResource(R.string.nav_feed), fontSize = 11.sp, softWrap = false, maxLines = 1) },
                                 modifier = Modifier.testTag("nav_feed")
                             )
                         }
@@ -993,7 +1054,10 @@ private fun RedActivaMainContent(
                             showCreateReportDialog = true
                         },
                         onStartLocalSimulacro = onStartSimulacro,
-                        onMarkWalkArrived = { id -> viewModel.markArrivedSafe(id) },
+                        onMarkWalkArrived = { id ->
+                            onPlayArrivalOkChime()
+                            viewModel.markArrivedSafe(id)
+                        },
                         onGoToFamilyTab = { activeTab = MainTab.FAMILY }
                     )
 
@@ -1043,7 +1107,10 @@ private fun RedActivaMainContent(
                                 )
                             }
                         },
-                        onMarkWalkArrived = { id -> viewModel.markArrivedSafe(id) },
+                        onMarkWalkArrived = { id ->
+                            onPlayArrivalOkChime()
+                            viewModel.markArrivedSafe(id)
+                        },
                         onRequestFamilyLink = { code, relation ->
                             viewModel.requestFamilyLink(profile, code, relation)
                         },
@@ -1087,16 +1154,26 @@ private fun RedActivaMainContent(
                     MainTab.MUNICIPALITY -> MunicipioScreen(
                         profile = profile,
                         activeZone = activeZone,
+                        weather = municipalWeather,
                         bulletins = municipalBulletins,
                         isLoadingBulletins = isLoadingBulletins,
-                        onRefreshBulletins = { viewModel.refreshMunicipalBulletins(activeZone.municipality) }
+                        onRefreshBulletins = {
+                            viewModel.refreshMunicipalBulletins(
+                                municipalityOverride = activeZone.municipality,
+                                latOverride = activeZone.centerLat,
+                                lngOverride = activeZone.centerLng,
+                                localityOverride = activeZone.barrioName
+                            )
+                        }
                     )
 
                     MainTab.REPORTS -> ReportsFeedScreen(
                         profile = profile,
                         activeZone = activeZone,
                         reports = reports,
+                        reportComments = reportComments,
                         showCreateDialog = showCreateReportDialog,
+                        isBusy = isBusy,
                         onOpenCreateDialog = { showCreateReportDialog = true },
                         onDismissCreateDialog = { showCreateReportDialog = false },
                         onSubmitReport = { category, locLabel, desc, lat, lng, photo ->
@@ -1115,7 +1192,14 @@ private fun RedActivaMainContent(
                         },
                         onConfirmReport = { reportId -> viewModel.confirmReport(reportId) },
                         onResolveReport = { reportId -> viewModel.resolveReport(reportId) },
-                        onDeleteReport = { reportId -> viewModel.deleteReport(reportId) }
+                        onDeleteReport = { reportId -> viewModel.deleteReport(reportId) },
+                        onSelectReportForDetail = { report -> viewModel.selectReportForComments(report) },
+                        onSubmitComment = { report, text, photo ->
+                            viewModel.submitReportComment(profile, report, text, photo)
+                        },
+                        onDeleteComment = { reportId, commentId ->
+                            viewModel.deleteReportComment(reportId, commentId)
+                        }
                     )
                 }
             }

@@ -293,11 +293,18 @@ fun MapRadarScreen(
                         }
                     }
                 }
+                val isSameZoneAsMuni = activeZone.barrioName.equals(activeZone.municipality, ignoreCase = true) ||
+                    activeZone.barrioName.contains(activeZone.municipality, ignoreCase = true)
+                val zoneDisplayLabel = if (isSameZoneAsMuni) {
+                    activeZone.barrioName
+                } else {
+                    "${activeZone.barrioName} (${activeZone.municipality})"
+                }
                 Text(
                     text = if (activeZone.awayFromHome) {
-                        "GPS en vivo en ${activeZone.barrioName} (${activeZone.municipality}) · Radio 550m"
+                        "GPS en vivo en $zoneDisplayLabel · Radio 550m"
                     } else {
-                        "${activeZone.barrioName} (${activeZone.municipality}) · ${trafficLightStatus.subtitle}"
+                        "$zoneDisplayLabel · ${trafficLightStatus.subtitle}"
                     },
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -307,25 +314,12 @@ fun MapRadarScreen(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
+                    val muniPrefix = if (isSameZoneAsMuni) "Total partido" else "Partido de ${activeZone.municipality}"
                     Text(
-                        text = "${activeZone.municipality}: $muniRegisteredTotal vec. · $muniActiveAlertsCount alert. · $muniOpenReportsCount rep. (24h)",
+                        text = "$muniPrefix: $muniRegisteredTotal vec. · $muniActiveAlertsCount alert. · $muniOpenReportsCount rep. (24h)",
                         style = MaterialTheme.typography.labelSmall,
                         color = CivicSky,
                         modifier = Modifier.weight(1f)
-                    )
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilterChip(
-                        selected = followCurrentGps,
-                        onClick = { onToggleFollowGps(true) },
-                        leadingIcon = { Icon(Icons.Filled.MyLocation, contentDescription = null, modifier = Modifier.size(15.dp)) },
-                        label = { Text("Seguir donde estoy", style = MaterialTheme.typography.labelSmall) }
-                    )
-                    FilterChip(
-                        selected = !followCurrentGps,
-                        onClick = { onToggleFollowGps(false) },
-                        leadingIcon = { Icon(Icons.Filled.Home, contentDescription = null, modifier = Modifier.size(15.dp)) },
-                        label = { Text("Mi casa fija", style = MaterialTheme.typography.labelSmall) }
                     )
                 }
             }
@@ -526,8 +520,13 @@ fun MapRadarScreen(
                         style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
                         color = Color.White
                     )
+                    val panicZoneLabel = if (activeZone.barrioName.equals(activeZone.municipality, ignoreCase = true)) {
+                        activeZone.municipality
+                    } else {
+                        "${activeZone.barrioName} (${activeZone.municipality})"
+                    }
                     Text(
-                        text = "Notifica en ${activeZone.barrioName} (${activeZone.municipality}) · ${selectedEmergencyType.label}",
+                        text = "Notifica en $panicZoneLabel · ${selectedEmergencyType.label}",
                         style = MaterialTheme.typography.bodyMedium,
                         color = Color.White.copy(alpha = 0.9f)
                     )
@@ -587,22 +586,41 @@ fun MapRadarScreen(
                 modifier = Modifier.padding(10.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
+                val gpsPlaceLabel = if (activeZone.barrioName.equals(activeZone.municipality, ignoreCase = true)) {
+                    activeZone.municipality
+                } else {
+                    "${activeZone.barrioName}, ${activeZone.municipality}"
+                }
                 val gpsStatusLine = when {
                     isLocatingGps -> "Buscando señal GPS actual..."
                     activeZone.awayFromHome ->
-                        "Siguiendo tu ubicación en ${activeZone.barrioName}, ${activeZone.municipality} (±${(liveGpsAccuracyMeters ?: 0f).toInt()}m)."
+                        "Siguiendo tu ubicación en $gpsPlaceLabel (±${(liveGpsAccuracyMeters ?: 0f).toInt()}m)."
                     gpsDriftMeters != null && gpsDriftMeters > 35.0 ->
                         "Punto verde = tu GPS real (±${(liveGpsAccuracyMeters ?: 0f).toInt()}m), a ${GeoUtils.formatDistanceAndBlocks(gpsDriftMeters)} de tu casa guardada."
                     liveGpsLat != null ->
                         "Anillo alineado con tu ubicación real (±${(liveGpsAccuracyMeters ?: 0f).toInt()}m)."
                     else ->
-                        "Tocá 'Mi GPS real' para actualizar el mapa adonde estés."
+                        "Tocá 'Actualizar GPS' para centrar el mapa donde estés."
                 }
                 Text(
                     text = gpsStatusLine,
                     style = MaterialTheme.typography.labelSmall,
                     color = if (!activeZone.awayFromHome && gpsDriftMeters != null && gpsDriftMeters > 35.0) CautionAmber else MaterialTheme.colorScheme.onSurfaceVariant
                 )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(
+                        selected = followCurrentGps,
+                        onClick = { onToggleFollowGps(true) },
+                        leadingIcon = { Icon(Icons.Filled.MyLocation, contentDescription = null, modifier = Modifier.size(15.dp)) },
+                        label = { Text("Seguir donde estoy", style = MaterialTheme.typography.labelSmall) }
+                    )
+                    FilterChip(
+                        selected = !followCurrentGps,
+                        onClick = { onToggleFollowGps(false) },
+                        leadingIcon = { Icon(Icons.Filled.Home, contentDescription = null, modifier = Modifier.size(15.dp)) },
+                        label = { Text("Mi casa fija", style = MaterialTheme.typography.labelSmall) }
+                    )
+                }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -733,7 +751,7 @@ fun MapRadarScreen(
                     ) {
                         Icon(Icons.Filled.CheckCircle, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(modifier = Modifier.width(4.dp))
-                        Text("Llegué")
+                        Text("Llegué ✔")
                     }
                 } else {
                     TextButton(

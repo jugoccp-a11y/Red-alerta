@@ -569,6 +569,8 @@ test("Family codes, mutual links, and authorized-only live locations enforce str
       transportLabel: "Tren Sarmiento",
       destinationLabel: "Casa Mitre 1420",
       walkStatus: "ACTIVE",
+      walkSessionId: "walk_session_abc123",
+      walkEventAtMs: Date.now() - 1000,
       liveLocationActive: true,
       authorizedViewerUids: [ALICE_UID],
       updatedAt: now,
@@ -612,5 +614,74 @@ test("Municipality-scoped chat allows active municipality neighbors and author d
 
   await assertSucceeds(
     aliceDb.collection("municipality_chats").doc(muniId).collection("chat_messages").doc("m1").delete()
+  );
+});
+
+test("Report comments allow neighbor replies with optional photo and author-only delete", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const now = new Date(Date.now() - 1500);
+
+  await assertSucceeds(
+    aliceDb.collection("reports").doc("rep_comment_test").set({
+      userId: ALICE_UID,
+      authorName: "Juan Pérez",
+      barrioId: BARRIO_ID,
+      barrioName: "La Reja",
+      municipality: "Moreno",
+      category: "HAZARD",
+      locationLabel: "Belgrano y Ruta 7",
+      description: "Cable caído sobre la vereda.",
+      latitude: -34.636,
+      longitude: -58.826,
+      confirmCount: 1,
+      confirmedByUids: [ALICE_UID],
+      status: "OPEN",
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  await assertSucceeds(
+    bobDb
+      .collection("reports")
+      .doc("rep_comment_test")
+      .collection("comments")
+      .doc("c1")
+      .set({
+        userId: BOB_UID,
+        authorName: "María Pérez",
+        barrioId: BARRIO_ID,
+        text: "Siguen sin arreglarlo, ya pasé recién con precaución.",
+        photoData: "ZmFrZV9waG90b19iYXNlNjQ=",
+        createdAt: new Date(Date.now() - 500),
+      })
+  );
+
+  await assertSucceeds(
+    aliceDb
+      .collection("reports")
+      .doc("rep_comment_test")
+      .collection("comments")
+      .where("barrioId", "==", BARRIO_ID)
+      .get()
+  );
+
+  // Alice cannot delete Bob's comment; Bob can delete his own
+  await assertFails(
+    aliceDb
+      .collection("reports")
+      .doc("rep_comment_test")
+      .collection("comments")
+      .doc("c1")
+      .delete()
+  );
+  await assertSucceeds(
+    bobDb
+      .collection("reports")
+      .doc("rep_comment_test")
+      .collection("comments")
+      .doc("c1")
+      .delete()
   );
 });

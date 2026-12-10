@@ -16,7 +16,11 @@ import com.google.android.gms.location.LocationResult
 import com.google.android.gms.location.LocationServices
 import com.google.android.gms.location.Priority
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
@@ -122,6 +126,88 @@ object LocationAccuracyHelper {
             municipalityHint = details?.municipalityHint,
             localityHint = details?.localityHint
         )
+    }
+
+    /**
+     * Flujo continuo de ubicacion GPS cada ~5s / 25m para que el mapa y el municipio activo
+     * se actualicen al instante mientras el usuario viaja, sin esperar 45 segundos ni bloquear con geocoding en cada tick.
+     */
+    @SuppressLint("MissingPermission")
+    fun observeLiveLocationUpdates(
+        context: Context,
+        intervalMillis: Long = 5_000L,
+        minDistanceMeters: Float = 25f
+    ): kotlinx.coroutines.flow.Flow<GpsFixResult> = kotlinx.coroutines.flow.callbackFlow {
+        val appContext = context.applicationContext
+        if (!hasFineOrCoarsePermission(appContext)) {
+            close()
+            return@callbackFlow
+        }
+        val client = LocationServices.getFusedLocationProviderClient(appContext)
+        var lastGeocodedLat = Double.NaN
+        var lastGeocodedLng = Double.NaN
+        var lastGeocodedAtMs = 0L
+        var cachedDetails: ReverseGeoDetails? = null
+
+        suspend fun emitLocation(loc: Location) {
+            val now = System.currentTimeMillis()
+            val movedMeters = if (!lastGeocodedLat.isNaN()) {
+                val results = FloatArray(1)
+                Location.distanceBetween(lastGeocodedLat, lastGeocodedLng, loc.latitude, loc.longitude, results)
+                results[0]
+            } else Float.MAX_VALUE
+
+            if (cachedDetails == null || movedMeters >= 110f || (now - lastGeocodedAtMs) >= 40_000L) {
+                val freshDetails = reverseGeocodeDetails(appContext, loc.latitude, loc.longitude)
+                if (freshDetails != null) {
+                    cachedDetails = freshDetails
+                    lastGeocodedLat = loc.latitude
+                    lastGeocodedLng = loc.longitude
+                    lastGeocodedAtMs = now
+                }
+            }
+
+            trySend(
+                GpsFixResult(
+                    latitude = loc.latitude,
+                    longitude = loc.longitude,
+                    accuracyMeters = loc.accuracy,
+                    addressLabel = cachedDetails?.streetLabel,
+                    municipalityHint = cachedDetails?.municipalityHint,
+                    localityHint = cachedDetails?.localityHint
+                )
+            )
+        }
+
+        val scope = this
+        val request = LocationRequest.Builder(Priority.PRIORITY_HIGH_ACCURACY, intervalMillis)
+            .setGranularity(Granularity.GRANULARITY_PERMISSION_LEVEL)
+            .setMinUpdateIntervalMillis(3_000L)
+            .setMinUpdateDistanceMeters(minDistanceMeters)
+            .build()
+
+        val callback = object : LocationCallback() {
+            override fun onLocationResult(result: LocationResult) {
+                val loc = result.lastLocation ?: return
+                scope.launch(Dispatchers.IO) {
+                    emitLocation(loc)
+                }
+            }
+        }
+
+        runCatching {
+            val cached = client.lastLocation.await()
+            if (cached != null && (System.currentTimeMillis() - cached.time) < 120_000L) {
+                scope.launch(Dispatchers.IO) { emitLocation(cached) }
+            }
+        }
+
+        client.requestLocationUpdates(request, callback, Looper.getMainLooper())
+            .addOnFailureListener { close(it) }
+
+        awaitClose {
+            client.removeLocationUpdates(callback)
+        }
     }
 
     suspend fun reverseGeocodeAddress(context: Context, lat: Double, lng: Double): String? =
