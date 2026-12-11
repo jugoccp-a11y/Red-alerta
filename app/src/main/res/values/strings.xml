@@ -1,7 +1,7 @@
 <resources>
     <string name="app_name">Red Activa</string>
     <string name="auth_title">Red Activa</string>
-    <string name="auth_subtitle">Alarma vecinal y mapa semáforo en tiempo real para barrios de Buenos Aires</string>
+    <string name="auth_subtitle">Alarma vecinal y mapa semáforo en tiempo real para barrios de toda Argentina</string>
     <string name="auth_cta_google">Continuar con Google</string>
     <string name="auth_privacy_note">Tu domicilio exacto se resguarda y solo se comparte con vecinos de tu barrio ante una alerta de pánico real.</string>
     <string name="nav_radar">Mapa</string>

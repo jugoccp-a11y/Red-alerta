@@ -1,11 +1,16 @@
 package com.example.ui.screens
 
+import android.Manifest
+import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.net.Uri
 import android.util.Base64
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
+import java.io.File
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -19,10 +24,13 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -33,7 +41,9 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Comment
 import androidx.compose.material.icons.automirrored.filled.Send
@@ -45,6 +55,8 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.FlashOff
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.LocationOn
+import androidx.compose.material.icons.filled.PhotoCamera
+import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.ReportProblem
 import androidx.compose.material.icons.filled.ThumbUp
 import androidx.compose.material.icons.filled.Visibility
@@ -54,6 +66,8 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.HorizontalDivider
@@ -78,7 +92,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -523,6 +536,9 @@ private fun ReportDetailCommentsDialog(
     val context = LocalContext.current
     var commentText by remember { mutableStateOf("") }
     var commentPhotoBase64 by remember { mutableStateOf<String?>(null) }
+    var showPhotoSourceMenu by remember { mutableStateOf(false) }
+    var pendingCameraUri by remember { mutableStateOf<Uri?>(null) }
+    var pendingCameraFile by remember { mutableStateOf<File?>(null) }
 
     val commentPhotoPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
@@ -530,6 +546,32 @@ private fun ReportDetailCommentsDialog(
         if (uri != null) {
             commentPhotoBase64 = EmergencyActions.compressPickedImageToBase64(context, uri)
         }
+    }
+
+    val takePictureLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.TakePicture()
+    ) { success ->
+        val file = pendingCameraFile
+        if (success && file != null) {
+            commentPhotoBase64 = EmergencyActions.compressCameraFileToBase64(file)
+        } else {
+            runCatching { file?.delete() }
+        }
+        pendingCameraFile = null
+        pendingCameraUri = null
+    }
+
+    fun launchCameraCapture() {
+        val target = EmergencyActions.createCameraPhotoTarget(context) ?: return
+        pendingCameraUri = target.first
+        pendingCameraFile = target.second
+        takePictureLauncher.launch(target.first)
+    }
+
+    val cameraPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) launchCameraCapture()
     }
 
     val reportBitmap = remember(report.photoData) {
@@ -542,11 +584,6 @@ private fun ReportDetailCommentsDialog(
         } else null
     }
 
-    val density = LocalDensity.current
-    val safeTopInset = with(density) {
-        WindowInsets.statusBars.union(WindowInsets.displayCutout).getTop(this).toDp()
-    }.coerceAtLeast(28.dp)
-
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false)
@@ -556,13 +593,15 @@ private fun ReportDetailCommentsDialog(
                 .fillMaxSize()
                 .background(NightCanvas)
                 .windowInsetsPadding(WindowInsets.navigationBars)
+                .imePadding()
         ) {
             Column(modifier = Modifier.fillMaxSize()) {
                 // Header del reporte
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(top = safeTopInset + 4.dp, start = 16.dp, end = 16.dp, bottom = 12.dp),
+                        .windowInsetsPadding(WindowInsets.statusBars.union(WindowInsets.displayCutout))
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -577,7 +616,7 @@ private fun ReportDetailCommentsDialog(
                             style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold)
                         )
                     }
-                    IconButton(onClick = onDismiss) {
+                    IconButton(onClick = onDismiss, modifier = Modifier.size(48.dp)) {
                         Icon(Icons.Filled.Close, contentDescription = "Cerrar detalle")
                     }
                 }
@@ -741,19 +780,50 @@ private fun ReportDetailCommentsDialog(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        IconButton(
-                            onClick = {
-                                commentPhotoPicker.launch(
-                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                        Box {
+                            IconButton(
+                                onClick = { showPhotoSourceMenu = true },
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .testTag("comment_attach_photo_button")
+                            ) {
+                                Icon(
+                                    Icons.Filled.AddPhotoAlternate,
+                                    contentDescription = "Adjuntar foto de galería o cámara",
+                                    tint = if (commentPhotoBase64 != null) SafeEmerald else CivicSky
                                 )
-                            },
-                            modifier = Modifier.testTag("comment_attach_photo_button")
-                        ) {
-                            Icon(
-                                Icons.Filled.AddPhotoAlternate,
-                                contentDescription = "Adjuntar foto al comentario",
-                                tint = if (commentPhotoBase64 != null) SafeEmerald else CivicSky
-                            )
+                            }
+                            DropdownMenu(
+                                expanded = showPhotoSourceMenu,
+                                onDismissRequest = { showPhotoSourceMenu = false }
+                            ) {
+                                DropdownMenuItem(
+                                    text = { Text("Elegir de Galería") },
+                                    leadingIcon = { Icon(Icons.Filled.PhotoLibrary, contentDescription = null, tint = CivicSky) },
+                                    onClick = {
+                                        showPhotoSourceMenu = false
+                                        commentPhotoPicker.launch(
+                                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                        )
+                                    }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Sacar foto con Cámara") },
+                                    leadingIcon = { Icon(Icons.Filled.PhotoCamera, contentDescription = null, tint = SafeEmerald) },
+                                    onClick = {
+                                        showPhotoSourceMenu = false
+                                        val granted = ContextCompat.checkSelfPermission(
+                                            context,
+                                            Manifest.permission.CAMERA
+                                        ) == PackageManager.PERMISSION_GRANTED
+                                        if (granted) {
+                                            launchCameraCapture()
+                                        } else {
+                                            cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+                                        }
+                                    }
+                                )
+                            }
                         }
                         OutlinedTextField(
                             value = commentText,
@@ -807,6 +877,8 @@ private fun CreateReportDialog(
     var photoBase64 by remember { mutableStateOf<String?>(null) }
     var validationError by remember { mutableStateOf<String?>(null) }
     var isLocating by remember { mutableStateOf(false) }
+    var pendingCameraUri by remember { mutableStateOf<Uri?>(null) }
+    var pendingCameraFile by remember { mutableStateOf<File?>(null) }
 
     val photoPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
@@ -816,11 +888,51 @@ private fun CreateReportDialog(
         }
     }
 
+    val takePictureLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.TakePicture()
+    ) { success ->
+        val file = pendingCameraFile
+        if (success && file != null) {
+            photoBase64 = EmergencyActions.compressCameraFileToBase64(file)
+        } else {
+            runCatching { file?.delete() }
+        }
+        pendingCameraFile = null
+        pendingCameraUri = null
+    }
+
+    fun launchCameraCapture() {
+        val target = EmergencyActions.createCameraPhotoTarget(context) ?: return
+        pendingCameraUri = target.first
+        pendingCameraFile = target.second
+        takePictureLauncher.launch(target.first)
+    }
+
+    val cameraPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) launchCameraCapture()
+    }
+
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Nuevo reporte en ${activeZone.barrioName}") },
+        title = {
+            Column {
+                Text("Nuevo reporte en ${activeZone.barrioName}")
+                Text(
+                    text = "Zona actual: ${activeZone.municipality}",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = CivicSky
+                )
+            }
+        },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(
+                modifier = Modifier
+                    .heightIn(max = 440.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp)
@@ -847,17 +959,64 @@ private fun CreateReportDialog(
                     maxLines = 3,
                     modifier = Modifier.fillMaxWidth().testTag("report_description_input")
                 )
-                OutlinedButton(
-                    onClick = {
-                        photoPickerLauncher.launch(
-                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                        )
-                    },
-                    modifier = Modifier.fillMaxWidth().height(48.dp)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Icon(Icons.Filled.AddPhotoAlternate, contentDescription = null)
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(if (photoBase64 != null) "Foto adjuntada ✓" else "Adjuntar foto (opcional)")
+                    OutlinedButton(
+                        onClick = {
+                            photoPickerLauncher.launch(
+                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                            )
+                        },
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .defaultMinSize(minHeight = 48.dp)
+                            .testTag("report_gallery_button")
+                    ) {
+                        Icon(Icons.Filled.PhotoLibrary, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Galería", maxLines = 1, softWrap = false)
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            val granted = ContextCompat.checkSelfPermission(
+                                context,
+                                Manifest.permission.CAMERA
+                            ) == PackageManager.PERMISSION_GRANTED
+                            if (granted) {
+                                launchCameraCapture()
+                            } else {
+                                cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+                            }
+                        },
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .defaultMinSize(minHeight = 48.dp)
+                            .testTag("report_camera_button")
+                    ) {
+                        Icon(Icons.Filled.PhotoCamera, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Cámara", maxLines = 1, softWrap = false)
+                    }
+                }
+                if (photoBase64 != null) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Foto adjuntada ✓",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = SafeEmerald
+                        )
+                        TextButton(onClick = { photoBase64 = null }) {
+                            Text("Quitar")
+                        }
+                    }
                 }
                 if (validationError != null) {
                     Text(

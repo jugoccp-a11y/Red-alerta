@@ -463,11 +463,12 @@ private fun MunicipalityEmergencyContactCard(
             Spacer(modifier = Modifier.width(8.dp))
             OutlinedButton(
                 onClick = onCall,
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
                 modifier = Modifier.height(48.dp)
             ) {
                 Icon(Icons.Filled.Call, contentDescription = "Llamar a ${contact.title}", modifier = Modifier.size(18.dp))
                 Spacer(modifier = Modifier.width(6.dp))
-                Text("Llamar")
+                Text("Llamar", maxLines = 1, softWrap = false)
             }
         }
     }

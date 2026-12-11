@@ -461,8 +461,12 @@ class RedActivaViewModel(
                 }
 
                 val isTargetedSharing = links.any { it.isAccepted && it.isSharingLiveBy(profile.userId) }
-                val viewers = links.filter {
-                    it.isAccepted && (it.isSharingLiveBy(profile.userId) || status != "IDLE")
+                val targetedWalkRelUid = activeWalk?.targetRelativeUid.orEmpty()
+                val viewers = links.filter { link ->
+                    if (!link.isAccepted) return@filter false
+                    val relUid = link.relativeUid(profile.userId)
+                    val matchesWalkTarget = status != "IDLE" && (targetedWalkRelUid.isBlank() || targetedWalkRelUid == relUid)
+                    link.isSharingLiveBy(profile.userId) || matchesWalkTarget
                 }.map { it.relativeUid(profile.userId) }
 
                 val lat = fix?.latitude ?: activeWalk?.currentLat?.takeIf { it != 0.0 } ?: profile.latitude
@@ -792,6 +796,11 @@ class RedActivaViewModel(
     ) {
         viewModelScope.launch {
             repository.sendFamilyQuickMessage(link, profile, text, isArrivedSafe)
+                .onSuccess {
+                    if (isArrivedSafe) {
+                        closeMatchingWalkSessions(link.relativeUid(profile.userId))
+                    }
+                }
                 .onFailure { _actionMessage.value = it.localizedMessage ?: "No se pudo enviar el aviso" }
         }
     }
@@ -804,12 +813,23 @@ class RedActivaViewModel(
         viewModelScope.launch {
             repository.acknowledgeFamilyArrivalOkAndCloseChat(link, profile)
                 .onSuccess {
+                    closeMatchingWalkSessions(link.relativeUid(profile.userId))
                     if (_selectedQuickChatLinkId.value == link.id) {
                         _selectedQuickChatLinkId.value = null
                     }
                     onClosed()
                 }
                 .onFailure { _actionMessage.value = it.localizedMessage ?: "No se pudo cerrar el chat rápido" }
+        }
+    }
+
+    private suspend fun closeMatchingWalkSessions(relativeUid: String) {
+        val sessions = (walkSessionsState.value as? UiState.Success)?.data.orEmpty()
+        sessions.filter {
+            (it.status == "ACTIVE" || it.status == "OVERDUE") &&
+                (it.targetRelativeUid.isBlank() || it.targetRelativeUid == relativeUid)
+        }.forEach { session ->
+            repository.updateWalkSessionStatus(session.id, "ARRIVED")
         }
     }
 
@@ -954,7 +974,8 @@ class RedActivaViewModel(
         currentLocationLabel: String = "",
         currentLat: Double? = null,
         currentLng: Double? = null,
-        liveLocationActive: Boolean = true
+        liveLocationActive: Boolean = true,
+        targetRelativeUid: String = ""
     ) {
         viewModelScope.launch {
             repository.startWalkSession(
@@ -966,9 +987,10 @@ class RedActivaViewModel(
                 currentLocationLabel = currentLocationLabel,
                 currentLat = currentLat,
                 currentLng = currentLng,
-                liveLocationActive = liveLocationActive
+                liveLocationActive = liveLocationActive,
+                targetRelativeUid = targetRelativeUid
             )
-                .onSuccess { _actionMessage.value = "Modo 'Volviendo a Casa' iniciado ($durationMinutes min)." }
+                .onSuccess { _actionMessage.value = "Regreso Seguro iniciado para $notifyTargetName ($durationMinutes min)." }
                 .onFailure { _actionMessage.value = it.localizedMessage ?: "No se pudo iniciar el seguimiento" }
         }
     }

@@ -32,7 +32,7 @@ object MunicipalBulletinFetcher {
             "&longitude=$longitude" +
             "&current=temperature_2m,apparent_temperature,relative_humidity_2m,precipitation,rain,weather_code,wind_speed_10m" +
             "&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max" +
-            "&timezone=America%2FArgentina%2FBuenos_Aires" +
+            "&timezone=auto" +
             "&forecast_days=1"
 
         val connection = (URL(url).openConnection() as HttpURLConnection).apply {
@@ -115,7 +115,7 @@ object MunicipalBulletinFetcher {
             } else {
                 "\"Municipio de $municipality\""
             }
-            val query = "($domainClause) (tormenta OR alerta OR corte OR siniestro OR accidente OR obras OR emergencia OR defensa civil) Buenos Aires"
+            val query = "($domainClause) (tormenta OR alerta OR corte OR siniestro OR accidente OR obras OR emergencia OR defensa civil) Argentina"
             val encoded = URLEncoder.encode(query, "UTF-8")
             val rssUrl = "https://news.google.com/rss/search?q=$encoded&hl=es-419&gl=AR&ceid=AR:es-419"
 
@@ -261,7 +261,7 @@ object MunicipalBulletinFetcher {
     }
 
     private fun buildOfficialFallbackLinks(municipality: String, portalUrl: String?): List<MunicipalBulletinItem> {
-        val muniPortal = portalUrl ?: "https://www.argentina.gob.ar/buenosaires"
+        val muniPortal = portalUrl ?: "https://www.argentina.gob.ar/pais/provincias"
         return listOf(
             MunicipalBulletinItem(
                 id = "portal_oficial_$municipality",
@@ -281,7 +281,7 @@ object MunicipalBulletinFetcher {
             ),
             MunicipalBulletinItem(
                 id = "vialidad_oficial_$municipality",
-                title = "Estado de tránsito, obras y accesos en el AMBA y rutas provinciales",
+                title = "Estado de tránsito, obras y rutas nacionales y provinciales en Argentina",
                 source = "Vialidad / Tránsito",
                 publishedLabel = "Consulta rápida",
                 url = "https://www.argentina.gob.ar/transporte/vialidad-nacional",

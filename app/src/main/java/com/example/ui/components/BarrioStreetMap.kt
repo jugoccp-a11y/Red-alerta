@@ -618,7 +618,7 @@ fun BarrioStreetMap(
                 text = if (isPickingHome) {
                     "Deslizá hasta tu casa o esquina y guardá"
                 } else {
-                    "Bs. As. · $barrioName · Anillo 5 cuadras (550m)"
+                    "Argentina · $barrioName · Anillo 5 cuadras (550m)"
                 },
                 style = MaterialTheme.typography.labelSmall,
                 color = if (isPickingHome) NightCanvas else Color.White,
@@ -778,7 +778,7 @@ fun BarrioStreetMap(
                         ) {
                             Icon(
                                 imageVector = if (isFullscreen) Icons.Filled.CloseFullscreen else Icons.Filled.OpenInFull,
-                                contentDescription = if (isFullscreen) "Salir de pantalla completa" else "Ampliar mapa de Buenos Aires",
+                                contentDescription = if (isFullscreen) "Salir de pantalla completa" else "Ampliar mapa",
                                 tint = Color.White
                             )
                         }

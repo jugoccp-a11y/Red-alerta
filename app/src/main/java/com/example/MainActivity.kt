@@ -7,6 +7,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
+import android.view.KeyEvent
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
@@ -15,17 +16,22 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.displayCutout
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -33,7 +39,9 @@ import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ListAlt
@@ -51,11 +59,12 @@ import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationRail
+import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -74,12 +83,15 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
@@ -147,6 +159,7 @@ private enum class MainTab {
 class MainActivity : ComponentActivity() {
     private var pendingNotificationAlertId by mutableStateOf<String?>(null)
     private var pendingOpenFamilyTab by mutableStateOf(false)
+    private var activeStopSirenAction: (() -> Unit)? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -161,6 +174,8 @@ class MainActivity : ComponentActivity() {
                 AppContent(
                     pendingNotificationAlertId = pendingNotificationAlertId,
                     pendingOpenFamilyTab = pendingOpenFamilyTab,
+                    onRegisterStopSiren = { callback -> activeStopSirenAction = callback },
+                    onSilenceAllSirens = { silenceAllActiveSirens() },
                     onConsumeNotificationAlertId = { pendingNotificationAlertId = null },
                     onConsumeOpenFamilyTab = { pendingOpenFamilyTab = false }
                 )
@@ -175,10 +190,37 @@ class MainActivity : ComponentActivity() {
         consumeIntentExtras(intent)
     }
 
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (event.action == KeyEvent.ACTION_DOWN &&
+            (event.keyCode == KeyEvent.KEYCODE_VOLUME_UP || event.keyCode == KeyEvent.KEYCODE_VOLUME_DOWN)
+        ) {
+            silenceAllActiveSirens()
+        }
+        return super.dispatchKeyEvent(event)
+    }
+
+    private fun silenceAllActiveSirens() {
+        activeStopSirenAction?.invoke()
+        if (AlertMonitorPrefs.isEnabled(this)) {
+            runCatching {
+                startService(
+                    Intent(this, RedActivaAlertMonitorService::class.java).apply {
+                        action = RedActivaAlertMonitorService.ACTION_STOP_SIREN
+                    }
+                )
+            }
+        }
+    }
+
     private fun consumeIntentExtras(intent: Intent?) {
-        pendingNotificationAlertId = intent?.getStringExtra(AlertNotificationHelper.EXTRA_ALERT_ID)
+        val alertId = intent?.getStringExtra(AlertNotificationHelper.EXTRA_ALERT_ID)
+        pendingNotificationAlertId = alertId
+        if (!alertId.isNullOrBlank()) {
+            silenceAllActiveSirens()
+        }
         if (intent?.getBooleanExtra(AlertNotificationHelper.EXTRA_OPEN_FAMILY_TAB, false) == true) {
             pendingOpenFamilyTab = true
+            silenceAllActiveSirens()
         }
     }
 
@@ -204,6 +246,8 @@ class MainActivity : ComponentActivity() {
 fun AppContent(
     pendingNotificationAlertId: String? = null,
     pendingOpenFamilyTab: Boolean = false,
+    onRegisterStopSiren: ((() -> Unit)?) -> Unit = {},
+    onSilenceAllSirens: () -> Unit = {},
     onConsumeNotificationAlertId: () -> Unit = {},
     onConsumeOpenFamilyTab: () -> Unit = {}
 ) {
@@ -259,6 +303,8 @@ fun AppContent(
                 defaultDisplayName = displayName,
                 pendingNotificationAlertId = pendingNotificationAlertId,
                 pendingOpenFamilyTab = pendingOpenFamilyTab,
+                onRegisterStopSiren = onRegisterStopSiren,
+                onSilenceAllSirens = onSilenceAllSirens,
                 onConsumeNotificationAlertId = onConsumeNotificationAlertId,
                 onConsumeOpenFamilyTab = onConsumeOpenFamilyTab,
                 onSignOut = {
@@ -279,6 +325,8 @@ private fun AuthenticatedShell(
     defaultDisplayName: String,
     pendingNotificationAlertId: String?,
     pendingOpenFamilyTab: Boolean,
+    onRegisterStopSiren: ((() -> Unit)?) -> Unit,
+    onSilenceAllSirens: () -> Unit,
     onConsumeNotificationAlertId: () -> Unit,
     onConsumeOpenFamilyTab: () -> Unit,
     onSignOut: () -> Unit
@@ -289,7 +337,11 @@ private fun AuthenticatedShell(
 
     DisposableEffect(Unit) {
         AlertNotificationHelper.ensureChannel(context)
-        onDispose { localAlertPlayer.stop() }
+        onRegisterStopSiren { localAlertPlayer.stop() }
+        onDispose {
+            onRegisterStopSiren(null)
+            localAlertPlayer.stop()
+        }
     }
 
     val viewModel: RedActivaViewModel = viewModel(
@@ -438,12 +490,15 @@ private fun AuthenticatedShell(
                     onConsumeNotificationAlertId = onConsumeNotificationAlertId,
                     onConsumeOpenFamilyTab = onConsumeOpenFamilyTab,
                     onOpenAlert = { alert ->
+                        onSilenceAllSirens()
+                        localAlertPlayer.stop()
                         viewModel.selectAlert(alert.id)
                         if (!alert.silentMode) {
                             localAlertPlayer.triggerShortHaptic()
                         }
                     },
                     onCloseAlertScreen = {
+                        onSilenceAllSirens()
                         localAlertPlayer.stop()
                         viewModel.selectAlert(null)
                         viewModel.stopSimulacro()
@@ -483,7 +538,10 @@ private fun AuthenticatedShell(
                     onPlayArrivalOkChime = {
                         localAlertPlayer.playArrivalOkChime(scope)
                     },
-                    onStopSiren = { localAlertPlayer.stop() },
+                    onStopSiren = {
+                        onSilenceAllSirens()
+                        localAlertPlayer.stop()
+                    },
                     viewModel = viewModel,
                     onSignOut = {
                         scope.launch {
@@ -777,6 +835,7 @@ private fun RedActivaMainContent(
     LaunchedEffect(pendingNotificationAlertId) {
         val id = pendingNotificationAlertId
         if (!id.isNullOrBlank()) {
+            onStopSiren()
             showAccountScreen = false
             viewModel.selectAlert(id)
             onConsumeNotificationAlertId()
@@ -839,242 +898,248 @@ private fun RedActivaMainContent(
         BackHandler { showAccountScreen = false }
     }
 
-    val density = LocalDensity.current
-    val safeTopInsetDp = with(density) {
-        WindowInsets.statusBars.union(WindowInsets.displayCutout).getTop(this).toDp()
-    }.coerceAtLeast(32.dp)
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val isWideOrLandscape = maxWidth >= 600.dp
 
-    Scaffold(
-        snackbarHost = { SnackbarHost(snackbarHostState) },
-        contentWindowInsets = WindowInsets(0, 0, 0, 0),
-        topBar = {
-            Surface(
-                color = MaterialTheme.colorScheme.surface,
-                tonalElevation = 2.dp,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(top = safeTopInsetDp, start = 14.dp, end = 14.dp, bottom = 10.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+        Scaffold(
+            snackbarHost = { SnackbarHost(snackbarHostState) },
+            contentWindowInsets = WindowInsets(0, 0, 0, 0),
+            topBar = {
+                Surface(
+                    color = MaterialTheme.colorScheme.surface,
+                    tonalElevation = 2.dp,
+                    modifier = Modifier.fillMaxWidth()
                 ) {
-                    if (showAccountScreen) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            IconButton(
-                                onClick = { showAccountScreen = false },
-                                modifier = Modifier.size(44.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                                    contentDescription = "Volver"
-                                )
-                            }
-                            Column {
-                                Text("Mi Red y Perfil", style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold))
-                                Text(
-                                    text = "${profile.barrioName} (${profile.municipality})",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = CivicSky
-                                )
-                            }
-                        }
-                    } else {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = stringResource(R.string.app_name),
-                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
-                            )
-                            val topZoneLabel = if (activeZone.barrioName.equals(activeZone.municipality, ignoreCase = true)) {
-                                activeZone.municipality
-                            } else {
-                                "${activeZone.barrioName}, ${activeZone.municipality}"
-                            }
-                            Text(
-                                text = if (activeZone.awayFromHome) {
-                                    "En vivo: $topZoneLabel"
-                                } else {
-                                    topZoneLabel
-                                },
-                                style = MaterialTheme.typography.labelSmall,
-                                color = if (activeZone.awayFromHome) SafeEmerald else CivicSky
-                            )
-                        }
-                        Surface(
-                            color = MaterialTheme.colorScheme.surfaceVariant,
-                            shape = RoundedCornerShape(999.dp),
-                            modifier = Modifier
-                                .border(1.dp, CivicSky.copy(alpha = 0.45f), RoundedCornerShape(999.dp))
-                                .clickable { showAccountScreen = true }
-                                .testTag("open_account_button")
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Filled.AccountCircle,
-                                    contentDescription = "Abrir Mi Red y perfil",
-                                    tint = CivicSky,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text(
-                                    text = stringResource(R.string.nav_account),
-                                    style = MaterialTheme.typography.labelMedium
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-        },
-        bottomBar = {
-            Surface(
-                color = MaterialTheme.colorScheme.surface,
-                tonalElevation = 3.dp
-            ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .windowInsetsPadding(WindowInsets.navigationBars)
-                ) {
-                    if (!showAccountScreen) {
-                        NavigationBar(
-                            windowInsets = WindowInsets(0, 0, 0, 0)
-                        ) {
-                            NavigationBarItem(
-                                selected = activeTab == MainTab.RADAR,
-                                onClick = { activeTab = MainTab.RADAR },
-                                icon = {
-                                    Icon(
-                                        if (activeTab == MainTab.RADAR) Icons.Filled.Map else Icons.Outlined.Map,
-                                        contentDescription = null
-                                    )
-                                },
-                                label = {
-                                    Text(
-                                        text = stringResource(R.string.nav_radar),
-                                        fontSize = 9.5.sp,
-                                        letterSpacing = (-0.25).sp,
-                                        softWrap = false,
-                                        maxLines = 1
-                                    )
-                                },
-                                modifier = Modifier.testTag("nav_radar")
-                            )
-                            NavigationBarItem(
-                                selected = activeTab == MainTab.FAMILY,
-                                onClick = { activeTab = MainTab.FAMILY },
-                                icon = {
-                                    BadgedBox(
-                                        badge = {
-                                            if (familyBadgeCount > 0) {
-                                                Badge(containerColor = PanicCrimson) {
-                                                    Text("$familyBadgeCount")
-                                                }
-                                            }
-                                        }
-                                    ) {
-                                        Icon(
-                                            if (activeTab == MainTab.FAMILY) Icons.Filled.FamilyRestroom else Icons.Outlined.FamilyRestroom,
-                                            contentDescription = null
-                                        )
-                                    }
-                                },
-                                label = {
-                                    Text(
-                                        text = stringResource(R.string.nav_family),
-                                        fontSize = 9.5.sp,
-                                        letterSpacing = (-0.25).sp,
-                                        softWrap = false,
-                                        maxLines = 1
-                                    )
-                                },
-                                modifier = Modifier.testTag("nav_family")
-                            )
-                            NavigationBarItem(
-                                selected = activeTab == MainTab.CHAT,
-                                onClick = { activeTab = MainTab.CHAT },
-                                icon = {
-                                    Icon(
-                                        if (activeTab == MainTab.CHAT) Icons.Filled.ChatBubble else Icons.Outlined.ChatBubbleOutline,
-                                        contentDescription = null
-                                    )
-                                },
-                                label = {
-                                    Text(
-                                        text = stringResource(R.string.nav_chat),
-                                        fontSize = 9.5.sp,
-                                        letterSpacing = (-0.25).sp,
-                                        softWrap = false,
-                                        maxLines = 1
-                                    )
-                                },
-                                modifier = Modifier.testTag("nav_chat")
-                            )
-                            NavigationBarItem(
-                                selected = activeTab == MainTab.MUNICIPALITY,
-                                onClick = { activeTab = MainTab.MUNICIPALITY },
-                                icon = {
-                                    Icon(
-                                        if (activeTab == MainTab.MUNICIPALITY) Icons.Filled.AccountBalance else Icons.Outlined.AccountBalance,
-                                        contentDescription = null
-                                    )
-                                },
-                                label = {
-                                    Text(
-                                        text = stringResource(R.string.nav_municipality),
-                                        fontSize = 9.5.sp,
-                                        letterSpacing = (-0.25).sp,
-                                        softWrap = false,
-                                        maxLines = 1
-                                    )
-                                },
-                                modifier = Modifier.testTag("nav_municipality")
-                            )
-                            NavigationBarItem(
-                                selected = activeTab == MainTab.REPORTS,
-                                onClick = { activeTab = MainTab.REPORTS },
-                                icon = {
-                                    Icon(
-                                        if (activeTab == MainTab.REPORTS) Icons.AutoMirrored.Filled.ListAlt else Icons.AutoMirrored.Outlined.ListAlt,
-                                        contentDescription = null
-                                    )
-                                },
-                                label = {
-                                    Text(
-                                        text = stringResource(R.string.nav_feed),
-                                        fontSize = 9.5.sp,
-                                        letterSpacing = (-0.25).sp,
-                                        softWrap = false,
-                                        maxLines = 1
-                                    )
-                                },
-                                modifier = Modifier.testTag("nav_feed")
-                            )
-                        }
-                    }
-                    Text(
-                        text = stringResource(R.string.footer_rights),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        textAlign = TextAlign.Center,
+                    Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 4.dp)
-                            .testTag("footer_rights")
-                    )
+                            .windowInsetsPadding(WindowInsets.statusBars.union(WindowInsets.displayCutout))
+                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        if (showAccountScreen) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                IconButton(
+                                    onClick = { showAccountScreen = false },
+                                    modifier = Modifier.size(48.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                        contentDescription = "Volver"
+                                    )
+                                }
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "Mi Red y Perfil",
+                                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = "${profile.barrioName} (${profile.municipality})",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = CivicSky,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        } else {
+                            Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                                Text(
+                                    text = stringResource(R.string.app_name),
+                                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                val topZoneLabel = if (activeZone.barrioName.equals(activeZone.municipality, ignoreCase = true)) {
+                                    activeZone.municipality
+                                } else {
+                                    "${activeZone.barrioName}, ${activeZone.municipality}"
+                                }
+                                Text(
+                                    text = if (activeZone.awayFromHome) {
+                                        "En vivo: $topZoneLabel"
+                                    } else {
+                                        topZoneLabel
+                                    },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (activeZone.awayFromHome) SafeEmerald else CivicSky,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            Surface(
+                                color = MaterialTheme.colorScheme.surfaceVariant,
+                                shape = RoundedCornerShape(999.dp),
+                                modifier = Modifier
+                                    .defaultMinSize(minHeight = 40.dp)
+                                    .border(1.dp, CivicSky.copy(alpha = 0.45f), RoundedCornerShape(999.dp))
+                                    .clickable { showAccountScreen = true }
+                                    .testTag("open_account_button")
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.AccountCircle,
+                                        contentDescription = "Abrir Mi Red y perfil",
+                                        tint = CivicSky,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(
+                                        text = stringResource(R.string.nav_account),
+                                        style = MaterialTheme.typography.labelMedium,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            bottomBar = {
+                Surface(
+                    color = MaterialTheme.colorScheme.surface,
+                    tonalElevation = 3.dp
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .windowInsetsPadding(WindowInsets.navigationBars)
+                    ) {
+                        if (!showAccountScreen && !isWideOrLandscape) {
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.4f))
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 4.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                ResponsiveBottomNavItem(
+                                    label = stringResource(R.string.nav_radar),
+                                    selected = activeTab == MainTab.RADAR,
+                                    icon = if (activeTab == MainTab.RADAR) Icons.Filled.Map else Icons.Outlined.Map,
+                                    badgeCount = 0,
+                                    tag = "nav_radar",
+                                    onClick = { activeTab = MainTab.RADAR },
+                                    modifier = Modifier.weight(1f)
+                                )
+                                ResponsiveBottomNavItem(
+                                    label = stringResource(R.string.nav_family),
+                                    selected = activeTab == MainTab.FAMILY,
+                                    icon = if (activeTab == MainTab.FAMILY) Icons.Filled.FamilyRestroom else Icons.Outlined.FamilyRestroom,
+                                    badgeCount = familyBadgeCount,
+                                    tag = "nav_family",
+                                    onClick = { activeTab = MainTab.FAMILY },
+                                    modifier = Modifier.weight(1f)
+                                )
+                                ResponsiveBottomNavItem(
+                                    label = stringResource(R.string.nav_chat),
+                                    selected = activeTab == MainTab.CHAT,
+                                    icon = if (activeTab == MainTab.CHAT) Icons.Filled.ChatBubble else Icons.Outlined.ChatBubbleOutline,
+                                    badgeCount = 0,
+                                    tag = "nav_chat",
+                                    onClick = { activeTab = MainTab.CHAT },
+                                    modifier = Modifier.weight(1f)
+                                )
+                                ResponsiveBottomNavItem(
+                                    label = stringResource(R.string.nav_municipality),
+                                    selected = activeTab == MainTab.MUNICIPALITY,
+                                    icon = if (activeTab == MainTab.MUNICIPALITY) Icons.Filled.AccountBalance else Icons.Outlined.AccountBalance,
+                                    badgeCount = 0,
+                                    tag = "nav_municipality",
+                                    onClick = { activeTab = MainTab.MUNICIPALITY },
+                                    modifier = Modifier.weight(1f)
+                                )
+                                ResponsiveBottomNavItem(
+                                    label = stringResource(R.string.nav_feed),
+                                    selected = activeTab == MainTab.REPORTS,
+                                    icon = if (activeTab == MainTab.REPORTS) Icons.AutoMirrored.Filled.ListAlt else Icons.AutoMirrored.Outlined.ListAlt,
+                                    badgeCount = 0,
+                                    tag = "nav_feed",
+                                    onClick = { activeTab = MainTab.REPORTS },
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                        }
+                        Text(
+                            text = stringResource(R.string.footer_rights),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 4.dp)
+                                .testTag("footer_rights")
+                        )
+                    }
                 }
             }
-        }
-    ) { innerPadding ->
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding)
-        ) {
+        ) { innerPadding ->
+            Row(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding)
+            ) {
+                if (isWideOrLandscape && !showAccountScreen) {
+                    NavigationRail(
+                        containerColor = MaterialTheme.colorScheme.surface,
+                        windowInsets = WindowInsets(0, 0, 0, 0),
+                        modifier = Modifier
+                            .fillMaxHeight()
+                            .verticalScroll(rememberScrollState())
+                            .padding(vertical = 4.dp)
+                    ) {
+                        NavigationRailItem(
+                            selected = activeTab == MainTab.RADAR,
+                            onClick = { activeTab = MainTab.RADAR },
+                            icon = { Icon(if (activeTab == MainTab.RADAR) Icons.Filled.Map else Icons.Outlined.Map, contentDescription = null) },
+                            label = { Text(stringResource(R.string.nav_radar), maxLines = 1, softWrap = false) },
+                            modifier = Modifier.testTag("nav_radar")
+                        )
+                        NavigationRailItem(
+                            selected = activeTab == MainTab.FAMILY,
+                            onClick = { activeTab = MainTab.FAMILY },
+                            icon = {
+                                BadgedBox(badge = { if (familyBadgeCount > 0) Badge(containerColor = PanicCrimson) { Text("$familyBadgeCount") } }) {
+                                    Icon(if (activeTab == MainTab.FAMILY) Icons.Filled.FamilyRestroom else Icons.Outlined.FamilyRestroom, contentDescription = null)
+                                }
+                            },
+                            label = { Text(stringResource(R.string.nav_family), maxLines = 1, softWrap = false) },
+                            modifier = Modifier.testTag("nav_family")
+                        )
+                        NavigationRailItem(
+                            selected = activeTab == MainTab.CHAT,
+                            onClick = { activeTab = MainTab.CHAT },
+                            icon = { Icon(if (activeTab == MainTab.CHAT) Icons.Filled.ChatBubble else Icons.Outlined.ChatBubbleOutline, contentDescription = null) },
+                            label = { Text(stringResource(R.string.nav_chat), maxLines = 1, softWrap = false) },
+                            modifier = Modifier.testTag("nav_chat")
+                        )
+                        NavigationRailItem(
+                            selected = activeTab == MainTab.MUNICIPALITY,
+                            onClick = { activeTab = MainTab.MUNICIPALITY },
+                            icon = { Icon(if (activeTab == MainTab.MUNICIPALITY) Icons.Filled.AccountBalance else Icons.Outlined.AccountBalance, contentDescription = null) },
+                            label = { Text(stringResource(R.string.nav_municipality), maxLines = 1, softWrap = false) },
+                            modifier = Modifier.testTag("nav_municipality")
+                        )
+                        NavigationRailItem(
+                            selected = activeTab == MainTab.REPORTS,
+                            onClick = { activeTab = MainTab.REPORTS },
+                            icon = { Icon(if (activeTab == MainTab.REPORTS) Icons.AutoMirrored.Filled.ListAlt else Icons.AutoMirrored.Outlined.ListAlt, contentDescription = null) },
+                            label = { Text(stringResource(R.string.nav_feed), maxLines = 1, softWrap = false) },
+                            modifier = Modifier.testTag("nav_feed")
+                        )
+                    }
+                }
+                Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
             if (showAccountScreen) {
                 AccountNetworkScreen(
                     profile = profile,
@@ -1187,7 +1252,7 @@ private fun RedActivaMainContent(
                             isBusy = isBusy,
                             onOpenWalkSetup = { showWalkSetupDialog = true },
                             onDismissWalkSetup = { showWalkSetupDialog = false },
-                            onStartWalkSession = { dest, mins, notifyName, transportType, transportLine, locLabel, lat, lng, liveActive ->
+                            onStartWalkSession = { dest, mins, notifyName, transportType, transportLine, locLabel, lat, lng, liveActive, targetRelUid ->
                                 val initLat = lat ?: liveGpsFix?.latitude
                                 val initLng = lng ?: liveGpsFix?.longitude
                                 val initLabel = locLabel.ifBlank { liveGpsFix?.addressLabel.orEmpty() }
@@ -1200,7 +1265,8 @@ private fun RedActivaMainContent(
                                     currentLocationLabel = initLabel,
                                     currentLat = initLat,
                                     currentLng = initLng,
-                                    liveLocationActive = liveActive
+                                    liveLocationActive = liveActive,
+                                    targetRelativeUid = targetRelUid
                                 )
                             },
                             onRefreshWalkLocation = { session ->
@@ -1334,5 +1400,65 @@ private fun RedActivaMainContent(
                 }
             }
         }
+        }
+    }
+    }
+}
+
+@Composable
+private fun ResponsiveBottomNavItem(
+    label: String,
+    selected: Boolean,
+    icon: ImageVector,
+    badgeCount: Int,
+    tag: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val activeBg = if (selected) CivicSky.copy(alpha = 0.18f) else Color.Transparent
+    val tint = if (selected) CivicSky else MaterialTheme.colorScheme.onSurfaceVariant
+    Column(
+        modifier = modifier
+            .defaultMinSize(minHeight = 48.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .clickable(onClick = onClick)
+            .padding(vertical = 3.dp, horizontal = 2.dp)
+            .testTag(tag),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
+    ) {
+        Box(
+            modifier = Modifier
+                .clip(RoundedCornerShape(999.dp))
+                .background(activeBg)
+                .padding(horizontal = 14.dp, vertical = 4.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            if (badgeCount > 0) {
+                BadgedBox(
+                    badge = {
+                        Badge(containerColor = PanicCrimson) {
+                            Text("$badgeCount")
+                        }
+                    }
+                ) {
+                    Icon(imageVector = icon, contentDescription = label, tint = tint, modifier = Modifier.size(21.dp))
+                }
+            } else {
+                Icon(imageVector = icon, contentDescription = label, tint = tint, modifier = Modifier.size(21.dp))
+            }
+        }
+        Spacer(modifier = Modifier.height(2.dp))
+        Text(
+            text = label,
+            fontSize = 10.5.sp,
+            lineHeight = 13.sp,
+            letterSpacing = (-0.2).sp,
+            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+            color = tint,
+            maxLines = 1,
+            softWrap = false,
+            textAlign = TextAlign.Center
+        )
     }
 }

@@ -8,10 +8,13 @@ import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -98,6 +101,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun MapRadarScreen(
     profile: UserProfile,
@@ -310,7 +314,7 @@ fun MapRadarScreen(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    val muniPrefix = if (isSameZoneAsMuni) "Total partido" else "Partido de ${activeZone.municipality}"
+                    val muniPrefix = if (isSameZoneAsMuni) "Total zona" else "Zona ${activeZone.municipality}"
                     Text(
                         text = "$muniPrefix: $liveMuniCount activos · $muniActiveAlertsCount alert. · $muniOpenReportsCount rep. (24h)",
                         style = MaterialTheme.typography.labelSmall,
@@ -365,9 +369,10 @@ fun MapRadarScreen(
         }
 
         // 2. BOTÓN DE PÁNICO POR ENCIMA DEL MAPA (100% Gratuito para todo vecino)
-        Row(
+        FlowRow(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp)
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             EmergencyType.entries.forEach { type ->
                 val icon = when (type) {
@@ -378,9 +383,8 @@ fun MapRadarScreen(
                 FilterChip(
                     selected = selectedEmergencyType == type,
                     onClick = { selectedEmergencyType = type },
-                    label = { Text(type.shortLabel, style = MaterialTheme.typography.labelLarge) },
-                    leadingIcon = { Icon(icon, contentDescription = null, modifier = Modifier.size(16.dp)) },
-                    modifier = Modifier.weight(1f)
+                    label = { Text(type.shortLabel, style = MaterialTheme.typography.labelMedium, maxLines = 1, softWrap = false) },
+                    leadingIcon = { Icon(icon, contentDescription = null, modifier = Modifier.size(16.dp)) }
                 )
             }
         }
@@ -603,18 +607,21 @@ fun MapRadarScreen(
                     style = MaterialTheme.typography.labelSmall,
                     color = if (!activeZone.awayFromHome && gpsDriftMeters != null && gpsDriftMeters > 35.0) CautionAmber else MaterialTheme.colorScheme.onSurfaceVariant
                 )
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
                     FilterChip(
                         selected = followCurrentGps,
                         onClick = { onToggleFollowGps(true) },
                         leadingIcon = { Icon(Icons.Filled.MyLocation, contentDescription = null, modifier = Modifier.size(15.dp)) },
-                        label = { Text("Seguir donde estoy", style = MaterialTheme.typography.labelSmall) }
+                        label = { Text("Seguir donde estoy", style = MaterialTheme.typography.labelSmall, maxLines = 1, softWrap = false) }
                     )
                     FilterChip(
                         selected = !followCurrentGps,
                         onClick = { onToggleFollowGps(false) },
                         leadingIcon = { Icon(Icons.Filled.Home, contentDescription = null, modifier = Modifier.size(15.dp)) },
-                        label = { Text("Mi casa fija", style = MaterialTheme.typography.labelSmall) }
+                        label = { Text("Mi casa fija", style = MaterialTheme.typography.labelSmall, maxLines = 1, softWrap = false) }
                     )
                 }
                 Row(

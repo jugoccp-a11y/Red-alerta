@@ -16,6 +16,7 @@ import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
 import android.util.Base64
+import androidx.core.content.FileProvider
 import com.example.data.WalkSession
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -24,7 +25,10 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.io.ByteArrayOutputStream
+import java.io.File
+import java.io.FileOutputStream
 import kotlin.math.PI
+import kotlin.math.cos
 import kotlin.math.max
 import kotlin.math.sin
 
@@ -141,9 +145,35 @@ object EmergencyActions {
         return runCatching {
             val input = context.contentResolver.openInputStream(uri) ?: return null
             val original = input.use { BitmapFactory.decodeStream(it) } ?: return null
-            val maxDim = 480f
+            encodeBitmapToBase64(original)
+        }.getOrNull()
+    }
+
+    fun createCameraPhotoTarget(context: Context): Pair<Uri, File>? {
+        return runCatching {
+            val dir = File(context.cacheDir, "camera_photos").apply { mkdirs() }
+            val file = File(dir, "capture_${System.currentTimeMillis()}.jpg")
+            val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+            uri to file
+        }.getOrNull()
+    }
+
+    fun compressCameraFileToBase64(file: File): String? {
+        return runCatching {
+            val original = BitmapFactory.decodeFile(file.absolutePath) ?: return null
+            encodeBitmapToBase64(original)
+        }.also {
+            runCatching { file.delete() }
+        }.getOrNull()
+    }
+
+    fun saveFamilyAvatar(context: Context, linkId: String, uri: Uri): Boolean {
+        return runCatching {
+            val input = context.contentResolver.openInputStream(uri) ?: return false
+            val original = input.use { BitmapFactory.decodeStream(it) } ?: return false
+            val maxDim = 256f
             val scale = maxDim / max(original.width, original.height).toFloat()
-            val targetBitmap = if (scale < 1f) {
+            val scaled = if (scale < 1f) {
                 Bitmap.createScaledBitmap(
                     original,
                     (original.width * scale).toInt().coerceAtLeast(1),
@@ -153,12 +183,52 @@ object EmergencyActions {
             } else {
                 original
             }
-            val out = ByteArrayOutputStream()
-            targetBitmap.compress(Bitmap.CompressFormat.JPEG, 60, out)
-            val bytes = out.toByteArray()
-            if (bytes.size > 120_000) return null
-            Base64.encodeToString(bytes, Base64.NO_WRAP)
+            val dir = File(context.filesDir, "family_avatars").apply { mkdirs() }
+            val safeName = linkId.replace("[^a-zA-Z0-9_\\-]".toRegex(), "_")
+            val file = File(dir, "$safeName.jpg")
+            FileOutputStream(file).use { fos ->
+                scaled.compress(Bitmap.CompressFormat.JPEG, 82, fos)
+            }
+            true
+        }.getOrDefault(false)
+    }
+
+    fun deleteFamilyAvatar(context: Context, linkId: String) {
+        runCatching {
+            val dir = File(context.filesDir, "family_avatars")
+            val safeName = linkId.replace("[^a-zA-Z0-9_\\-]".toRegex(), "_")
+            File(dir, "$safeName.jpg").delete()
+        }
+    }
+
+    fun loadFamilyAvatarBitmap(context: Context, linkId: String): Bitmap? {
+        return runCatching {
+            val dir = File(context.filesDir, "family_avatars")
+            val safeName = linkId.replace("[^a-zA-Z0-9_\\-]".toRegex(), "_")
+            val file = File(dir, "$safeName.jpg")
+            if (!file.exists()) return null
+            BitmapFactory.decodeFile(file.absolutePath)
         }.getOrNull()
+    }
+
+    private fun encodeBitmapToBase64(original: Bitmap): String? {
+        val maxDim = 480f
+        val scale = maxDim / max(original.width, original.height).toFloat()
+        val targetBitmap = if (scale < 1f) {
+            Bitmap.createScaledBitmap(
+                original,
+                (original.width * scale).toInt().coerceAtLeast(1),
+                (original.height * scale).toInt().coerceAtLeast(1),
+                true
+            )
+        } else {
+            original
+        }
+        val out = ByteArrayOutputStream()
+        targetBitmap.compress(Bitmap.CompressFormat.JPEG, 60, out)
+        val bytes = out.toByteArray()
+        if (bytes.size > 120_000) return null
+        return Base64.encodeToString(bytes, Base64.NO_WRAP)
     }
 }
 
@@ -199,7 +269,7 @@ class LocalAlertPlayer(private val context: Context) {
 
             if (track != null && track.state == AudioTrack.STATE_INITIALIZED) {
                 activeTrack = track
-                runCatching { track.setVolume(AudioTrack.getMaxVolume()) }
+                runCatching { track.setVolume(0.86f) }
                 val start = System.currentTimeMillis()
                 while (isActive && System.currentTimeMillis() - start < durationMillis) {
                     runCatching {
@@ -208,7 +278,7 @@ class LocalAlertPlayer(private val context: Context) {
                         track.write(pcmSamples, 0, pcmSamples.size)
                         track.play()
                     }
-                    delay(1_150L)
+                    delay(1_450L)
                 }
             } else {
                 val generator = runCatching { ToneGenerator(AudioManager.STREAM_ALARM, 96) }.getOrNull()
@@ -301,35 +371,38 @@ class LocalAlertPlayer(private val context: Context) {
     }
 
     /**
-     * Motivo de alarma vecinal potente y claro (988 Hz <-> 740 Hz con armónicos pensados para parlantes de celular),
-     * lo suficientemente fuerte para despertar o alertar rápido sin distorsión molesta.
+     * Motivo de alarma vecinal claro y urgente (Mi5 659 Hz -> La5 880 Hz con envolvente cosenoidal suave),
+     * audible en emergencias sin resultar estridente ni fatigante al oído.
      */
     private fun buildUrgentAlarmMotif(sampleRate: Int): ShortArray {
-        val noteSamples = (sampleRate * 0.24).toInt()
-        val gapSamples = (sampleRate * 0.05).toInt()
-        val total = noteSamples * 3 + gapSamples * 2
+        val note1Samples = (sampleRate * 0.22).toInt()
+        val gapSamples = (sampleRate * 0.08).toInt()
+        val note2Samples = (sampleRate * 0.26).toInt()
+        val total = note1Samples + gapSamples + note2Samples
         val out = ShortArray(total)
 
-        fun writeTone(offset: Int, freqHz: Double, peakAmp: Double) {
-            val fade = (noteSamples * 0.08).toInt().coerceAtLeast(1)
-            for (i in 0 until noteSamples) {
+        fun writeBalancedTone(offset: Int, length: Int, freqHz: Double, peakAmp: Double) {
+            val attack = (length * 0.14).toInt().coerceAtLeast(1)
+            val release = (length * 0.28).toInt().coerceAtLeast(1)
+            for (i in 0 until length) {
                 val env = when {
-                    i < fade -> i.toDouble() / fade
-                    i > noteSamples - fade -> (noteSamples - i).toDouble() / fade
+                    i < attack -> 0.5 * (1.0 - cos(PI * i.toDouble() / attack))
+                    i > length - release -> {
+                        val rem = (length - i).toDouble() / release
+                        0.5 * (1.0 - cos(PI * rem))
+                    }
                     else -> 1.0
                 }.coerceIn(0.0, 1.0)
                 val t = i.toDouble() / sampleRate
                 val fundamental = sin(2.0 * PI * freqHz * t)
-                val harmonic2 = 0.38 * sin(2.0 * PI * (freqHz * 2.0) * t)
-                val harmonic3 = 0.20 * sin(2.0 * PI * (freqHz * 1.5) * t)
-                val sample = ((fundamental + harmonic2 + harmonic3) / 1.58) * peakAmp * env * Short.MAX_VALUE
+                val harmonic2 = 0.20 * sin(2.0 * PI * (freqHz * 2.0) * t)
+                val sample = ((fundamental + harmonic2) / 1.20) * peakAmp * env * Short.MAX_VALUE
                 out[offset + i] = sample.toInt().coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).toShort()
             }
         }
 
-        writeTone(0, 987.77, 0.90)
-        writeTone(noteSamples + gapSamples, 740.00, 0.88)
-        writeTone((noteSamples + gapSamples) * 2, 987.77, 0.92)
+        writeBalancedTone(0, note1Samples, 659.25, 0.72) // Mi5
+        writeBalancedTone(note1Samples + gapSamples, note2Samples, 880.00, 0.76) // La5
         return out
     }
 

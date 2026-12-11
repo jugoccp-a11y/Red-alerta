@@ -1098,7 +1098,8 @@ class RedActivaRepository(
         currentLocationLabel: String = "",
         currentLat: Double? = null,
         currentLng: Double? = null,
-        liveLocationActive: Boolean = true
+        liveLocationActive: Boolean = true,
+        targetRelativeUid: String = ""
     ): Result<String> {
         var path = "users/${auth.currentUser?.uid ?: "unauthenticated"}/walk_sessions"
         return try {
@@ -1125,6 +1126,10 @@ class RedActivaRepository(
                 "createdAt" to FieldValue.serverTimestamp(),
                 "updatedAt" to FieldValue.serverTimestamp()
             )
+            val cleanTargetUid = targetRelativeUid.trim().take(128)
+            if (cleanTargetUid.isNotBlank()) {
+                payload["targetRelativeUid"] = cleanTargetUid
+            }
             if (currentLat != null && currentLng != null && currentLat in -90.0..90.0 && currentLng in -180.0..180.0) {
                 payload["currentLat"] = currentLat
                 payload["currentLng"] = currentLng

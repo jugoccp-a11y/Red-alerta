@@ -9,6 +9,8 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -26,17 +28,14 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.MyLocation
-import androidx.compose.material.icons.filled.Place
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -45,6 +44,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableDoubleStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -55,15 +55,19 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import com.example.data.BuenosAiresCatalog
+import com.example.ui.theme.CivicSky
 import com.example.ui.theme.SafeEmerald
+import com.example.utils.GpsFixResult
 import com.example.utils.LocationAccuracyHelper
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun RegistrationScreen(
     defaultDisplayName: String,
@@ -88,19 +92,15 @@ fun RegistrationScreen(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val defaultMunicipality = BuenosAiresCatalog.municipalities.first()
-    val defaultBarrio = defaultMunicipality.barrios.first()
 
     var fullName by remember { mutableStateOf(defaultDisplayName) }
     var phone by remember { mutableStateOf("") }
-    var selectedMunicipality by remember { mutableStateOf(defaultMunicipality) }
-    var selectedBarrioName by remember { mutableStateOf(defaultBarrio.name) }
-    var selectedBarrioId by remember { mutableStateOf(defaultBarrio.id) }
-    var useCustomBarrio by remember { mutableStateOf(false) }
-    var customBarrioName by remember { mutableStateOf("") }
+    var detectedMunicipality by remember { mutableStateOf("") }
+    var detectedBarrioName by remember { mutableStateOf("") }
+    var detectedProvince by remember { mutableStateOf("") }
     var address by remember { mutableStateOf("") }
-    var latitude by remember { mutableDoubleStateOf(defaultBarrio.lat) }
-    var longitude by remember { mutableDoubleStateOf(defaultBarrio.lng) }
+    var latitude by remember { mutableDoubleStateOf(-34.6037) }
+    var longitude by remember { mutableDoubleStateOf(-58.3816) }
     var gpsDetected by remember { mutableStateOf(false) }
     var isLocating by remember { mutableStateOf(false) }
     var gpsStatus by remember { mutableStateOf<String?>(null) }
@@ -112,26 +112,37 @@ fun RegistrationScreen(
     var medications by remember { mutableStateOf("") }
     var localValidationError by remember { mutableStateOf<String?>(null) }
 
-    var municipalityExpanded by remember { mutableStateOf(false) }
-    var barrioExpanded by remember { mutableStateOf(false) }
+    fun applyGeoFix(fix: GpsFixResult, overwriteBlankAddress: Boolean) {
+        latitude = fix.latitude
+        longitude = fix.longitude
+        gpsDetected = true
+        val rawMuni = BuenosAiresCatalog.cleanMunicipalityLabel(fix.municipalityHint)
+            .ifBlank { BuenosAiresCatalog.cleanMunicipalityLabel(fix.provinceHint) }
+            .ifBlank { "Argentina" }
+        val resolvedMuni = BuenosAiresCatalog.findMunicipality(rawMuni)?.name ?: rawMuni
+        val resolvedBarrio = BuenosAiresCatalog.cleanMunicipalityLabel(fix.localityHint)
+            .ifBlank { resolvedMuni }
+            .take(60)
+        detectedMunicipality = resolvedMuni
+        detectedBarrioName = resolvedBarrio
+        detectedProvince = BuenosAiresCatalog.cleanMunicipalityLabel(fix.provinceHint)
+        if ((overwriteBlankAddress || address.isBlank()) && !fix.addressLabel.isNullOrBlank()) {
+            address = fix.addressLabel
+        }
+    }
 
     fun fetchCurrentGps() {
         if (isLocating) return
         scope.launch {
             isLocating = true
-            gpsStatus = "Calibrando GPS de alta precisión..."
+            gpsStatus = "Detectando tu ubicación automática en Argentina..."
             val fix = LocationAccuracyHelper.fetchBestGpsFix(context)
             isLocating = false
             if (fix != null) {
-                latitude = fix.latitude
-                longitude = fix.longitude
-                gpsDetected = true
-                if (address.isBlank() && !fix.addressLabel.isNullOrBlank()) {
-                    address = fix.addressLabel
-                }
-                gpsStatus = "GPS preciso fijado (±${fix.accuracyMeters.roundToInt()} m)"
+                applyGeoFix(fix, overwriteBlankAddress = true)
+                gpsStatus = "Ubicación detectada: $detectedBarrioName, $detectedMunicipality (±${fix.accuracyMeters.roundToInt()} m)"
             } else {
-                gpsStatus = "No se pudo obtener GPS preciso; probá 'Ubicar por dirección' o ajustalo en el mapa."
+                gpsStatus = "No pudimos leer el GPS; escribí tu calle y localidad y tocá 'Buscar dirección'."
             }
         }
     }
@@ -144,7 +155,13 @@ fun RegistrationScreen(
         if (granted) {
             fetchCurrentGps()
         } else {
-            gpsStatus = "Permiso denegado: podés ubicar por dirección o ajustarlo en el mapa."
+            gpsStatus = "Permiso denegado: escribí tu calle, ciudad y provincia y tocá 'Buscar dirección'."
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        if (LocationAccuracyHelper.hasFineOrCoarsePermission(context)) {
+            fetchCurrentGps()
         }
     }
 
@@ -159,7 +176,7 @@ fun RegistrationScreen(
                 .fillMaxSize()
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp, vertical = 16.dp)
-                .widthIn(max = 580.dp)
+                .widthIn(max = 600.dp)
                 .align(Alignment.TopCenter),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
@@ -168,7 +185,10 @@ fun RegistrationScreen(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.weight(1f)
+                ) {
                     Icon(
                         imageVector = Icons.Filled.Shield,
                         contentDescription = null,
@@ -186,7 +206,7 @@ fun RegistrationScreen(
             }
 
             Text(
-                text = "Completá tu domicilio en Buenos Aires para recibir alertas en un radio de 5 cuadras y ver el semáforo de tu barrio.",
+                text = "La app detecta automáticamente tu barrio y municipio en cualquier lugar de Argentina para enviarte alertas en un radio de 5 cuadras.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -228,7 +248,7 @@ fun RegistrationScreen(
                     OutlinedTextField(
                         value = inviteCode,
                         onValueChange = { inviteCode = it.uppercase() },
-                        label = { Text("Código de invitación (opcional: ej. REJA2026)") },
+                        label = { Text("Código de invitación (opcional)") },
                         singleLine = true,
                         modifier = Modifier
                             .fillMaxWidth()
@@ -242,120 +262,75 @@ fun RegistrationScreen(
                 shape = RoundedCornerShape(18.dp),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(18.dp))
+                    .border(
+                        1.dp,
+                        if (gpsDetected) SafeEmerald.copy(alpha = 0.65f) else MaterialTheme.colorScheme.outline,
+                        RoundedCornerShape(18.dp)
+                    )
             ) {
                 Column(
                     modifier = Modifier.padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    Text("2. Municipio, barrio y domicilio", style = MaterialTheme.typography.titleMedium)
+                    Text("2. Ubicación automática en Argentina", style = MaterialTheme.typography.titleMedium)
 
-                    Box(modifier = Modifier.fillMaxWidth()) {
-                        OutlinedButton(
-                            onClick = { municipalityExpanded = true },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(52.dp)
-                                .testTag("municipality_selector")
+                    Surface(
+                        color = if (gpsDetected) SafeEmerald.copy(alpha = 0.14f) else MaterialTheme.colorScheme.surfaceVariant,
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .border(
+                                1.dp,
+                                if (gpsDetected) SafeEmerald else MaterialTheme.colorScheme.outline,
+                                RoundedCornerShape(14.dp)
+                            )
+                            .testTag("auto_detected_zone_card")
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
                             Text(
-                                text = "Municipio / Partido: ${selectedMunicipality.name}",
-                                modifier = Modifier.weight(1f)
+                                text = if (gpsDetected) {
+                                    "Zona detectada automáticamente"
+                                } else {
+                                    "Zona aún no detectada"
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (gpsDetected) SafeEmerald else CivicSky
                             )
-                            Icon(Icons.Filled.ArrowDropDown, contentDescription = "Elegir municipio")
-                        }
-                        DropdownMenu(
-                            expanded = municipalityExpanded,
-                            onDismissRequest = { municipalityExpanded = false }
-                        ) {
-                            BuenosAiresCatalog.municipalities.forEach { muni ->
-                                DropdownMenuItem(
-                                    text = { Text(muni.name) },
-                                    onClick = {
-                                        selectedMunicipality = muni
-                                        val firstBarrio = muni.barrios.first()
-                                        selectedBarrioName = firstBarrio.name
-                                        selectedBarrioId = firstBarrio.id
-                                        if (!gpsDetected) {
-                                            latitude = firstBarrio.lat
-                                            longitude = firstBarrio.lng
-                                        }
-                                        useCustomBarrio = false
-                                        municipalityExpanded = false
-                                    }
-                                )
-                            }
-                        }
-                    }
-
-                    Box(modifier = Modifier.fillMaxWidth()) {
-                        OutlinedButton(
-                            onClick = { barrioExpanded = true },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(52.dp)
-                                .testTag("barrio_selector")
-                        ) {
                             Text(
-                                text = if (useCustomBarrio) "Barrio: Otro (personalizado)" else "Barrio: $selectedBarrioName",
-                                modifier = Modifier.weight(1f)
-                            )
-                            Icon(Icons.Filled.ArrowDropDown, contentDescription = "Elegir barrio")
-                        }
-                        DropdownMenu(
-                            expanded = barrioExpanded,
-                            onDismissRequest = { barrioExpanded = false }
-                        ) {
-                            selectedMunicipality.barrios.forEach { barrio ->
-                                DropdownMenuItem(
-                                    text = { Text(barrio.name) },
-                                    onClick = {
-                                        useCustomBarrio = false
-                                        selectedBarrioName = barrio.name
-                                        selectedBarrioId = barrio.id
-                                        if (!gpsDetected) {
-                                            latitude = barrio.lat
-                                            longitude = barrio.lng
+                                text = if (gpsDetected) {
+                                    buildString {
+                                        append("$detectedBarrioName · $detectedMunicipality")
+                                        if (detectedProvince.isNotBlank() && !detectedProvince.equals(detectedMunicipality, ignoreCase = true)) {
+                                            append(" ($detectedProvince)")
                                         }
-                                        barrioExpanded = false
                                     }
-                                )
-                            }
-                            DropdownMenuItem(
-                                text = { Text("Otro barrio de ${selectedMunicipality.name}...") },
-                                onClick = {
-                                    useCustomBarrio = true
-                                    barrioExpanded = false
-                                }
+                                } else {
+                                    "Tocá 'Detectar por GPS' o buscá tu calle y localidad abajo."
+                                },
+                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
                             )
                         }
-                    }
-
-                    if (useCustomBarrio) {
-                        OutlinedTextField(
-                            value = customBarrioName,
-                            onValueChange = { customBarrioName = it },
-                            label = { Text("Escribí el nombre de tu barrio") },
-                            singleLine = true,
-                            modifier = Modifier.fillMaxWidth()
-                        )
                     }
 
                     OutlinedTextField(
                         value = address,
                         onValueChange = { address = it },
-                        label = { Text("Dirección exacta (Calle y altura, ej. Mitre 1420)") },
+                        label = { Text("Dirección exacta o ciudad (ej. San Martín 450, Córdoba)") },
                         singleLine = true,
                         modifier = Modifier
                             .fillMaxWidth()
                             .testTag("register_address_input")
                     )
 
-                    Row(
+                    FlowRow(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        OutlinedButton(
+                        Button(
                             onClick = {
                                 val fineOk = ContextCompat.checkSelfPermission(
                                     context, Manifest.permission.ACCESS_FINE_LOCATION
@@ -376,54 +351,46 @@ fun RegistrationScreen(
                             },
                             enabled = !isLocating,
                             modifier = Modifier
-                                .weight(1f)
+                                .weight(1f, fill = true)
                                 .height(48.dp)
                                 .testTag("detect_gps_button")
                         ) {
                             Icon(
                                 imageVector = if (gpsDetected) Icons.Filled.CheckCircle else Icons.Filled.MyLocation,
                                 contentDescription = null,
-                                tint = if (gpsDetected) SafeEmerald else MaterialTheme.colorScheme.primary,
                                 modifier = Modifier.size(18.dp)
                             )
                             Spacer(modifier = Modifier.width(6.dp))
-                            Text(if (isLocating) "Buscando..." else "Mi GPS real", maxLines = 1)
+                            Text(if (isLocating) "Detectando..." else "Detectar por GPS")
                         }
+
                         OutlinedButton(
                             onClick = {
-                                val bName = if (useCustomBarrio) customBarrioName.trim() else selectedBarrioName
                                 if (address.trim().length < 4) {
-                                    gpsStatus = "Escribí tu calle y altura primero para buscarla."
+                                    gpsStatus = "Escribí calle, altura y localidad en Argentina primero."
                                 } else {
                                     scope.launch {
                                         isLocating = true
-                                        gpsStatus = "Buscando dirección en el mapa..."
-                                        val coords = LocationAccuracyHelper.geocodeStreetAddress(
-                                            context = context,
-                                            streetAddress = address,
-                                            barrioName = bName,
-                                            municipality = selectedMunicipality.name
-                                        )
+                                        gpsStatus = "Buscando ubicación en Argentina..."
+                                        val fix = LocationAccuracyHelper.geocodeArgentinaPlace(context, address)
                                         isLocating = false
-                                        if (coords != null) {
-                                            latitude = coords.first
-                                            longitude = coords.second
-                                            gpsDetected = true
-                                            gpsStatus = "Calle ubicada en ${address.trim()} ✓"
+                                        if (fix != null) {
+                                            applyGeoFix(fix, overwriteBlankAddress = false)
+                                            gpsStatus = "Ubicado en $detectedBarrioName, $detectedMunicipality ✓"
                                         } else {
-                                            gpsStatus = "No pudimos geocodificar la calle; usá GPS o ajustá en el mapa."
+                                            gpsStatus = "No encontramos esa dirección; agregá localidad/provincia o usá GPS."
                                         }
                                     }
                                 }
                             },
                             enabled = !isLocating,
                             modifier = Modifier
-                                .weight(1f)
+                                .weight(1f, fill = true)
                                 .height(48.dp)
                         ) {
-                            Icon(Icons.Filled.Place, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Icon(Icons.Filled.Search, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(modifier = Modifier.width(6.dp))
-                            Text("Ubicar calle", maxLines = 1)
+                            Text("Buscar dirección")
                         }
                     }
 
@@ -450,7 +417,7 @@ fun RegistrationScreen(
                 ) {
                     Text("3. Contacto familiar y ficha médica (opcional)", style = MaterialTheme.typography.titleMedium)
                     Text(
-                        text = "Tu familiar recibe avisos de 'Volviendo a Casa'. Tu ficha médica ayuda a vecinos y SAME ante una alerta.",
+                        text = "Tu familiar recibe avisos de 'Regreso Seguro'. Tu ficha médica ayuda a vecinos y ambulancia ante una alerta.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -504,23 +471,21 @@ fun RegistrationScreen(
 
             Button(
                 onClick = {
-                    val finalBarrioName = if (useCustomBarrio) customBarrioName.trim() else selectedBarrioName
-                    val finalBarrioId = if (useCustomBarrio) {
-                        BuenosAiresCatalog.sanitizeBarrioId(selectedMunicipality.name, finalBarrioName)
-                    } else {
-                        selectedBarrioId
-                    }
+                    val finalMunicipality = detectedMunicipality.trim()
+                    val finalBarrioName = detectedBarrioName.trim()
                     when {
                         fullName.trim().length < 2 -> localValidationError = "Ingresá tu nombre y apellido."
                         phone.trim().length < 6 -> localValidationError = "Ingresá un teléfono válido."
-                        finalBarrioName.length < 2 -> localValidationError = "Ingresá el nombre de tu barrio."
+                        !gpsDetected || finalMunicipality.length < 2 || finalBarrioName.length < 2 ->
+                            localValidationError = "Tocá 'Detectar por GPS' o 'Buscar dirección' para detectar tu zona en Argentina."
                         address.trim().length < 4 -> localValidationError = "Ingresá tu calle y altura."
                         else -> {
                             localValidationError = null
+                            val finalBarrioId = BuenosAiresCatalog.sanitizeBarrioId(finalMunicipality, finalBarrioName)
                             onRegister(
                                 fullName,
                                 phone,
-                                selectedMunicipality.name,
+                                finalMunicipality,
                                 finalBarrioId,
                                 finalBarrioName,
                                 address,
@@ -535,7 +500,7 @@ fun RegistrationScreen(
                         }
                     }
                 },
-                enabled = !isBusy,
+                enabled = !isBusy && !isLocating,
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(56.dp)

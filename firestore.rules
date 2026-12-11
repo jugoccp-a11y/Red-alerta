@@ -148,6 +148,7 @@ service cloud.firestore {
              (!('currentLat' in data) || (data.currentLat is number && data.currentLat >= -90 && data.currentLat <= 90)) &&
              (!('currentLng' in data) || (data.currentLng is number && data.currentLng >= -180 && data.currentLng <= 180)) &&
              (!('liveLocationActive' in data) || data.liveLocationActive is bool) &&
+             (!('targetRelativeUid' in data) || (data.targetRelativeUid is string && data.targetRelativeUid.size() <= 128)) &&
              (!('locationUpdatedAt' in data) || isValidTimestamp(data.locationUpdatedAt)) &&
              isValidTimestamp(data.createdAt) &&
              isValidTimestamp(data.updatedAt);
@@ -301,7 +302,7 @@ service cloud.firestore {
                            'userId', 'destinationLabel', 'durationMinutes', 'status',
                            'notifyTargetName', 'transportType', 'transportLine',
                            'currentLocationLabel', 'currentLat', 'currentLng',
-                           'liveLocationActive', 'locationUpdatedAt',
+                           'liveLocationActive', 'targetRelativeUid', 'locationUpdatedAt',
                            'createdAt', 'updatedAt'
                          ]) &&
                          isValidWalkSession(incoming());
@@ -312,7 +313,7 @@ service cloud.firestore {
                          isValidWalkSession(incoming()) &&
                          incoming().userId == existing().userId &&
                          incoming().createdAt == existing().createdAt &&
-                         existing().status == 'ACTIVE' &&
+                         existing().status in ['ACTIVE', 'OVERDUE'] &&
                          incoming().diff(existing()).affectedKeys().hasOnly([
                            'status', 'currentLocationLabel', 'currentLat', 'currentLng',
                            'liveLocationActive', 'locationUpdatedAt', 'updatedAt'

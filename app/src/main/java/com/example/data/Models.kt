@@ -250,6 +250,7 @@ data class WalkSession(
     val currentLat: Double = 0.0,
     val currentLng: Double = 0.0,
     val liveLocationActive: Boolean = false,
+    val targetRelativeUid: String = "",
     @ServerTimestamp val locationUpdatedAt: Timestamp? = null,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null

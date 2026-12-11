@@ -84,7 +84,7 @@ fun AuthScreen(
             ) {
                 Image(
                     painter = painterResource(id = R.drawable.img_auth_hero),
-                    contentDescription = "Ilustración de barrio protegido en Buenos Aires",
+                    contentDescription = "Ilustración de barrio protegido en Argentina",
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize()
                 )
@@ -113,7 +113,7 @@ fun AuthScreen(
                     ) {}
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
-                        text = "BUENOS AIRES · RED VECINAL",
+                        text = "ARGENTINA · RED VECINAL",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onBackground
                     )

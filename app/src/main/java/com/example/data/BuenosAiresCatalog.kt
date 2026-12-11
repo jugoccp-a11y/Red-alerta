@@ -246,6 +246,21 @@ object BuenosAiresCatalog {
         return clean.take(64)
     }
 
+    fun cleanMunicipalityLabel(raw: String?): String {
+        val trimmed = raw?.trim().orEmpty()
+        if (trimmed.isBlank()) return ""
+        val norm = normalizeText(trimmed)
+        if (norm.contains("ciudad autonoma") || norm == "caba" || norm.contains("capital federal")) {
+            return "CABA"
+        }
+        return trimmed
+            .replace("^Partido de\\s+".toRegex(RegexOption.IGNORE_CASE), "")
+            .replace("^Departamento de\\s+".toRegex(RegexOption.IGNORE_CASE), "")
+            .replace("^Departamento\\s+".toRegex(RegexOption.IGNORE_CASE), "")
+            .trim()
+            .take(60)
+    }
+
     fun sanitizeBarrioId(municipality: String, barrioName: String): String {
         val raw = "${municipality}_${barrioName}".lowercase()
         val normalized = Normalizer.normalize(raw, Normalizer.Form.NFD)
@@ -254,7 +269,7 @@ object BuenosAiresCatalog {
             .replace("[^a-z0-9]+".toRegex(), "_")
             .trim('_')
             .take(64)
-            .ifBlank { "buenos_aires_barrio" }
+            .ifBlank { "argentina_barrio" }
     }
 
     fun resolveActiveZone(
@@ -294,26 +309,21 @@ object BuenosAiresCatalog {
             )
         }
 
-        // Si está lejos de casa, determinamos el municipio/barrio actual por geocoding y cercanía geográfica
-        val matchedMuniByHint = gpsMunicipalityHint?.let { findMunicipality(it) }
+        // Si está lejos de casa, detectamos el municipio y barrio en cualquier parte de Argentina
+        val cleanedMuniHint = cleanMunicipalityLabel(gpsMunicipalityHint)
+        val matchedMuniByHint = cleanedMuniHint.takeIf { it.isNotBlank() }?.let { findMunicipality(it) }
         val allBarrios = municipalities.flatMap { it.barrios }
         val closestBarrio = allBarrios.minByOrNull { GeoUtils.distanceMeters(gpsLat, gpsLng, it.lat, it.lng) }
         val closestDist = closestBarrio?.let { GeoUtils.distanceMeters(gpsLat, gpsLng, it.lat, it.lng) } ?: Double.MAX_VALUE
 
         val resolvedMunicipality = when {
             matchedMuniByHint != null -> matchedMuniByHint.name
+            cleanedMuniHint.isNotBlank() -> cleanedMuniHint
             closestDist < 12_000.0 && closestBarrio != null -> closestBarrio.municipality
-            !gpsMunicipalityHint.isNullOrBlank() -> gpsMunicipalityHint
-                .replace("Partido de ", "", ignoreCase = true)
-                .trim()
-                .take(60)
             else -> profile.municipality
         }
 
-        val cleanLocalityHint = gpsLocalityHint
-            ?.replace("Partido de ", "", ignoreCase = true)
-            ?.trim()
-            .orEmpty()
+        val cleanLocalityHint = cleanMunicipalityLabel(gpsLocalityHint).take(50)
         val hintNorm = normalizeText(cleanLocalityHint)
         val muniNorm = normalizeText(resolvedMunicipality)
         val hintIsJustMunicipality = hintNorm.isBlank() || hintNorm == muniNorm
@@ -330,9 +340,9 @@ object BuenosAiresCatalog {
         } else {
             val cleanLocalName = cleanLocalityHint
                 .takeIf { it.isNotBlank() && !hintIsJustMunicipality }
-                ?.take(50)
-                ?: closestBarrio?.takeIf { closestDist < 8_000.0 }?.name
-                ?: cleanLocalityHint.takeIf { it.isNotBlank() }?.take(50)
+                ?: closestBarrio?.takeIf { closestDist < 8_000.0 && it.municipality.equals(resolvedMunicipality, ignoreCase = true) }?.name
+                ?: cleanLocalityHint.takeIf { it.isNotBlank() }
+                ?: resolvedMunicipality.takeIf { it.isNotBlank() }
                 ?: "Zona actual"
             BarrioOption(
                 id = sanitizeBarrioId(resolvedMunicipality, cleanLocalName),

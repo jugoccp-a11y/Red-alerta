@@ -34,13 +34,15 @@ data class GpsFixResult(
     val accuracyMeters: Float,
     val addressLabel: String? = null,
     val municipalityHint: String? = null,
-    val localityHint: String? = null
+    val localityHint: String? = null,
+    val provinceHint: String? = null
 )
 
 private data class ReverseGeoDetails(
     val streetLabel: String?,
     val municipalityHint: String?,
-    val localityHint: String?
+    val localityHint: String?,
+    val provinceHint: String?
 )
 
 object LocationAccuracyHelper {
@@ -124,7 +126,8 @@ object LocationAccuracyHelper {
             accuracyMeters = chosen.accuracy,
             addressLabel = details?.streetLabel,
             municipalityHint = details?.municipalityHint,
-            localityHint = details?.localityHint
+            localityHint = details?.localityHint,
+            provinceHint = details?.provinceHint
         )
     }
 
@@ -174,7 +177,8 @@ object LocationAccuracyHelper {
                     accuracyMeters = loc.accuracy,
                     addressLabel = cachedDetails?.streetLabel,
                     municipalityHint = cachedDetails?.municipalityHint,
-                    localityHint = cachedDetails?.localityHint
+                    localityHint = cachedDetails?.localityHint,
+                    provinceHint = cachedDetails?.provinceHint
                 )
             )
         }
@@ -213,6 +217,27 @@ object LocationAccuracyHelper {
     suspend fun reverseGeocodeAddress(context: Context, lat: Double, lng: Double): String? =
         reverseGeocodeDetails(context, lat, lng)?.streetLabel
 
+    private fun cleanAdminName(raw: String?): String? {
+        val trimmed = raw?.trim().orEmpty()
+        if (trimmed.isBlank()) return null
+        val lower = trimmed.lowercase()
+        if (lower.contains("ciudad autónoma de buenos aires") ||
+            lower.contains("ciudad autonoma de buenos aires") ||
+            lower.contains("autonomous city of buenos aires") ||
+            lower == "caba" ||
+            lower == "capital federal"
+        ) {
+            return "CABA"
+        }
+        return trimmed
+            .replace("^Partido de\\s+".toRegex(RegexOption.IGNORE_CASE), "")
+            .replace("^Departamento de\\s+".toRegex(RegexOption.IGNORE_CASE), "")
+            .replace("^Departamento\\s+".toRegex(RegexOption.IGNORE_CASE), "")
+            .replace("^Comuna\\s+".toRegex(RegexOption.IGNORE_CASE), "Comuna ")
+            .trim()
+            .takeIf { it.isNotBlank() }
+    }
+
     private suspend fun reverseGeocodeDetails(context: Context, lat: Double, lng: Double): ReverseGeoDetails? =
         withContext(Dispatchers.IO) {
             runCatching {
@@ -237,16 +262,19 @@ object LocationAccuracyHelper {
                 ).joinToString(" ").trim()
                     .ifBlank { addr.getAddressLine(0)?.substringBefore(",")?.trim().orEmpty() }
 
-                val locality = addr.subLocality?.takeIf { it.isNotBlank() }
-                    ?: addr.locality?.takeIf { it.isNotBlank() }
-                val muni = addr.subAdminArea?.takeIf { it.isNotBlank() }
-                    ?: addr.adminArea?.takeIf { it.isNotBlank() }
-                    ?: addr.locality?.takeIf { it.isNotBlank() }
+                val locality = cleanAdminName(addr.subLocality)
+                    ?: cleanAdminName(addr.locality)
+                    ?: addr.featureName?.takeIf { it.isNotBlank() && !it.all { ch -> ch.isDigit() } }
+                val muni = cleanAdminName(addr.subAdminArea)
+                    ?: cleanAdminName(addr.locality)
+                    ?: cleanAdminName(addr.adminArea)
+                val province = cleanAdminName(addr.adminArea)
 
                 ReverseGeoDetails(
                     streetLabel = streetText.ifBlank { null },
                     municipalityHint = muni,
-                    localityHint = locality
+                    localityHint = locality,
+                    provinceHint = province
                 )
             }.getOrNull()
         }
@@ -259,7 +287,10 @@ object LocationAccuracyHelper {
     ): Pair<Double, Double>? = withContext(Dispatchers.IO) {
         runCatching {
             if (!Geocoder.isPresent()) return@runCatching null
-            val query = "${streetAddress.trim()}, $barrioName, $municipality, Buenos Aires, Argentina"
+            val query = listOf(streetAddress.trim(), barrioName.trim(), municipality.trim(), "Argentina")
+                .filter { it.isNotBlank() }
+                .distinct()
+                .joinToString(", ")
             val geocoder = Geocoder(context, Locale("es", "AR"))
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 withTimeoutOrNull(3000L) {
@@ -276,6 +307,66 @@ object LocationAccuracyHelper {
                 val first = list?.firstOrNull()
                 if (first != null) first.latitude to first.longitude else null
             }
+        }.getOrNull()
+    }
+
+    suspend fun geocodeArgentinaPlace(
+        context: Context,
+        rawQuery: String
+    ): GpsFixResult? = withContext(Dispatchers.IO) {
+        runCatching {
+            if (!Geocoder.isPresent()) return@runCatching null
+            val cleaned = rawQuery.trim()
+            if (cleaned.length < 3) return@runCatching null
+            val query = if (cleaned.contains("argentina", ignoreCase = true)) {
+                cleaned
+            } else {
+                "$cleaned, Argentina"
+            }
+            val geocoder = Geocoder(context, Locale("es", "AR"))
+            val addr = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                withTimeoutOrNull(3500L) {
+                    suspendCancellableCoroutine { cont ->
+                        geocoder.getFromLocationName(query, 1) { list ->
+                            cont.resume(list.firstOrNull())
+                        }
+                    }
+                }
+            } else {
+                @Suppress("DEPRECATION")
+                geocoder.getFromLocationName(query, 1)?.firstOrNull()
+            } ?: return@runCatching null
+
+            val streetText = listOfNotNull(
+                addr.thoroughfare,
+                addr.subThoroughfare
+            ).joinToString(" ").trim()
+                .ifBlank { addr.getAddressLine(0)?.substringBefore(",")?.trim().orEmpty() }
+
+            var locality = cleanAdminName(addr.subLocality)
+                ?: cleanAdminName(addr.locality)
+                ?: addr.featureName?.takeIf { it.isNotBlank() && !it.all { ch -> ch.isDigit() } }
+            var muni = cleanAdminName(addr.subAdminArea)
+                ?: cleanAdminName(addr.locality)
+                ?: cleanAdminName(addr.adminArea)
+            var province = cleanAdminName(addr.adminArea)
+
+            if (muni.isNullOrBlank() || locality.isNullOrBlank()) {
+                val rev = reverseGeocodeDetails(context, addr.latitude, addr.longitude)
+                if (locality.isNullOrBlank()) locality = rev?.localityHint
+                if (muni.isNullOrBlank()) muni = rev?.municipalityHint
+                if (province.isNullOrBlank()) province = rev?.provinceHint
+            }
+
+            GpsFixResult(
+                latitude = addr.latitude,
+                longitude = addr.longitude,
+                accuracyMeters = 30f,
+                addressLabel = streetText.ifBlank { cleaned },
+                municipalityHint = muni,
+                localityHint = locality,
+                provinceHint = province
+            )
         }.getOrNull()
     }
 }

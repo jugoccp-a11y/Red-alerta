@@ -1,12 +1,17 @@
 package com.example.service
 
+import android.app.AlarmManager
+import android.app.PendingIntent
 import android.app.Service
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
+import android.os.SystemClock
 import android.util.Log
 import androidx.core.content.ContextCompat
 import com.example.R
@@ -42,9 +47,24 @@ class RedActivaAlertMonitorService : Service() {
     private var localPlayer: LocalAlertPlayer? = null
     private var currentKey: String = ""
 
+    private val screenOffReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (intent?.action == Intent.ACTION_SCREEN_OFF) {
+                localPlayer?.stop()
+            }
+        }
+    }
+
     override fun onCreate() {
         super.onCreate()
         localPlayer = LocalAlertPlayer(this)
+        val filter = IntentFilter(Intent.ACTION_SCREEN_OFF)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            registerReceiver(screenOffReceiver, filter, RECEIVER_NOT_EXPORTED)
+        } else {
+            @Suppress("DEPRECATION")
+            registerReceiver(screenOffReceiver, filter)
+        }
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -256,7 +276,25 @@ class RedActivaAlertMonitorService : Service() {
         }
     }
 
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        val target = AlertMonitorPrefs.getTarget(applicationContext)
+        if (target.enabled && target.userId.isNotBlank() && target.barrioId.isNotBlank()) {
+            runCatching {
+                val restartIntent = Intent(applicationContext, ServiceRestartReceiver::class.java).apply {
+                    action = ServiceRestartReceiver.ACTION_RESTART_MONITOR
+                }
+                val flags = PendingIntent.FLAG_ONE_SHOT or PendingIntent.FLAG_IMMUTABLE
+                val pi = PendingIntent.getBroadcast(applicationContext, 9104, restartIntent, flags)
+                val am = getSystemService(Context.ALARM_SERVICE) as? AlarmManager
+                am?.set(AlarmManager.ELAPSED_REALTIME_WAKEUP, SystemClock.elapsedRealtime() + 1_200L, pi)
+            }
+            startOrUpdate(applicationContext)
+        }
+        super.onTaskRemoved(rootIntent)
+    }
+
     override fun onDestroy() {
+        runCatching { unregisterReceiver(screenOffReceiver) }
         presenceJob?.cancel()
         alertListener?.remove()
         familyListener?.remove()

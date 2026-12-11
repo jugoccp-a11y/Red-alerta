@@ -4,6 +4,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -11,10 +12,12 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -62,11 +65,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.data.AlertMessage
 import com.example.data.CHAT_MAX_CHARS
@@ -112,6 +117,13 @@ fun ActiveAlertScreen(
         }
     }
 
+    // Al abrir la alerta o notificación, silenciar de inmediato el tono activo sin cerrar la alerta ni borrar la notificación
+    LaunchedEffect(alert.id) {
+        if (!isSimulacro && alert.userId != profile.userId) {
+            onStopSiren()
+        }
+    }
+
     BackHandler(onBack = onBack)
 
     val distMeters = GeoUtils.distanceMeters(
@@ -121,16 +133,13 @@ fun ActiveAlertScreen(
         alert.longitude
     )
     val isCreator = alert.userId == profile.userId
-    val density = LocalDensity.current
-    val safeTopInset = with(density) {
-        WindowInsets.statusBars.union(WindowInsets.displayCutout).getTop(this).toDp()
-    }.coerceAtLeast(28.dp)
 
     Column(
         modifier = Modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
             .windowInsetsPadding(WindowInsets.navigationBars)
+            .imePadding()
     ) {
         // Cabecera de emergencia de alto contraste
         Surface(
@@ -139,7 +148,8 @@ fun ActiveAlertScreen(
         ) {
             Column(
                 modifier = Modifier
-                    .padding(top = safeTopInset + 6.dp, start = 14.dp, end = 14.dp, bottom = 14.dp),
+                    .windowInsetsPadding(WindowInsets.statusBars.union(WindowInsets.displayCutout))
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Row(
@@ -299,21 +309,24 @@ fun ActiveAlertScreen(
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     EmergencyDialButton(
-                        label = "911\nPolicía",
+                        number = "911",
+                        serviceLabel = "Policía",
                         color = CivicSky,
                         tag = "call_911_button",
                         modifier = Modifier.weight(1f),
                         onClick = { EmergencyActions.dialPhoneNumber(context, "911") }
                     )
                     EmergencyDialButton(
-                        label = "100\nBomberos",
+                        number = "100",
+                        serviceLabel = "Bomberos",
                         color = CautionAmber,
                         tag = "call_100_button",
                         modifier = Modifier.weight(1f),
                         onClick = { EmergencyActions.dialPhoneNumber(context, "100") }
                     )
                     EmergencyDialButton(
-                        label = "107\nSAME",
+                        number = "107",
+                        serviceLabel = "SAME",
                         color = SafeEmerald,
                         tag = "call_107_button",
                         modifier = Modifier.weight(1f),
@@ -356,38 +369,80 @@ fun ActiveAlertScreen(
                             }
                         }
 
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Button(
-                                onClick = {
-                                    onMarkCalled911()
-                                    onSendMessage("Ya llamé al 911 con la dirección.", true)
-                                },
-                                colors = ButtonDefaults.buttonColors(containerColor = SafeEmerald, contentColor = NightCanvas),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(48.dp)
-                                    .testTag("mark_called_911_button")
-                            ) {
-                                Text("Ya llamé al 911", maxLines = 1)
-                            }
+                        BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                            val stackButtons = maxWidth < 330.dp
+                            if (stackButtons) {
+                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Button(
+                                        onClick = {
+                                            onMarkCalled911()
+                                            onSendMessage("Ya llamé al 911 con la dirección.", true)
+                                        },
+                                        colors = ButtonDefaults.buttonColors(containerColor = SafeEmerald, contentColor = NightCanvas),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .defaultMinSize(minHeight = 48.dp)
+                                            .testTag("mark_called_911_button")
+                                    ) {
+                                        Text("Ya llamé al 911", maxLines = 1, softWrap = false)
+                                    }
+                                    OutlinedButton(
+                                        onClick = {
+                                            EmergencyActions.openExternalMap(
+                                                context,
+                                                alert.latitude,
+                                                alert.longitude,
+                                                alert.senderAddress
+                                            )
+                                        },
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .defaultMinSize(minHeight = 48.dp)
+                                    ) {
+                                        Icon(Icons.Filled.Map, contentDescription = null, modifier = Modifier.size(18.dp))
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text("Ver ruta", maxLines = 1, softWrap = false)
+                                    }
+                                }
+                            } else {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Button(
+                                        onClick = {
+                                            onMarkCalled911()
+                                            onSendMessage("Ya llamé al 911 con la dirección.", true)
+                                        },
+                                        colors = ButtonDefaults.buttonColors(containerColor = SafeEmerald, contentColor = NightCanvas),
+                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
+                                        modifier = Modifier
+                                            .weight(1.25f)
+                                            .defaultMinSize(minHeight = 48.dp)
+                                            .testTag("mark_called_911_button")
+                                    ) {
+                                        Text("Ya llamé al 911", maxLines = 1, softWrap = false)
+                                    }
 
-                            OutlinedButton(
-                                onClick = {
-                                    EmergencyActions.openExternalMap(
-                                        context,
-                                        alert.latitude,
-                                        alert.longitude,
-                                        alert.senderAddress
-                                    )
-                                },
-                                modifier = Modifier.height(48.dp)
-                            ) {
-                                Icon(Icons.Filled.Map, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text("Ver ruta")
+                                    OutlinedButton(
+                                        onClick = {
+                                            EmergencyActions.openExternalMap(
+                                                context,
+                                                alert.latitude,
+                                                alert.longitude,
+                                                alert.senderAddress
+                                            )
+                                        },
+                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
+                                        modifier = Modifier
+                                            .weight(0.95f)
+                                            .defaultMinSize(minHeight = 48.dp)
+                                    ) {
+                                        Icon(Icons.Filled.Map, contentDescription = null, modifier = Modifier.size(18.dp))
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text("Ver ruta", maxLines = 1, softWrap = false)
+                                    }
+                                }
                             }
                         }
 
@@ -565,7 +620,8 @@ fun ActiveAlertScreen(
 
 @Composable
 private fun EmergencyDialButton(
-    label: String,
+    number: String,
+    serviceLabel: String,
     color: Color,
     tag: String,
     modifier: Modifier = Modifier,
@@ -575,17 +631,29 @@ private fun EmergencyDialButton(
         onClick = onClick,
         colors = ButtonDefaults.buttonColors(containerColor = color, contentColor = NightCanvas),
         shape = RoundedCornerShape(16.dp),
-        contentPadding = PaddingValues(vertical = 12.dp, horizontal = 6.dp),
+        contentPadding = PaddingValues(vertical = 10.dp, horizontal = 4.dp),
         modifier = modifier
-            .height(74.dp)
+            .defaultMinSize(minHeight = 76.dp)
             .testTag(tag)
     ) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Icon(Icons.Filled.Call, contentDescription = null, modifier = Modifier.size(18.dp))
+            Icon(Icons.Filled.Call, contentDescription = "Llamar al $number $serviceLabel", modifier = Modifier.size(18.dp))
             Spacer(modifier = Modifier.height(2.dp))
             Text(
-                text = label,
-                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
+                text = number,
+                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                maxLines = 1,
+                softWrap = false,
+                textAlign = TextAlign.Center
+            )
+            Text(
+                text = serviceLabel,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Clip,
+                textAlign = TextAlign.Center
             )
         }
     }
