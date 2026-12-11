@@ -267,6 +267,10 @@
         "locationRequestFromName": { "type": "string" },
         "locationRequestId": { "type": "string" },
         "locationRequestAtMs": { "type": "integer" },
+        "locationShareFromUid": { "type": "string" },
+        "locationShareFromName": { "type": "string" },
+        "locationShareId": { "type": "string" },
+        "locationShareAtMs": { "type": "integer" },
         "quickChatEpoch": { "type": "integer" },
         "quickChatAwaitingOkUid": { "type": "string" },
         "quickChatArrivalId": { "type": "string" },
@@ -276,6 +280,29 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["linkId", "memberUids", "requesterUid", "requesterName", "targetUid", "targetName", "relationLabel", "status", "createdAt", "updatedAt"]
+    },
+    "RelativeHabitualZone": {
+      "title": "RelativeHabitualZone",
+      "description": "Zona habitual configurada por un familiar en el mapa para detectar automaticamente cuando otro familiar sale de ese radio.",
+      "type": "object",
+      "properties": {
+        "zoneId": { "type": "string" },
+        "linkId": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "createdByUid": { "type": "string" },
+        "createdByName": { "type": "string" },
+        "targetUid": { "type": "string" },
+        "targetName": { "type": "string" },
+        "name": { "type": "string" },
+        "addressLabel": { "type": "string" },
+        "latitude": { "type": "number" },
+        "longitude": { "type": "number" },
+        "radiusMeters": { "type": "number" },
+        "enabled": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["zoneId", "linkId", "memberUids", "createdByUid", "createdByName", "targetUid", "targetName", "name", "addressLabel", "latitude", "longitude", "radiusMeters", "enabled", "createdAt", "updatedAt"]
     },
     "FamilyQuickMessage": {
       "title": "FamilyQuickMessage",
@@ -307,6 +334,10 @@
         "walkStatus": { "type": "string", "enum": ["IDLE", "ACTIVE", "ARRIVED", "OVERDUE"] },
         "walkSessionId": { "type": "string" },
         "walkEventAtMs": { "type": "integer" },
+        "zoneEventText": { "type": "string" },
+        "zoneEventAtMs": { "type": "integer" },
+        "zoneEventId": { "type": "string" },
+        "zoneEventNotifyUid": { "type": "string" },
         "liveLocationActive": { "type": "boolean" },
         "authorizedViewerUids": { "type": "array" },
         "updatedAt": { "type": "string", "format": "date-time" }
@@ -375,6 +406,10 @@
     "/family_links/{linkId}/quick_messages/{messageId}": {
       "schema": { "$ref": "#/entities/FamilyQuickMessage" },
       "description": "Mensajes preestablecidos del chat rapido entre los dos familiares del vinculo."
+    },
+    "/family_links/{linkId}/habitual_zones/{zoneId}": {
+      "schema": { "$ref": "#/entities/RelativeHabitualZone" },
+      "description": "Zonas habituales configuradas en el mapa para un familiar en particular."
     },
     "/family_locations/{userId}": {
       "schema": { "$ref": "#/entities/FamilyLiveLocation" },

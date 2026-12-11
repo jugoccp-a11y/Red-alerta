@@ -17,10 +17,12 @@ import androidx.core.content.ContextCompat
 import com.example.R
 import com.example.data.FamilyLink
 import com.example.data.FamilyLiveLocation
+import com.example.data.FamilyQuickMessage
 import com.example.data.GeoUtils
 import com.example.data.PanicAlert
 import com.example.utils.AlertMonitorPrefs
 import com.example.utils.AlertNotificationHelper
+import com.example.utils.EmergencyAudioController
 import com.example.utils.LocalAlertPlayer
 import com.google.firebase.Firebase
 import com.google.firebase.auth.auth
@@ -43,14 +45,36 @@ class RedActivaAlertMonitorService : Service() {
     private var alertListener: ListenerRegistration? = null
     private var familyListener: ListenerRegistration? = null
     private var familyLinksListener: ListenerRegistration? = null
+    private val quickMessageListeners = mutableMapOf<String, ListenerRegistration>()
+    private val latestQuickChatEpochs = mutableMapOf<String, Long>()
     private var presenceJob: Job? = null
     private var localPlayer: LocalAlertPlayer? = null
     private var currentKey: String = ""
 
-    private val screenOffReceiver = object : BroadcastReceiver() {
+    private val systemHardwareReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
-            if (intent?.action == Intent.ACTION_SCREEN_OFF) {
-                localPlayer?.stop()
+            when (intent?.action) {
+                Intent.ACTION_SCREEN_OFF -> {
+                    if (EmergencyAudioController.shouldSilenceOnScreenOff()) {
+                        EmergencyAudioController.stopAll()
+                        localPlayer?.stopEmergencyOnly()
+                    }
+                }
+                Intent.ACTION_SCREEN_ON -> {
+                    if (EmergencyAudioController.shouldSilenceOnScreenToggle()) {
+                        EmergencyAudioController.stopAll()
+                        localPlayer?.stopEmergencyOnly()
+                    }
+                }
+                VOLUME_CHANGED_ACTION -> {
+                    val newVol = intent.getIntExtra(EXTRA_VOLUME_STREAM_VALUE, -1)
+                    val prevVol = intent.getIntExtra(EXTRA_VOLUME_STREAM_PREV_VALUE, -1)
+                    val changed = newVol != -1 && prevVol != -1 && newVol != prevVol
+                    if (changed && EmergencyAudioController.shouldSilenceOnVolumeChange()) {
+                        EmergencyAudioController.stopAll()
+                        localPlayer?.stopEmergencyOnly()
+                    }
+                }
             }
         }
     }
@@ -58,18 +82,23 @@ class RedActivaAlertMonitorService : Service() {
     override fun onCreate() {
         super.onCreate()
         localPlayer = LocalAlertPlayer(this)
-        val filter = IntentFilter(Intent.ACTION_SCREEN_OFF)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            registerReceiver(screenOffReceiver, filter, RECEIVER_NOT_EXPORTED)
-        } else {
-            @Suppress("DEPRECATION")
-            registerReceiver(screenOffReceiver, filter)
+        val filter = IntentFilter().apply {
+            addAction(Intent.ACTION_SCREEN_OFF)
+            addAction(Intent.ACTION_SCREEN_ON)
+            addAction(VOLUME_CHANGED_ACTION)
         }
+        ContextCompat.registerReceiver(
+            this,
+            systemHardwareReceiver,
+            filter,
+            ContextCompat.RECEIVER_EXPORTED
+        )
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_STOP_SIREN) {
-            localPlayer?.stop()
+            EmergencyAudioController.stopAll()
+            localPlayer?.stopEmergencyOnly()
             return START_STICKY
         }
 
@@ -122,6 +151,9 @@ class RedActivaAlertMonitorService : Service() {
         alertListener?.remove()
         familyListener?.remove()
         familyLinksListener?.remove()
+        quickMessageListeners.values.forEach { it.remove() }
+        quickMessageListeners.clear()
+        latestQuickChatEpochs.clear()
         presenceJob?.cancel()
 
         val dbId = getString(R.string.firestore_database_id)
@@ -172,12 +204,12 @@ class RedActivaAlertMonitorService : Service() {
                         val activatedMs = alert.createdAt?.toDate()?.time ?: now
                         AlertNotificationHelper.showEmergencyNotification(this, alert, dist, activatedMs)
                         if (!alert.silentMode) {
-                            localPlayer?.startSirenAndVibration(serviceScope, durationMillis = 12_000L)
+                            localPlayer?.startSirenAndVibration(serviceScope, durationMillis = 600_000L)
                         }
                     }
                 }
                 if (activeIds.isEmpty()) {
-                    localPlayer?.stop()
+                    localPlayer?.stopEmergencyOnly()
                 }
             }
 
@@ -187,7 +219,72 @@ class RedActivaAlertMonitorService : Service() {
                 if (error != null || snapshot == null) return@addSnapshotListener
                 val now = System.currentTimeMillis()
                 val links = snapshot.toObjects(FamilyLink::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-                links.filter { it.isAccepted }.forEach { link ->
+
+                // Notificar solicitudes entrantes de vínculo familiar recientes (< 10 min)
+                links.filter { it.isIncomingPendingFor(uid) }.forEach { req ->
+                    val createdMs = req.createdAt?.toDate()?.time ?: 0L
+                    if (createdMs > 0L && (now - createdMs) in 0L..(10L * 60L * 1000L)) {
+                        val reqKey = "linkreq_${req.id}"
+                        if (AlertMonitorPrefs.markFamilyEventIfNew(this, reqKey)) {
+                            acquireBriefWakeLock()
+                            AlertNotificationHelper.showFamilyRequestNotification(
+                                context = this,
+                                linkId = req.id,
+                                requesterName = req.requesterName.ifBlank { "Familiar" },
+                                relationLabel = req.relationLabel.ifBlank { "Familiar" }
+                            )
+                            localPlayer?.playArrivalOkChime(serviceScope)
+                        }
+                    }
+                }
+
+                val accepted = links.filter { it.isAccepted }
+                val acceptedIds = accepted.map { it.id }.toSet()
+
+                // Limpiar listeners de chats eliminados
+                val toRemove = quickMessageListeners.keys.filter { it !in acceptedIds }
+                toRemove.forEach { linkId ->
+                    quickMessageListeners.remove(linkId)?.remove()
+                    latestQuickChatEpochs.remove(linkId)
+                }
+
+                accepted.forEach { link ->
+                    latestQuickChatEpochs[link.id] = link.quickChatEpoch.coerceAtLeast(1L)
+                    if (!quickMessageListeners.containsKey(link.id)) {
+                        quickMessageListeners[link.id] = db.collection("family_links")
+                            .document(link.id)
+                            .collection("quick_messages")
+                            .whereArrayContains("memberUids", uid)
+                            .addSnapshotListener { msgSnap, msgErr ->
+                                if (msgErr != null || msgSnap == null) return@addSnapshotListener
+                                val msgNow = System.currentTimeMillis()
+                                val currentEpoch = latestQuickChatEpochs[link.id] ?: 1L
+                                val msgs = msgSnap.toObjects(
+                                    FamilyQuickMessage::class.java,
+                                    DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                                )
+                                msgs.forEach { msg ->
+                                    if (msg.userId != uid && msg.sessionEpoch == currentEpoch) {
+                                        val msgMs = msg.createdAt?.toDate()?.time ?: 0L
+                                        if (msgMs > 0L && (msgNow - msgMs) in 0L..(10L * 60L * 1000L)) {
+                                            val qmKey = "qm_${link.id}_${msg.id}"
+                                            if (AlertMonitorPrefs.markFamilyEventIfNew(this, qmKey)) {
+                                                acquireBriefWakeLock()
+                                                AlertNotificationHelper.showFamilyQuickMessageNotification(
+                                                    context = this,
+                                                    linkId = link.id,
+                                                    msgId = msg.id,
+                                                    senderName = msg.senderName.ifBlank { link.relativeName(uid) },
+                                                    text = msg.text
+                                                )
+                                                localPlayer?.playArrivalOkChime(serviceScope)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                    }
+
                     if (link.isLocationRequestedFromMe(uid) && link.locationRequestAtMs > 0L) {
                         val reqAgeMs = (now - link.locationRequestAtMs).coerceAtLeast(0L)
                         if (reqAgeMs <= 10L * 60L * 1000L) {
@@ -204,11 +301,32 @@ class RedActivaAlertMonitorService : Service() {
                         }
                     }
 
+                    if (link.locationShareFromUid.isNotBlank() &&
+                        link.locationShareFromUid != uid &&
+                        link.locationShareId.isNotBlank() &&
+                        link.locationShareAtMs > 0L
+                    ) {
+                        val shareAgeMs = now - link.locationShareAtMs
+                        if (shareAgeMs in 0L..(10L * 60L * 1000L)) {
+                            val shareKey = "locshare_${link.id}_${link.locationShareId}"
+                            if (AlertMonitorPrefs.markFamilyEventIfNew(this, shareKey)) {
+                                acquireBriefWakeLock()
+                                AlertNotificationHelper.showFamilyLiveLocationSharedNotification(
+                                    context = this,
+                                    linkId = link.id,
+                                    sharerName = link.locationShareFromName.ifBlank { link.relativeName(uid) }
+                                )
+                                localPlayer?.playArrivalOkChime(serviceScope)
+                            }
+                        }
+                    }
+
                     if (link.isAwaitingMyOk(uid) && link.quickChatArrivalId.isNotBlank() && link.quickChatArrivalAtMs > 0L) {
                         val arrAgeMs = (now - link.quickChatArrivalAtMs).coerceAtLeast(0L)
                         if (arrAgeMs <= 15L * 60L * 1000L) {
                             val arrKey = "arr_${link.id}_${link.quickChatArrivalId}"
                             if (AlertMonitorPrefs.markFamilyEventIfNew(this, arrKey)) {
+                                acquireBriefWakeLock()
                                 AlertNotificationHelper.showFamilyArrivalOkNotification(
                                     context = this,
                                     memberId = link.relativeUid(uid),
@@ -237,12 +355,14 @@ class RedActivaAlertMonitorService : Service() {
                         if (ciAge in 0L..(15L * 60L * 1000L)) {
                             val ciKey = "ci_${loc.userId}_${loc.checkInAtMs}"
                             if (AlertMonitorPrefs.markFamilyEventIfNew(this, ciKey)) {
+                                acquireBriefWakeLock()
                                 AlertNotificationHelper.showFamilyCheckInNotification(
                                     context = this,
                                     memberId = loc.userId,
                                     eventKey = "ci_${loc.checkInAtMs}",
                                     title = "\u2714\uFE0F ${loc.displayName}: Estoy bien",
-                                    message = loc.checkInText
+                                    message = loc.checkInText,
+                                    isZoneAlert = false
                                 )
                                 localPlayer?.playArrivalOkChime(serviceScope)
                             }
@@ -250,17 +370,24 @@ class RedActivaAlertMonitorService : Service() {
                     }
 
                     // Aviso automático de entrada/salida de zona habitual ("Casa", "Trabajo", "Colegio")
-                    if (loc.zoneEventText.isNotBlank() && loc.zoneEventAtMs > 0L && loc.zoneEventId.isNotBlank()) {
+                    val zoneAudienceMatches = loc.zoneEventNotifyUid.isBlank() || loc.zoneEventNotifyUid == uid
+                    if (zoneAudienceMatches &&
+                        loc.zoneEventText.isNotBlank() &&
+                        loc.zoneEventAtMs > 0L &&
+                        loc.zoneEventId.isNotBlank()
+                    ) {
                         val zAge = now - loc.zoneEventAtMs
                         if (zAge in 0L..(15L * 60L * 1000L)) {
                             val zKey = "zn_${loc.userId}_${loc.zoneEventId}"
                             if (AlertMonitorPrefs.markFamilyEventIfNew(this, zKey)) {
+                                acquireBriefWakeLock()
                                 AlertNotificationHelper.showFamilyCheckInNotification(
                                     context = this,
                                     memberId = loc.userId,
                                     eventKey = "zn_${loc.zoneEventId}",
-                                    title = "\uD83D\uDCCD ${loc.displayName} · Zona segura",
-                                    message = loc.zoneEventText
+                                    title = "\uD83D\uDCCD ${loc.displayName} · Zona habitual",
+                                    message = loc.zoneEventText,
+                                    isZoneAlert = true
                                 )
                                 localPlayer?.playArrivalOkChime(serviceScope)
                             }
@@ -284,13 +411,14 @@ class RedActivaAlertMonitorService : Service() {
                                     title = "\u2757 ${loc.displayName} no confirmó llegada",
                                     message = "Se cumplió el tiempo de 'Volviendo a Casa' (${loc.transportLabel}). Última zona: ${loc.locationLabel.ifBlank { loc.destinationLabel }}."
                                 )
-                                localPlayer?.startSirenAndVibration(serviceScope, durationMillis = 7_000L)
+                                localPlayer?.startSirenAndVibration(serviceScope, durationMillis = 600_000L)
                             }
                         }
 
                         "ARRIVED" -> {
                             val key = "${loc.userId}_${sessionKey}_ARRIVED"
                             if (AlertMonitorPrefs.markFamilyEventIfNew(this, key)) {
+                                acquireBriefWakeLock()
                                 AlertNotificationHelper.showFamilyArrivalOkNotification(
                                     context = this,
                                     memberId = loc.userId,
@@ -331,11 +459,13 @@ class RedActivaAlertMonitorService : Service() {
     }
 
     override fun onDestroy() {
-        runCatching { unregisterReceiver(screenOffReceiver) }
+        runCatching { unregisterReceiver(systemHardwareReceiver) }
         presenceJob?.cancel()
         alertListener?.remove()
         familyListener?.remove()
         familyLinksListener?.remove()
+        quickMessageListeners.values.forEach { it.remove() }
+        quickMessageListeners.clear()
         localPlayer?.stop()
         serviceScope.cancel()
         super.onDestroy()
@@ -346,6 +476,9 @@ class RedActivaAlertMonitorService : Service() {
     companion object {
         private const val TAG = "AlertMonitorSvc"
         const val ACTION_STOP_SIREN = "com.example.service.ACTION_STOP_SIREN"
+        private const val VOLUME_CHANGED_ACTION = "android.media.VOLUME_CHANGED_ACTION"
+        private const val EXTRA_VOLUME_STREAM_VALUE = "android.media.EXTRA_VOLUME_STREAM_VALUE"
+        private const val EXTRA_VOLUME_STREAM_PREV_VALUE = "android.media.EXTRA_VOLUME_STREAM_PREV_VALUE"
 
         fun startOrUpdate(context: Context) {
             val target = AlertMonitorPrefs.getTarget(context)

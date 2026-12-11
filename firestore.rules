@@ -204,11 +204,35 @@ service cloud.firestore {
              (!('locationRequestFromName' in data) || (data.locationRequestFromName is string && data.locationRequestFromName.size() <= 60)) &&
              (!('locationRequestId' in data) || (data.locationRequestId is string && data.locationRequestId.size() <= 128)) &&
              (!('locationRequestAtMs' in data) || (data.locationRequestAtMs is int && data.locationRequestAtMs >= 0)) &&
+             (!('locationShareFromUid' in data) || (data.locationShareFromUid is string && data.locationShareFromUid.size() <= 128)) &&
+             (!('locationShareFromName' in data) || (data.locationShareFromName is string && data.locationShareFromName.size() <= 60)) &&
+             (!('locationShareId' in data) || (data.locationShareId is string && data.locationShareId.size() <= 128)) &&
+             (!('locationShareAtMs' in data) || (data.locationShareAtMs is int && data.locationShareAtMs >= 0)) &&
              (!('quickChatEpoch' in data) || (data.quickChatEpoch is int && data.quickChatEpoch >= 1 && data.quickChatEpoch <= 1000000)) &&
              (!('quickChatAwaitingOkUid' in data) || (data.quickChatAwaitingOkUid is string && data.quickChatAwaitingOkUid.size() <= 128)) &&
              (!('quickChatArrivalId' in data) || (data.quickChatArrivalId is string && data.quickChatArrivalId.size() <= 128)) &&
              (!('quickChatArrivalFromName' in data) || (data.quickChatArrivalFromName is string && data.quickChatArrivalFromName.size() <= 60)) &&
              (!('quickChatArrivalAtMs' in data) || (data.quickChatArrivalAtMs is int && data.quickChatArrivalAtMs >= 0)) &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidRelativeHabitualZone(data) {
+      return isValidId(data.zoneId) && data.zoneId.size() >= 3 && data.zoneId.size() <= 128 &&
+             isValidId(data.linkId) && data.linkId.size() >= 3 && data.linkId.size() <= 128 &&
+             data.memberUids is list && data.memberUids.size() == 2 &&
+             data.memberUids[0] is string && data.memberUids[1] is string &&
+             data.createdByUid in data.memberUids &&
+             data.targetUid in data.memberUids &&
+             data.createdByUid != data.targetUid &&
+             data.createdByName is string && data.createdByName.size() >= 1 && data.createdByName.size() <= 60 &&
+             data.targetName is string && data.targetName.size() >= 1 && data.targetName.size() <= 60 &&
+             data.name is string && data.name.size() >= 2 && data.name.size() <= 40 &&
+             data.addressLabel is string && data.addressLabel.size() <= 120 &&
+             data.latitude is number && data.latitude >= -90 && data.latitude <= 90 &&
+             data.longitude is number && data.longitude >= -180 && data.longitude <= 180 &&
+             data.radiusMeters is number && data.radiusMeters >= 50 && data.radiusMeters <= 5000 &&
+             data.enabled is bool &&
              isValidTimestamp(data.createdAt) &&
              isValidTimestamp(data.updatedAt);
     }
@@ -242,6 +266,7 @@ service cloud.firestore {
              (!('zoneEventText' in data) || (data.zoneEventText is string && data.zoneEventText.size() <= 120)) &&
              (!('zoneEventAtMs' in data) || (data.zoneEventAtMs is int && data.zoneEventAtMs >= 0)) &&
              (!('zoneEventId' in data) || (data.zoneEventId is string && data.zoneEventId.size() <= 128)) &&
+             (!('zoneEventNotifyUid' in data) || (data.zoneEventNotifyUid is string && data.zoneEventNotifyUid.size() <= 128)) &&
              data.liveLocationActive is bool &&
              data.authorizedViewerUids is list && data.authorizedViewerUids.size() <= 25 &&
              (data.authorizedViewerUids.size() == 0 || data.authorizedViewerUids[0] is string) &&
@@ -639,9 +664,11 @@ service cloud.firestore {
                          'linkId', 'memberUids', 'requesterUid', 'requesterName', 'requesterPhone',
                          'targetUid', 'targetName', 'targetPhone', 'relationLabel', 'status',
                          'sharingLiveFromUids', 'locationRequestFromUid', 'locationRequestFromName',
-                         'locationRequestId', 'locationRequestAtMs', 'quickChatEpoch',
-                         'quickChatAwaitingOkUid', 'quickChatArrivalId', 'quickChatArrivalFromName',
-                         'quickChatArrivalAtMs', 'createdAt', 'updatedAt'
+                         'locationRequestId', 'locationRequestAtMs',
+                         'locationShareFromUid', 'locationShareFromName',
+                         'locationShareId', 'locationShareAtMs',
+                         'quickChatEpoch', 'quickChatAwaitingOkUid', 'quickChatArrivalId',
+                         'quickChatArrivalFromName', 'quickChatArrivalAtMs', 'createdAt', 'updatedAt'
                        ]) &&
                        isValidFamilyLink(incoming());
 
@@ -663,6 +690,8 @@ service cloud.firestore {
                             'relationLabel', 'requesterPhone', 'targetPhone', 'sharingLiveFromUids',
                             'locationRequestFromUid', 'locationRequestFromName',
                             'locationRequestId', 'locationRequestAtMs',
+                            'locationShareFromUid', 'locationShareFromName',
+                            'locationShareId', 'locationShareAtMs',
                             'quickChatEpoch', 'quickChatAwaitingOkUid',
                             'quickChatArrivalId', 'quickChatArrivalFromName',
                             'quickChatArrivalAtMs', 'updatedAt'
@@ -697,6 +726,50 @@ service cloud.firestore {
         allow update: if false;
         allow delete: if isSignedIn() && request.auth.uid in resource.data.memberUids;
       }
+
+      match /habitual_zones/{zoneId} {
+        allow get: if isSignedIn() && (resource == null || request.auth.uid in resource.data.memberUids);
+        allow list: if isSignedIn() && request.auth.uid in resource.data.memberUids;
+
+        allow create: if isSignedIn() &&
+                         isValidId(linkId) &&
+                         isValidId(zoneId) &&
+                         exists(/databases/$(database)/documents/family_links/$(linkId)) &&
+                         get(/databases/$(database)/documents/family_links/$(linkId)).data.status == 'ACTIVE' &&
+                         incoming().zoneId == zoneId &&
+                         incoming().linkId == linkId &&
+                         incoming().createdByUid == request.auth.uid &&
+                         incoming().memberUids == get(/databases/$(database)/documents/family_links/$(linkId)).data.memberUids &&
+                         incoming().keys().hasAll([
+                           'zoneId', 'linkId', 'memberUids', 'createdByUid', 'createdByName',
+                           'targetUid', 'targetName', 'name', 'addressLabel',
+                           'latitude', 'longitude', 'radiusMeters', 'enabled', 'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'zoneId', 'linkId', 'memberUids', 'createdByUid', 'createdByName',
+                           'targetUid', 'targetName', 'name', 'addressLabel',
+                           'latitude', 'longitude', 'radiusMeters', 'enabled', 'createdAt', 'updatedAt'
+                         ]) &&
+                         isValidRelativeHabitualZone(incoming());
+
+        allow update: if isSignedIn() &&
+                         isValidId(linkId) &&
+                         isValidId(zoneId) &&
+                         request.auth.uid in existing().memberUids &&
+                         existing().createdByUid == request.auth.uid &&
+                         incoming().zoneId == existing().zoneId &&
+                         incoming().linkId == existing().linkId &&
+                         incoming().memberUids == existing().memberUids &&
+                         incoming().createdByUid == existing().createdByUid &&
+                         incoming().targetUid == existing().targetUid &&
+                         incoming().createdAt == existing().createdAt &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'name', 'addressLabel', 'latitude', 'longitude', 'radiusMeters', 'enabled', 'updatedAt'
+                         ]) &&
+                         isValidRelativeHabitualZone(incoming());
+
+        allow delete: if isSignedIn() && request.auth.uid in resource.data.memberUids;
+      }
     }
 
     match /family_locations/{userId} {
@@ -722,7 +795,7 @@ service cloud.firestore {
                          'walkSessionId', 'walkEventAtMs',
                          'batteryLevel', 'batteryCharging',
                          'checkInText', 'checkInAtMs',
-                         'zoneEventText', 'zoneEventAtMs', 'zoneEventId',
+                         'zoneEventText', 'zoneEventAtMs', 'zoneEventId', 'zoneEventNotifyUid',
                          'liveLocationActive', 'authorizedViewerUids', 'updatedAt'
                        ]) &&
                        isValidFamilyLiveLocation(incoming());
@@ -742,7 +815,7 @@ service cloud.firestore {
                          'walkSessionId', 'walkEventAtMs',
                          'batteryLevel', 'batteryCharging',
                          'checkInText', 'checkInAtMs',
-                         'zoneEventText', 'zoneEventAtMs', 'zoneEventId',
+                         'zoneEventText', 'zoneEventAtMs', 'zoneEventId', 'zoneEventNotifyUid',
                          'liveLocationActive', 'authorizedViewerUids', 'updatedAt'
                        ]) &&
                        isValidFamilyLiveLocation(incoming());

@@ -14,6 +14,8 @@ import android.media.ToneGenerator
 import android.net.Uri
 import android.os.BatteryManager
 import android.os.Build
+import android.os.PowerManager
+import android.os.SystemClock
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
@@ -303,20 +305,83 @@ object EmergencyActions {
     }
 }
 
+object EmergencyAudioController {
+    @Volatile
+    var sirenStartedElapsedMs: Long = 0L
+        private set
+
+    @Volatile
+    private var emergencyActive: Boolean = false
+
+    @Volatile
+    private var activeEmergencyPlayer: LocalAlertPlayer? = null
+
+    fun isEmergencyPlaying(): Boolean = emergencyActive
+
+    fun registerEmergencyStart(player: LocalAlertPlayer) {
+        val previous = activeEmergencyPlayer
+        if (previous != null && previous !== player) {
+            previous.stopEmergencyOnly()
+        }
+        activeEmergencyPlayer = player
+        emergencyActive = true
+        sirenStartedElapsedMs = SystemClock.elapsedRealtime()
+    }
+
+    fun shouldSilenceOnScreenOff(nowElapsed: Long = SystemClock.elapsedRealtime()): Boolean {
+        return emergencyActive && (nowElapsed - sirenStartedElapsedMs) >= 400L
+    }
+
+    fun shouldSilenceOnScreenToggle(nowElapsed: Long = SystemClock.elapsedRealtime()): Boolean {
+        return emergencyActive && (nowElapsed - sirenStartedElapsedMs) >= 2_000L
+    }
+
+    fun shouldSilenceOnVolumeChange(nowElapsed: Long = SystemClock.elapsedRealtime()): Boolean {
+        return emergencyActive && (nowElapsed - sirenStartedElapsedMs) >= 400L
+    }
+
+    fun clearIfPlayer(player: LocalAlertPlayer) {
+        if (activeEmergencyPlayer === player) {
+            emergencyActive = false
+            activeEmergencyPlayer = null
+        }
+    }
+
+    fun stopAll() {
+        val current = activeEmergencyPlayer
+        emergencyActive = false
+        activeEmergencyPlayer = null
+        current?.stopEmergencyOnly()
+    }
+}
+
 class LocalAlertPlayer(private val context: Context) {
     private var alarmJob: Job? = null
     private var activeTrack: AudioTrack? = null
+    private var chimeJob: Job? = null
+    private var chimeTrack: AudioTrack? = null
     private var fallbackToneGenerator: ToneGenerator? = null
     private var audioFocusRequest: AudioFocusRequest? = null
     private var focusChangeListener: AudioManager.OnAudioFocusChangeListener? = null
+    private var wakeLock: PowerManager.WakeLock? = null
 
-    fun startSirenAndVibration(scope: CoroutineScope, durationMillis: Long = 10_000L) {
+    fun startSirenAndVibration(scope: CoroutineScope, durationMillis: Long = 600_000L) {
+        EmergencyAudioController.stopAll()
         stop()
-        alarmJob = scope.launch(Dispatchers.Default) {
+        EmergencyAudioController.registerEmergencyStart(this)
+        acquireEmergencyWakeLock(durationMillis + 5_000L)
+
+        alarmJob = scope.launch(Dispatchers.IO) {
             requestEmergencyAudioFocus()
             triggerAlertVibration()
-            val pcmSamples = buildUrgentAlarmMotif(sampleRate = 22_050)
-            val bufferBytes = pcmSamples.size * 2
+            val sampleRate = 22_050
+            val pcmCycle = buildUrgentAlarmCycle(sampleRate = sampleRate)
+            val minBufBytes = AudioTrack.getMinBufferSize(
+                sampleRate,
+                AudioFormat.CHANNEL_OUT_MONO,
+                AudioFormat.ENCODING_PCM_16BIT
+            ).coerceAtLeast(sampleRate)
+            val bufferBytes = maxOf(minBufBytes, pcmCycle.size * 2)
 
             val track = runCatching {
                 AudioTrack.Builder()
@@ -329,35 +394,40 @@ class LocalAlertPlayer(private val context: Context) {
                     .setAudioFormat(
                         AudioFormat.Builder()
                             .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
-                            .setSampleRate(22_050)
+                            .setSampleRate(sampleRate)
                             .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
                             .build()
                     )
                     .setBufferSizeInBytes(bufferBytes)
-                    .setTransferMode(AudioTrack.MODE_STATIC)
+                    .setTransferMode(AudioTrack.MODE_STREAM)
                     .build()
             }.getOrNull()
 
             if (track != null && track.state == AudioTrack.STATE_INITIALIZED) {
                 activeTrack = track
-                runCatching { track.setVolume(0.86f) }
-                val start = System.currentTimeMillis()
-                while (isActive && System.currentTimeMillis() - start < durationMillis) {
-                    runCatching {
-                        track.stop()
-                        track.reloadStaticData()
-                        track.write(pcmSamples, 0, pcmSamples.size)
-                        track.play()
+                runCatching {
+                    track.setVolume(0.84f)
+                    track.play()
+                }
+                val startElapsed = SystemClock.elapsedRealtime()
+                var cycleCount = 0
+                while (isActive && SystemClock.elapsedRealtime() - startElapsed < durationMillis) {
+                    if (cycleCount > 0 && cycleCount % 3 == 0) {
+                        triggerAlertVibration()
                     }
-                    delay(1_450L)
+                    val written = runCatching {
+                        track.write(pcmCycle, 0, pcmCycle.size, AudioTrack.WRITE_BLOCKING)
+                    }.getOrDefault(-1)
+                    if (written < 0) break
+                    cycleCount += 1
                 }
             } else {
-                val generator = runCatching { ToneGenerator(AudioManager.STREAM_ALARM, 96) }.getOrNull()
+                val generator = runCatching { ToneGenerator(AudioManager.STREAM_ALARM, 90) }.getOrNull()
                 fallbackToneGenerator = generator
-                val start = System.currentTimeMillis()
-                while (isActive && System.currentTimeMillis() - start < durationMillis) {
-                    runCatching { generator?.startTone(ToneGenerator.TONE_CDMA_ALERT_CALL_GUARD, 650) }
-                    delay(1_100L)
+                val startElapsed = SystemClock.elapsedRealtime()
+                while (isActive && SystemClock.elapsedRealtime() - startElapsed < durationMillis) {
+                    runCatching { generator?.startTone(ToneGenerator.TONE_CDMA_SOFT_ERROR_LITE, 550) }
+                    delay(1_350L)
                 }
             }
             stop()
@@ -365,12 +435,14 @@ class LocalAlertPlayer(private val context: Context) {
     }
 
     /**
-     * Sonido suave y positivo ("Ok, llegué bien") con dos notas cálidas ascendentes (Do5 -> Sol5)
-     * y vibración corta de confirmación, distinto a la sirena de emergencia.
+     * Sonido suave y positivo ("Estoy bien" / avisos entre familiares) con dos notas cálidas ascendentes (Do5 -> Sol5)
+     * y vibración corta, independiente de si el teléfono está bloqueado.
      */
     fun playArrivalOkChime(scope: CoroutineScope) {
-        if (alarmJob?.isActive == true) return
-        alarmJob = scope.launch(Dispatchers.Default) {
+        if (EmergencyAudioController.isEmergencyPlaying()) return
+        stopChimeOnly()
+        acquireBriefChimeWakeLock()
+        chimeJob = scope.launch(Dispatchers.IO) {
             triggerShortHaptic()
             val sampleRate = 22_050
             val pcmSamples = buildArrivalOkChime(sampleRate = sampleRate)
@@ -396,27 +468,30 @@ class LocalAlertPlayer(private val context: Context) {
             }.getOrNull()
 
             if (track != null && track.state == AudioTrack.STATE_INITIALIZED) {
-                activeTrack = track
+                chimeTrack = track
                 runCatching {
-                    track.setVolume(0.72f)
+                    track.setVolume(0.85f)
                     track.write(pcmSamples, 0, pcmSamples.size)
                     track.play()
                 }
                 delay(900L)
             } else {
-                val generator = runCatching { ToneGenerator(AudioManager.STREAM_NOTIFICATION, 70) }.getOrNull()
-                fallbackToneGenerator = generator
-                runCatching { generator?.startTone(ToneGenerator.TONE_PROP_ACK, 260) }
+                val generator = runCatching { ToneGenerator(AudioManager.STREAM_NOTIFICATION, 82) }.getOrNull()
+                runCatching { generator?.startTone(ToneGenerator.TONE_PROP_ACK, 300) }
                 delay(450L)
+                runCatching {
+                    generator?.stopTone()
+                    generator?.release()
+                }
             }
-            stop()
+            stopChimeOnly()
         }
     }
 
     private fun buildArrivalOkChime(sampleRate: Int): ShortArray {
         val note1Samples = (sampleRate * 0.17).toInt()
         val gapSamples = (sampleRate * 0.04).toInt()
-        val note2Samples = (sampleRate * 0.28).toInt()
+        val note2Samples = (sampleRate * 0.30).toInt()
         val total = note1Samples + gapSamples + note2Samples
         val out = ShortArray(total)
 
@@ -436,25 +511,26 @@ class LocalAlertPlayer(private val context: Context) {
             }
         }
 
-        writeChimeNote(0, note1Samples, 523.25, 0.72) // Do5
-        writeChimeNote(note1Samples + gapSamples, note2Samples, 783.99, 0.78) // Sol5
+        writeChimeNote(0, note1Samples, 523.25, 0.78) // Do5
+        writeChimeNote(note1Samples + gapSamples, note2Samples, 783.99, 0.84) // Sol5
         return out
     }
 
     /**
-     * Motivo de alarma vecinal claro y urgente (Mi5 659 Hz -> La5 880 Hz con envolvente cosenoidal suave),
-     * audible en emergencias sin resultar estridente ni fatigante al oído.
+     * Tono de alerta cívica claro, firme y tolerable (La4 440 Hz -> Do#5 554.37 Hz)
+     * con ataque/caída cosenoidal suave y pausa integrada para transmisión continua MODE_STREAM.
      */
-    private fun buildUrgentAlarmMotif(sampleRate: Int): ShortArray {
-        val note1Samples = (sampleRate * 0.22).toInt()
+    private fun buildUrgentAlarmCycle(sampleRate: Int): ShortArray {
+        val note1Samples = (sampleRate * 0.24).toInt()
         val gapSamples = (sampleRate * 0.08).toInt()
-        val note2Samples = (sampleRate * 0.26).toInt()
-        val total = note1Samples + gapSamples + note2Samples
+        val note2Samples = (sampleRate * 0.28).toInt()
+        val cyclePauseSamples = (sampleRate * 0.95).toInt()
+        val total = note1Samples + gapSamples + note2Samples + cyclePauseSamples
         val out = ShortArray(total)
 
-        fun writeBalancedTone(offset: Int, length: Int, freqHz: Double, peakAmp: Double) {
-            val attack = (length * 0.14).toInt().coerceAtLeast(1)
-            val release = (length * 0.28).toInt().coerceAtLeast(1)
+        fun writeWarmPulse(offset: Int, length: Int, freqHz: Double, peakAmp: Double) {
+            val attack = (length * 0.18).toInt().coerceAtLeast(1)
+            val release = (length * 0.32).toInt().coerceAtLeast(1)
             for (i in 0 until length) {
                 val env = when {
                     i < attack -> 0.5 * (1.0 - cos(PI * i.toDouble() / attack))
@@ -466,15 +542,43 @@ class LocalAlertPlayer(private val context: Context) {
                 }.coerceIn(0.0, 1.0)
                 val t = i.toDouble() / sampleRate
                 val fundamental = sin(2.0 * PI * freqHz * t)
-                val harmonic2 = 0.20 * sin(2.0 * PI * (freqHz * 2.0) * t)
-                val sample = ((fundamental + harmonic2) / 1.20) * peakAmp * env * Short.MAX_VALUE
+                val warmHarmonic = 0.14 * sin(2.0 * PI * (freqHz * 2.0) * t)
+                val subBody = 0.08 * sin(2.0 * PI * (freqHz * 0.5) * t)
+                val sample = ((fundamental + warmHarmonic + subBody) / 1.22) * peakAmp * env * Short.MAX_VALUE
                 out[offset + i] = sample.toInt().coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).toShort()
             }
         }
 
-        writeBalancedTone(0, note1Samples, 659.25, 0.72) // Mi5
-        writeBalancedTone(note1Samples + gapSamples, note2Samples, 880.00, 0.76) // La5
+        writeWarmPulse(0, note1Samples, 440.00, 0.64) // La4
+        writeWarmPulse(note1Samples + gapSamples, note2Samples, 554.37, 0.68) // Do#5
         return out
+    }
+
+    private fun acquireEmergencyWakeLock(timeoutMs: Long) {
+        runCatching {
+            releaseEmergencyWakeLock()
+            val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return
+            val wl = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "RedActiva:ContinuousAlarmWake")
+            wl.setReferenceCounted(false)
+            wl.acquire(timeoutMs.coerceIn(10_000L, 610_000L))
+            wakeLock = wl
+        }
+    }
+
+    private fun releaseEmergencyWakeLock() {
+        runCatching {
+            wakeLock?.let { if (it.isHeld) it.release() }
+        }
+        wakeLock = null
+    }
+
+    private fun acquireBriefChimeWakeLock() {
+        runCatching {
+            val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return
+            val wl = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "RedActiva:FamilyChimeWake")
+            wl.setReferenceCounted(false)
+            wl.acquire(3_000L)
+        }
     }
 
     private fun requestEmergencyAudioFocus() {
@@ -554,13 +658,14 @@ class LocalAlertPlayer(private val context: Context) {
         }
     }
 
-    fun stop() {
+    fun stopEmergencyOnly() {
+        EmergencyAudioController.clearIfPlayer(this)
         alarmJob?.cancel()
         alarmJob = null
-        runCatching {
-            activeTrack?.stop()
-            activeTrack?.release()
-        }
+        runCatching { activeTrack?.pause() }
+        runCatching { activeTrack?.flush() }
+        runCatching { activeTrack?.stop() }
+        runCatching { activeTrack?.release() }
         activeTrack = null
         runCatching {
             fallbackToneGenerator?.stopTone()
@@ -568,6 +673,20 @@ class LocalAlertPlayer(private val context: Context) {
         }
         fallbackToneGenerator = null
         abandonEmergencyAudioFocus()
+        releaseEmergencyWakeLock()
         runCatching { getVibrator()?.cancel() }
+    }
+
+    private fun stopChimeOnly() {
+        chimeJob?.cancel()
+        chimeJob = null
+        runCatching { chimeTrack?.stop() }
+        runCatching { chimeTrack?.release() }
+        chimeTrack = null
+    }
+
+    fun stop() {
+        stopEmergencyOnly()
+        stopChimeOnly()
     }
 }

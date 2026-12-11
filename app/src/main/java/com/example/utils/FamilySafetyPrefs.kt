@@ -3,6 +3,7 @@ package com.example.utils
 import android.content.Context
 import com.example.data.GeoUtils
 import com.example.data.HabitualSafeZone
+import com.example.data.RelativeHabitualZone
 import com.example.data.UserProfile
 import org.json.JSONArray
 import org.json.JSONObject
@@ -17,6 +18,8 @@ object FamilySafetyPrefs {
     private fun initializedKey(userId: String) = "habitual_zones_init_$userId"
     private fun phoneKey(linkId: String) = "local_rel_phone_$linkId"
     private fun cooldownKey(userId: String, zoneId: String) = "zone_cd_${userId}_$zoneId"
+    private fun relativeZoneInsideKey(userId: String, zoneId: String) = "rel_zone_in_${userId}_$zoneId"
+    private fun relativeZoneCooldownKey(userId: String, zoneId: String) = "rel_zone_cd_${userId}_$zoneId"
 
     fun loadZones(context: Context, userId: String, profile: UserProfile? = null): List<HabitualSafeZone> {
         if (userId.isBlank()) return emptyList()
@@ -214,6 +217,53 @@ object FamilySafetyPrefs {
             .edit()
             .putString(phoneKey(linkId), clean)
             .apply()
+    }
+
+    fun evaluateRelativeZoneExits(
+        context: Context,
+        userId: String,
+        zones: List<RelativeHabitualZone>,
+        latitude: Double,
+        longitude: Double,
+        accuracyMeters: Float
+    ): List<RelativeHabitualZone> {
+        if (userId.isBlank() || accuracyMeters > 120f) return emptyList()
+        val activeZones = zones.filter { it.enabled && it.targetUid == userId && it.zoneId.isNotBlank() }
+        if (activeZones.isEmpty()) return emptyList()
+
+        val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val editor = prefs.edit()
+        val now = System.currentTimeMillis()
+        val exited = mutableListOf<RelativeHabitualZone>()
+        var modified = false
+
+        activeZones.forEach { zone ->
+            val insideKey = relativeZoneInsideKey(userId, zone.zoneId)
+            val cdKey = relativeZoneCooldownKey(userId, zone.zoneId)
+            val dist = GeoUtils.distanceMeters(latitude, longitude, zone.latitude, zone.longitude)
+            if (!prefs.contains(insideKey)) {
+                editor.putBoolean(insideKey, dist <= zone.radiusMeters)
+                modified = true
+            } else {
+                val prevInside = prefs.getBoolean(insideKey, false)
+                if (!prevInside && dist <= zone.radiusMeters) {
+                    editor.putBoolean(insideKey, true)
+                    modified = true
+                } else if (prevInside && dist >= zone.radiusMeters + HYSTERESIS_METERS) {
+                    val lastEvent = prefs.getLong(cdKey, 0L)
+                    if ((now - lastEvent) >= EVENT_COOLDOWN_MS) {
+                        exited.add(zone)
+                        editor.putLong(cdKey, now)
+                    }
+                    editor.putBoolean(insideKey, false)
+                    modified = true
+                }
+            }
+        }
+        if (modified) {
+            editor.apply()
+        }
+        return exited
     }
 
     fun getLocalRelativePhone(context: Context, linkId: String): String {

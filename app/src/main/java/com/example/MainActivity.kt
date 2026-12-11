@@ -122,6 +122,7 @@ import com.example.data.MunicipalWeatherInfo
 import com.example.data.MunicipalityChatMessage
 import com.example.data.PanicAlert
 import com.example.data.RedActivaRepository
+import com.example.data.RelativeHabitualZone
 import com.example.data.ReportComment
 import com.example.data.TrafficLightStatus
 import com.example.data.UserProfile
@@ -139,6 +140,7 @@ import com.example.ui.screens.MunicipioScreen
 import com.example.ui.screens.PrivacyPolicyScreen
 import com.example.ui.screens.QuickChatScreen
 import com.example.ui.screens.RegistrationScreen
+import com.example.ui.screens.RelativeHabitualZonesScreen
 import com.example.ui.screens.ReportsFeedScreen
 import com.example.ui.screens.resolvedRelativeName
 import com.example.ui.theme.CivicSky
@@ -151,6 +153,7 @@ import com.example.utils.AlertMonitorPrefs
 import com.example.utils.AlertNotificationHelper
 import com.example.utils.AppThemePrefs
 import com.example.utils.EmergencyActions
+import com.example.utils.EmergencyAudioController
 import com.example.utils.FamilySafetyPrefs
 import com.example.utils.LocalAlertPlayer
 import com.example.utils.LocationAccuracyHelper
@@ -226,13 +229,17 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
-        if (keyCode == KeyEvent.KEYCODE_VOLUME_UP || keyCode == KeyEvent.KEYCODE_VOLUME_DOWN) {
+        if (keyCode == KeyEvent.KEYCODE_VOLUME_UP ||
+            keyCode == KeyEvent.KEYCODE_VOLUME_DOWN ||
+            keyCode == KeyEvent.KEYCODE_VOLUME_MUTE
+        ) {
             silenceAllActiveSirens()
         }
         return super.onKeyDown(keyCode, event)
     }
 
     private fun silenceAllActiveSirens() {
+        EmergencyAudioController.stopAll()
         activeStopSirenAction?.invoke()
         if (AlertMonitorPrefs.isEnabled(this)) {
             runCatching {
@@ -382,10 +389,13 @@ private fun AuthenticatedShell(
 
     DisposableEffect(Unit) {
         AlertNotificationHelper.ensureChannel(context)
-        onRegisterStopSiren { localAlertPlayer.stop() }
+        onRegisterStopSiren {
+            EmergencyAudioController.stopAll()
+            localAlertPlayer.stopEmergencyOnly()
+        }
         onDispose {
             onRegisterStopSiren(null)
-            localAlertPlayer.stop()
+            localAlertPlayer.stopEmergencyOnly()
         }
     }
 
@@ -417,6 +427,8 @@ private fun AuthenticatedShell(
     val familyLinksState by viewModel.familyLinksState.collectAsStateWithLifecycle()
     val selectedQuickChatLinkId by viewModel.selectedQuickChatLinkId.collectAsStateWithLifecycle()
     val quickChatMessagesState by viewModel.quickChatMessagesState.collectAsStateWithLifecycle()
+    val recentIncomingQuickMessages by viewModel.recentIncomingQuickMessages.collectAsStateWithLifecycle()
+    val relativeHabitualZonesState by viewModel.relativeHabitualZonesState.collectAsStateWithLifecycle()
     val familyLiveLocationsState by viewModel.familyLiveLocationsState.collectAsStateWithLifecycle()
     val municipalBulletins by viewModel.municipalBulletins.collectAsStateWithLifecycle()
     val municipalWeather by viewModel.municipalWeather.collectAsStateWithLifecycle()
@@ -518,6 +530,8 @@ private fun AuthenticatedShell(
                     familyLinks = (familyLinksState as? UiState.Success)?.data.orEmpty(),
                     selectedQuickChatLinkId = selectedQuickChatLinkId,
                     quickChatMessages = (quickChatMessagesState as? UiState.Success)?.data.orEmpty(),
+                    recentIncomingQuickMessages = recentIncomingQuickMessages,
+                    relativeHabitualZones = (relativeHabitualZonesState as? UiState.Success)?.data.orEmpty(),
                     familyLiveLocations = (familyLiveLocationsState as? UiState.Success)?.data.orEmpty(),
                     municipalBulletins = municipalBulletins,
                     municipalWeather = municipalWeather,
@@ -540,7 +554,7 @@ private fun AuthenticatedShell(
                     onConsumeOpenFamilyTab = onConsumeOpenFamilyTab,
                     onOpenAlert = { alert ->
                         onSilenceAllSirens()
-                        localAlertPlayer.stop()
+                        localAlertPlayer.stopEmergencyOnly()
                         viewModel.selectAlert(alert.id)
                         if (!alert.silentMode) {
                             localAlertPlayer.triggerShortHaptic()
@@ -548,13 +562,13 @@ private fun AuthenticatedShell(
                     },
                     onCloseAlertScreen = {
                         onSilenceAllSirens()
-                        localAlertPlayer.stop()
+                        localAlertPlayer.stopEmergencyOnly()
                         viewModel.selectAlert(null)
                         viewModel.stopSimulacro()
                     },
                     onStartSimulacro = {
                         viewModel.startLocalSimulacro(profile)
-                        localAlertPlayer.startSirenAndVibration(scope, durationMillis = 10_000L)
+                        localAlertPlayer.startSirenAndVibration(scope, durationMillis = 600_000L)
                         val sampleAlert = PanicAlert(
                             id = "simulacro_local_1",
                             userId = profile.userId,
@@ -582,14 +596,14 @@ private fun AuthenticatedShell(
                         )
                     },
                     onPlayBalancedAlarm = {
-                        localAlertPlayer.startSirenAndVibration(scope, durationMillis = 10_000L)
+                        localAlertPlayer.startSirenAndVibration(scope, durationMillis = 600_000L)
                     },
                     onPlayArrivalOkChime = {
                         localAlertPlayer.playArrivalOkChime(scope)
                     },
                     onStopSiren = {
                         onSilenceAllSirens()
-                        localAlertPlayer.stop()
+                        localAlertPlayer.stopEmergencyOnly()
                     },
                     viewModel = viewModel,
                     onSignOut = {
@@ -628,6 +642,8 @@ private fun RedActivaMainContent(
     familyLinks: List<FamilyLink>,
     selectedQuickChatLinkId: String?,
     quickChatMessages: List<FamilyQuickMessage>,
+    recentIncomingQuickMessages: List<Pair<String, FamilyQuickMessage>>,
+    relativeHabitualZones: List<RelativeHabitualZone>,
     familyLiveLocations: List<FamilyLiveLocation>,
     municipalBulletins: List<MunicipalBulletinItem>,
     municipalWeather: MunicipalWeatherInfo?,
@@ -666,6 +682,7 @@ private fun RedActivaMainContent(
     var showCreateReportDialog by remember { mutableStateOf(false) }
     var showWalkSetupDialog by remember { mutableStateOf(false) }
     var liveFamilyMapLinkId by rememberSaveable { mutableStateOf<String?>(null) }
+    var habitualZonesLinkId by rememberSaveable { mutableStateOf<String?>(null) }
     var habitualZones by remember(profile.userId, profile.latitude, profile.longitude) {
         mutableStateOf(FamilySafetyPrefs.loadZones(context, profile.userId, profile))
     }
@@ -749,8 +766,9 @@ private fun RedActivaMainContent(
     val isSharingLiveToAnyRelative = remember(familyLinks, profile.userId) {
         familyLinks.any { it.isAccepted && it.isSharingLiveBy(profile.userId) }
     }
-    val hasEnabledHabitualZones = remember(habitualZones) {
-        habitualZones.any { it.enabled }
+    val hasEnabledHabitualZones = remember(habitualZones, relativeHabitualZones, profile.userId) {
+        habitualZones.any { it.enabled } ||
+            relativeHabitualZones.any { it.enabled && it.targetUid == profile.userId }
     }
     val shouldStreamGps = followCurrentGps ||
         activeWalkSession?.liveLocationActive == true ||
@@ -767,8 +785,8 @@ private fun RedActivaMainContent(
         }
     }
 
-    // Evaluar entradas y salidas de zonas habituales ("Casa", "Trabajo", "Colegio")
-    LaunchedEffect(liveGpsFix, profile.userId) {
+    // Evaluar entradas/salidas de zonas propias y salidas de zonas marcadas por familiares
+    LaunchedEffect(liveGpsFix, profile.userId, relativeHabitualZones) {
         val fix = liveGpsFix ?: return@LaunchedEffect
         val events = FamilySafetyPrefs.evaluateTransitions(
             context = context,
@@ -783,6 +801,18 @@ private fun RedActivaMainContent(
             events.forEach { ev ->
                 viewModel.publishHabitualZoneEvent(ev)
             }
+        }
+
+        val relativeExits = FamilySafetyPrefs.evaluateRelativeZoneExits(
+            context = context,
+            userId = profile.userId,
+            zones = relativeHabitualZones,
+            latitude = fix.latitude,
+            longitude = fix.longitude,
+            accuracyMeters = fix.accuracyMeters
+        )
+        relativeExits.forEach { exitedZone ->
+            viewModel.publishRelativeZoneExitEvent(exitedZone)
         }
     }
 
@@ -853,9 +883,25 @@ private fun RedActivaMainContent(
         }
     }
 
-    // Solicitudes de ubicación en vivo y avisos 'Ya llegué a casa' en primer plano (strict < 15 min)
+    // Solicitudes de vínculo, ubicación en vivo, compartición activa y avisos 'Ya llegué a casa' (con sonido obligatorio)
     LaunchedEffect(familyLinks, profile.userId) {
         val now = System.currentTimeMillis()
+        familyLinks.filter { it.isIncomingPendingFor(profile.userId) }.forEach { req ->
+            val createdMs = req.createdAt?.toDate()?.time ?: 0L
+            if (createdMs > 0L && (now - createdMs) in 0L..(10L * 60L * 1000L)) {
+                val reqKey = "linkreq_${req.id}"
+                if (AlertMonitorPrefs.markFamilyEventIfNew(context, reqKey)) {
+                    AlertNotificationHelper.showFamilyRequestNotification(
+                        context = context,
+                        linkId = req.id,
+                        requesterName = req.requesterName.ifBlank { "Familiar" },
+                        relationLabel = req.relationLabel.ifBlank { "Familiar" }
+                    )
+                    onPlayArrivalOkChime()
+                }
+            }
+        }
+
         familyLinks.filter { it.isAccepted }.forEach { link ->
             if (link.isLocationRequestedFromMe(profile.userId) && link.locationRequestAtMs > 0L) {
                 val reqAgeMs = now - link.locationRequestAtMs
@@ -866,6 +912,24 @@ private fun RedActivaMainContent(
                             context = context,
                             linkId = link.id,
                             requesterName = link.locationRequestFromName.ifBlank { link.relativeName(profile.userId) }
+                        )
+                        onPlayArrivalOkChime()
+                    }
+                }
+            }
+            if (link.locationShareFromUid.isNotBlank() &&
+                link.locationShareFromUid != profile.userId &&
+                link.locationShareId.isNotBlank() &&
+                link.locationShareAtMs > 0L
+            ) {
+                val shareAgeMs = now - link.locationShareAtMs
+                if (shareAgeMs in 0L..(10L * 60L * 1000L)) {
+                    val shareKey = "locshare_${link.id}_${link.locationShareId}"
+                    if (AlertMonitorPrefs.markFamilyEventIfNew(context, shareKey)) {
+                        AlertNotificationHelper.showFamilyLiveLocationSharedNotification(
+                            context = context,
+                            linkId = link.id,
+                            sharerName = link.locationShareFromName.ifBlank { link.relativeName(profile.userId) }
                         )
                         onPlayArrivalOkChime()
                     }
@@ -889,6 +953,28 @@ private fun RedActivaMainContent(
         }
     }
 
+    // Mensajes entrantes de Chat Rápido entre familiares (siempre con sonido)
+    LaunchedEffect(recentIncomingQuickMessages, familyLinks, profile.userId) {
+        val now = System.currentTimeMillis()
+        recentIncomingQuickMessages.forEach { (linkId, msg) ->
+            val msgMs = msg.createdAt?.toDate()?.time ?: 0L
+            if (msgMs > 0L && (now - msgMs) in 0L..(10L * 60L * 1000L)) {
+                val qmKey = "qm_${linkId}_${msg.id}"
+                if (AlertMonitorPrefs.markFamilyEventIfNew(context, qmKey)) {
+                    val fallbackName = familyLinks.firstOrNull { it.id == linkId }?.relativeName(profile.userId) ?: "Familiar"
+                    AlertNotificationHelper.showFamilyQuickMessageNotification(
+                        context = context,
+                        linkId = linkId,
+                        msgId = msg.id,
+                        senderName = msg.senderName.ifBlank { fallbackName },
+                        text = msg.text
+                    )
+                    onPlayArrivalOkChime()
+                }
+            }
+        }
+    }
+
     // Eventos de familiares en primer plano (cada viaje independiente; estricto < 15 min para no disparar betas viejas)
     LaunchedEffect(familyLiveLocations, profile.userId) {
         val now = System.currentTimeMillis()
@@ -905,14 +991,20 @@ private fun RedActivaMainContent(
                             memberId = loc.userId,
                             eventKey = "ci_${loc.checkInAtMs}",
                             title = "\u2714\uFE0F ${loc.displayName}: Estoy bien",
-                            message = loc.checkInText
+                            message = loc.checkInText,
+                            isZoneAlert = false
                         )
                         onPlayArrivalOkChime()
                     }
                 }
             }
 
-            if (loc.zoneEventText.isNotBlank() && loc.zoneEventAtMs > 0L && loc.zoneEventId.isNotBlank()) {
+            val zoneAudienceMatches = loc.zoneEventNotifyUid.isBlank() || loc.zoneEventNotifyUid == profile.userId
+            if (zoneAudienceMatches &&
+                loc.zoneEventText.isNotBlank() &&
+                loc.zoneEventAtMs > 0L &&
+                loc.zoneEventId.isNotBlank()
+            ) {
                 val zAge = now - loc.zoneEventAtMs
                 if (zAge in 0L..(15L * 60L * 1000L)) {
                     val zKey = "zn_${loc.userId}_${loc.zoneEventId}"
@@ -921,8 +1013,9 @@ private fun RedActivaMainContent(
                             context = context,
                             memberId = loc.userId,
                             eventKey = "zn_${loc.zoneEventId}",
-                            title = "\uD83D\uDCCD ${loc.displayName} · Zona segura",
-                            message = loc.zoneEventText
+                            title = "\uD83D\uDCCD ${loc.displayName} · Zona habitual",
+                            message = loc.zoneEventText,
+                            isZoneAlert = true
                         )
                         onPlayArrivalOkChime()
                     }
@@ -1074,6 +1167,49 @@ private fun RedActivaMainContent(
             relativeName = relName,
             location = relLoc,
             onDismiss = { liveFamilyMapLinkId = null }
+        )
+        return
+    }
+
+    val habitualZonesLink = remember(habitualZonesLinkId, familyLinks) {
+        habitualZonesLinkId?.let { id -> familyLinks.firstOrNull { it.id == id && it.isAccepted } }
+    }
+    if (habitualZonesLink != null) {
+        val relUid = habitualZonesLink.relativeUid(profile.userId)
+        val relLoc = familyLiveLocations.firstOrNull { it.userId == relUid }
+        val zonesForLink = remember(relativeHabitualZones, habitualZonesLink.id) {
+            relativeHabitualZones.filter { it.linkId == habitualZonesLink.id }
+        }
+        BackHandler { habitualZonesLinkId = null }
+        RelativeHabitualZonesScreen(
+            profile = profile,
+            activeZone = activeZone,
+            link = habitualZonesLink,
+            relativeLocation = relLoc,
+            zonesForLink = zonesForLink,
+            liveGpsFix = liveGpsFix,
+            isBusy = isBusy,
+            onSaveZone = { targetUid, targetName, name, addressLabel, lat, lng, radius, onSaved ->
+                viewModel.saveRelativeHabitualZone(
+                    link = habitualZonesLink,
+                    profile = profile,
+                    targetUid = targetUid,
+                    targetName = targetName,
+                    name = name,
+                    addressLabel = addressLabel,
+                    latitude = lat,
+                    longitude = lng,
+                    radiusMeters = radius,
+                    onSaved = onSaved
+                )
+            },
+            onToggleZone = { zoneId, enabled ->
+                viewModel.toggleRelativeHabitualZone(habitualZonesLink.id, zoneId, enabled)
+            },
+            onDeleteZone = { zoneId ->
+                viewModel.deleteRelativeHabitualZone(habitualZonesLink.id, zoneId)
+            },
+            onDismiss = { habitualZonesLinkId = null }
         )
         return
     }
@@ -1593,6 +1729,10 @@ private fun RedActivaMainContent(
                             },
                             onOpenQuickChat = { link -> viewModel.selectQuickChatLink(link.id) },
                             onOpenLiveFamilyMap = { link -> liveFamilyMapLinkId = link.id },
+                            onOpenRelativeZones = { link -> habitualZonesLinkId = link.id },
+                            relativeHabitualZonesCountByLink = remember(relativeHabitualZones) {
+                                relativeHabitualZones.groupingBy { it.linkId }.eachCount()
+                            },
                             onAcknowledgeArrivalOkAndCloseChat = { link ->
                                 onPlayArrivalOkChime()
                                 viewModel.acknowledgeArrivalOkAndCloseChat(link, profile) {

@@ -327,6 +327,10 @@ data class FamilyLink(
     val locationRequestFromName: String = "",
     val locationRequestId: String = "",
     val locationRequestAtMs: Long = 0L,
+    val locationShareFromUid: String = "",
+    val locationShareFromName: String = "",
+    val locationShareId: String = "",
+    val locationShareAtMs: Long = 0L,
     val quickChatEpoch: Long = 1L,
     val quickChatAwaitingOkUid: String = "",
     val quickChatArrivalId: String = "",
@@ -399,6 +403,7 @@ data class FamilyLiveLocation(
     val zoneEventText: String = "",
     val zoneEventAtMs: Long = 0L,
     val zoneEventId: String = "",
+    val zoneEventNotifyUid: String = "",
     val liveLocationActive: Boolean = false,
     val authorizedViewerUids: List<String> = emptyList(),
     @ServerTimestamp val updatedAt: Timestamp? = null
@@ -406,6 +411,27 @@ data class FamilyLiveLocation(
     val hasCoordinates: Boolean
         get() = latitude != 0.0 && longitude != 0.0
 }
+
+@Keep
+@IgnoreExtraProperties
+data class RelativeHabitualZone(
+    @DocumentId val id: String = "",
+    val zoneId: String = "",
+    val linkId: String = "",
+    val memberUids: List<String> = emptyList(),
+    val createdByUid: String = "",
+    val createdByName: String = "",
+    val targetUid: String = "",
+    val targetName: String = "",
+    val name: String = "",
+    val addressLabel: String = "",
+    val latitude: Double = 0.0,
+    val longitude: Double = 0.0,
+    val radiusMeters: Double = 180.0,
+    val enabled: Boolean = true,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
 
 data class HabitualSafeZone(
     val id: String,

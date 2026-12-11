@@ -831,5 +831,119 @@ test("Live device presence, targeted family location sharing/request, and quick 
       updatedAt: new Date(Date.now() - 200),
     })
   );
+
+  // Bob shares live geo metadata (locationShare*) and triggers targeted zoneEventNotifyUid notification
+  await assertSucceeds(
+    bobDb.collection("family_links").doc(linkId).update({
+      sharingLiveFromUids: [BOB_UID],
+      locationShareFromUid: BOB_UID,
+      locationShareFromName: "María Pérez",
+      locationShareId: "locshare_1",
+      locationShareAtMs: Date.now() - 100,
+      updatedAt: new Date(Date.now() - 100),
+    })
+  );
+  await assertSucceeds(
+    bobDb.collection("family_locations").doc(BOB_UID).set({
+      userId: BOB_UID,
+      displayName: "María Pérez",
+      latitude: -34.636,
+      longitude: -58.826,
+      locationLabel: "Colegio",
+      transportLabel: "Caminando",
+      destinationLabel: "Casa",
+      walkStatus: "IDLE",
+      zoneEventText: "Salió de la zona habitual 'Colegio' (180 m)",
+      zoneEventAtMs: Date.now() - 90,
+      zoneEventId: "rzn_zone1_1",
+      zoneEventNotifyUid: ALICE_UID,
+      liveLocationActive: true,
+      authorizedViewerUids: [ALICE_UID],
+      updatedAt: new Date(Date.now() - 90),
+    })
+  );
+
+  // Alice creates a per-relative Habitual Zone for Bob inside /family_links/{linkId}/habitual_zones/{zoneId}
+  const rzoneRef = aliceDb
+    .collection("family_links")
+    .doc(linkId)
+    .collection("habitual_zones")
+    .doc("rzone_1");
+  await assertSucceeds(
+    rzoneRef.set({
+      zoneId: "rzone_1",
+      linkId,
+      memberUids: [ALICE_UID, BOB_UID],
+      createdByUid: ALICE_UID,
+      createdByName: "Juan Pérez",
+      targetUid: BOB_UID,
+      targetName: "María Pérez",
+      name: "Colegio",
+      addressLabel: "Belgrano 450, Moreno",
+      latitude: -34.636,
+      longitude: -58.826,
+      radiusMeters: 180,
+      enabled: true,
+      createdAt: new Date(Date.now() - 80),
+      updatedAt: new Date(Date.now() - 80),
+    })
+  );
+
+  // Bob (target relative) can read and delete it, but cannot toggle Alice's configured zone; Alice can toggle it
+  await assertSucceeds(
+    bobDb
+      .collection("family_links")
+      .doc(linkId)
+      .collection("habitual_zones")
+      .where("memberUids", "array-contains", BOB_UID)
+      .get()
+  );
+  await assertFails(
+    bobDb
+      .collection("family_links")
+      .doc(linkId)
+      .collection("habitual_zones")
+      .doc("rzone_1")
+      .update({ enabled: false, updatedAt: new Date(Date.now() - 60) })
+  );
+  await assertSucceeds(
+    rzoneRef.update({ enabled: false, updatedAt: new Date(Date.now() - 50) })
+  );
+
+  // Intruder Charlie cannot read, list, create, or delete relative habitual zones
+  await assertFails(
+    charlieDb
+      .collection("family_links")
+      .doc(linkId)
+      .collection("habitual_zones")
+      .doc("rzone_1")
+      .get()
+  );
+  await assertFails(
+    charlieDb
+      .collection("family_links")
+      .doc(linkId)
+      .collection("habitual_zones")
+      .where("memberUids", "array-contains", ALICE_UID)
+      .get()
+  );
+  await assertFails(
+    charlieDb
+      .collection("family_links")
+      .doc(linkId)
+      .collection("habitual_zones")
+      .doc("rzone_1")
+      .delete()
+  );
+
+  // Target Bob can delete the zone cleanly
+  await assertSucceeds(
+    bobDb
+      .collection("family_links")
+      .doc(linkId)
+      .collection("habitual_zones")
+      .doc("rzone_1")
+      .delete()
+  );
 });
 

@@ -23,6 +23,7 @@ import com.example.data.PanicAlert
 import com.example.data.PlanTier
 import com.example.data.REPORT_MAP_TTL_MS
 import com.example.data.RedActivaRepository
+import com.example.data.RelativeHabitualZone
 import com.example.data.ReportCategory
 import com.example.data.ReportComment
 import com.example.data.TrafficLightStatus
@@ -230,6 +231,39 @@ class RedActivaViewModel(
             }
         }.toUiStateFlow("Error al cargar chat rápido familiar")
 
+    val recentIncomingQuickMessages: StateFlow<List<Pair<String, FamilyQuickMessage>>> =
+        familyLinksState.flatMapLatest { linksUi ->
+            val accepted = (linksUi as? UiState.Success)?.data?.filter { it.isAccepted }?.distinctBy { it.id }.orEmpty()
+            if (accepted.isEmpty()) {
+                flowOf(emptyList())
+            } else {
+                combine(accepted.map { link ->
+                    val epoch = link.quickChatEpoch.coerceAtLeast(1L)
+                    repository.observeFamilyQuickMessages(link.id).map { msgs ->
+                        msgs.filter { it.userId != currentUserId && it.sessionEpoch == epoch }
+                            .map { link.id to it }
+                    }
+                }) { arrays ->
+                    arrays.flatMap { it }
+                }
+            }
+        }.catch { emit(emptyList()) }
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), emptyList())
+
+    val relativeHabitualZonesState: StateFlow<UiState<List<RelativeHabitualZone>>> =
+        familyLinksState.flatMapLatest { linksUi ->
+            val accepted = (linksUi as? UiState.Success)?.data?.filter { it.isAccepted }?.distinctBy { it.id }.orEmpty()
+            if (accepted.isEmpty()) {
+                flowOf(emptyList())
+            } else {
+                combine(accepted.map { link ->
+                    repository.observeRelativeHabitualZones(link.id)
+                }) { arrays ->
+                    arrays.flatMap { it }
+                }
+            }
+        }.toUiStateFlow("Error al cargar zonas habituales por familiar")
+
     val familyLiveLocationsState: StateFlow<UiState<List<FamilyLiveLocation>>> =
         repository.observeAuthorizedFamilyLocations(currentUserId)
             .toUiStateFlow("Error al observar ubicación de familiares")
@@ -305,7 +339,7 @@ class RedActivaViewModel(
 
     private val _batteryStatus = MutableStateFlow(-1 to false)
     private val _latestCheckIn = MutableStateFlow<Pair<String, Long>?>(null)
-    private val _latestZoneEvent = MutableStateFlow<Triple<String, Long, String>?>(null)
+    private val _latestZoneEvent = MutableStateFlow<ZoneEventPayload?>(null)
 
     private val _actionMessage = MutableStateFlow<String?>(null)
     val actionMessage: StateFlow<String?> = _actionMessage.asStateFlow()
@@ -531,14 +565,22 @@ class RedActivaViewModel(
                     batteryCharging = battery.second,
                     checkInText = checkIn?.first.orEmpty(),
                     checkInAtMs = checkIn?.second ?: 0L,
-                    zoneEventText = zoneEvent?.first.orEmpty(),
-                    zoneEventAtMs = zoneEvent?.second ?: 0L,
-                    zoneEventId = zoneEvent?.third.orEmpty(),
+                    zoneEventText = zoneEvent?.text.orEmpty(),
+                    zoneEventAtMs = zoneEvent?.atMs ?: 0L,
+                    zoneEventId = zoneEvent?.eventId.orEmpty(),
+                    zoneEventNotifyUid = zoneEvent?.notifyUid.orEmpty(),
                     liveLocationActive = exposeCoordinates
                 )
             }
         }
     }
+
+    private data class ZoneEventPayload(
+        val text: String,
+        val atMs: Long,
+        val eventId: String,
+        val notifyUid: String = ""
+    )
 
     private data class Quad<A, B, C, D>(val a: A, val b: B, val c: C, val d: D)
 
@@ -599,7 +641,69 @@ class RedActivaViewModel(
     fun publishHabitualZoneEvent(eventText: String) {
         val now = System.currentTimeMillis()
         val eventId = "zn_${now}_${eventText.hashCode()}"
-        _latestZoneEvent.value = Triple(eventText.take(120), now, eventId)
+        _latestZoneEvent.value = ZoneEventPayload(eventText.take(120), now, eventId, notifyUid = "")
+    }
+
+    fun publishRelativeZoneExitEvent(zone: RelativeHabitualZone) {
+        val now = System.currentTimeMillis()
+        val eventId = "rzn_${zone.zoneId}_$now"
+        val text = "Salió de la zona habitual '${zone.name}' (${zone.radiusMeters.toInt()} m)"
+        _latestZoneEvent.value = ZoneEventPayload(
+            text = text.take(120),
+            atMs = now,
+            eventId = eventId,
+            notifyUid = zone.createdByUid
+        )
+    }
+
+    fun saveRelativeHabitualZone(
+        link: FamilyLink,
+        profile: UserProfile,
+        targetUid: String,
+        targetName: String,
+        name: String,
+        addressLabel: String,
+        latitude: Double,
+        longitude: Double,
+        radiusMeters: Double,
+        onSaved: () -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            val res = repository.saveRelativeHabitualZone(
+                link = link,
+                profile = profile,
+                targetUid = targetUid,
+                targetName = targetName,
+                name = name,
+                addressLabel = addressLabel,
+                latitude = latitude,
+                longitude = longitude,
+                radiusMeters = radiusMeters
+            )
+            _isBusy.value = false
+            res.onSuccess {
+                _actionMessage.value = "Zona '${name.trim()}' guardada para $targetName."
+                onSaved()
+            }.onFailure {
+                _actionMessage.value = it.localizedMessage ?: "No se pudo guardar la zona habitual"
+            }
+        }
+    }
+
+    fun toggleRelativeHabitualZone(linkId: String, zoneId: String, enabled: Boolean) {
+        viewModelScope.launch {
+            repository.toggleRelativeHabitualZone(linkId, zoneId, enabled)
+                .onFailure { _actionMessage.value = it.localizedMessage ?: "No se pudo actualizar la zona" }
+        }
+    }
+
+    fun deleteRelativeHabitualZone(linkId: String, zoneId: String) {
+        viewModelScope.launch {
+            repository.deleteRelativeHabitualZone(linkId, zoneId)
+                .onSuccess { _actionMessage.value = "Zona habitual eliminada." }
+                .onFailure { _actionMessage.value = it.localizedMessage ?: "No se pudo eliminar la zona" }
+        }
     }
 
     private fun startLocalWalkTicker(session: WalkSession) {
@@ -827,8 +931,9 @@ class RedActivaViewModel(
     fun toggleShareLiveLocation(link: FamilyLink) {
         val currentlySharing = link.isSharingLiveBy(currentUserId)
         val relName = link.relativeName(currentUserId)
+        val myName = (profileState.value as? UiState.Success)?.data?.fullName.orEmpty()
         viewModelScope.launch {
-            repository.setFamilyLiveLocationSharing(link.id, !currentlySharing)
+            repository.setFamilyLiveLocationSharing(link.id, !currentlySharing, myName)
                 .onSuccess {
                     _actionMessage.value = if (!currentlySharing) {
                         "Compartiendo tu geolocalización en tiempo real con $relName."
@@ -853,8 +958,9 @@ class RedActivaViewModel(
 
     fun respondFamilyLiveLocationRequest(link: FamilyLink, accept: Boolean) {
         val relName = link.relativeName(currentUserId)
+        val myName = (profileState.value as? UiState.Success)?.data?.fullName.orEmpty()
         viewModelScope.launch {
-            repository.respondFamilyLiveLocationRequest(link.id, accept)
+            repository.respondFamilyLiveLocationRequest(link.id, accept, myName)
                 .onSuccess {
                     _actionMessage.value = if (accept) {
                         "Aceptaste compartir tu geolocalización en tiempo real con $relName."

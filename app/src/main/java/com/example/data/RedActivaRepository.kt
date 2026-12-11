@@ -270,6 +270,23 @@ class RedActivaRepository(
         )
     }
 
+    fun observeRelativeHabitualZones(linkId: String): Flow<List<RelativeHabitualZone>> = flow {
+        val uid = requireUserId()
+        val path = "family_links/$linkId/habitual_zones"
+        emitAll(
+            db.collection("family_links")
+                .document(linkId)
+                .collection("habitual_zones")
+                .whereArrayContains("memberUids", uid)
+                .snapshots()
+                .map { snapshot ->
+                    snapshot.toObjects(RelativeHabitualZone::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        .sortedByDescending { it.updatedAt?.seconds ?: 0L }
+                }
+                .logFirestoreErrors(uid, OperationType.LIST, path)
+        )
+    }
+
     fun observeAuthorizedFamilyLocations(userId: String): Flow<List<FamilyLiveLocation>> = flow {
         val uid = requireUserId()
         check(uid == userId) { "Sesión cambiada; lectura bloqueada." }
@@ -1505,6 +1522,7 @@ class RedActivaRepository(
         zoneEventText: String,
         zoneEventAtMs: Long,
         zoneEventId: String,
+        zoneEventNotifyUid: String = "",
         liveLocationActive: Boolean
     ): Result<Unit> {
         val uid = auth.currentUser?.uid ?: return Result.success(Unit)
@@ -1531,6 +1549,7 @@ class RedActivaRepository(
                 "zoneEventText" to zoneEventText.trim().take(120),
                 "zoneEventAtMs" to zoneEventAtMs.coerceAtLeast(0L),
                 "zoneEventId" to zoneEventId.trim().take(128),
+                "zoneEventNotifyUid" to zoneEventNotifyUid.trim().take(128),
                 "liveLocationActive" to liveLocationActive,
                 "authorizedViewerUids" to cleanViewers,
                 "updatedAt" to FieldValue.serverTimestamp()
@@ -1545,7 +1564,11 @@ class RedActivaRepository(
         }
     }
 
-    suspend fun setFamilyLiveLocationSharing(linkId: String, isSharing: Boolean): Result<Unit> {
+    suspend fun setFamilyLiveLocationSharing(
+        linkId: String,
+        isSharing: Boolean,
+        sharerName: String = ""
+    ): Result<Unit> {
         val path = "family_links/$linkId"
         return try {
             val uid = requireUserId()
@@ -1559,6 +1582,15 @@ class RedActivaRepository(
                 updates["locationRequestFromName"] = ""
                 updates["locationRequestId"] = ""
                 updates["locationRequestAtMs"] = 0L
+                updates["locationShareFromUid"] = uid
+                updates["locationShareFromName"] = sharerName.trim().take(60).ifBlank { "Familiar" }
+                updates["locationShareId"] = "locshare_${UUID.randomUUID().toString().replace("-", "").take(12)}"
+                updates["locationShareAtMs"] = System.currentTimeMillis()
+            } else {
+                updates["locationShareFromUid"] = ""
+                updates["locationShareFromName"] = ""
+                updates["locationShareId"] = ""
+                updates["locationShareAtMs"] = 0L
             }
             db.collection("family_links").document(linkId).update(updates).await()
             Result.success(Unit)
@@ -1594,7 +1626,11 @@ class RedActivaRepository(
         }
     }
 
-    suspend fun respondFamilyLiveLocationRequest(linkId: String, accept: Boolean): Result<Unit> {
+    suspend fun respondFamilyLiveLocationRequest(
+        linkId: String,
+        accept: Boolean,
+        responderName: String = ""
+    ): Result<Unit> {
         val path = "family_links/$linkId"
         return try {
             val uid = requireUserId()
@@ -1608,6 +1644,10 @@ class RedActivaRepository(
             )
             if (accept) {
                 updates["sharingLiveFromUids"] = FieldValue.arrayUnion(uid)
+                updates["locationShareFromUid"] = uid
+                updates["locationShareFromName"] = responderName.trim().take(60).ifBlank { "Familiar" }
+                updates["locationShareId"] = "locshare_${UUID.randomUUID().toString().replace("-", "").take(12)}"
+                updates["locationShareAtMs"] = System.currentTimeMillis()
             }
             db.collection("family_links").document(linkId).update(updates).await()
             Result.success(Unit)
@@ -1615,6 +1655,99 @@ class RedActivaRepository(
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun saveRelativeHabitualZone(
+        link: FamilyLink,
+        profile: UserProfile,
+        targetUid: String,
+        targetName: String,
+        name: String,
+        addressLabel: String,
+        latitude: Double,
+        longitude: Double,
+        radiusMeters: Double
+    ): Result<Unit> {
+        var path = "family_links/${link.id}/habitual_zones"
+        return try {
+            val uid = requireUserId()
+            require(link.isAccepted && uid in link.memberUids && targetUid in link.memberUids && targetUid != uid) {
+                "Vínculo familiar inválido para guardar zona."
+            }
+            val cleanName = name.trim().take(40)
+            require(cleanName.length >= 2) { "Escribí un nombre válido para la zona (mín. 2 caracteres)." }
+            require(latitude in -90.0..90.0 && longitude in -180.0..180.0) { "Coordenadas inválidas." }
+            val cleanRadius = radiusMeters.coerceIn(50.0, 5000.0)
+            val zoneId = "rzone_${UUID.randomUUID().toString().replace("-", "").take(16)}"
+            val ref = db.collection("family_links").document(link.id)
+                .collection("habitual_zones").document(zoneId)
+            path = ref.path
+            ref.set(
+                mapOf(
+                    "zoneId" to zoneId,
+                    "linkId" to link.id,
+                    "memberUids" to link.memberUids,
+                    "createdByUid" to uid,
+                    "createdByName" to profile.fullName.trim().take(60).ifBlank { "Familiar" },
+                    "targetUid" to targetUid,
+                    "targetName" to targetName.trim().take(60).ifBlank { "Familiar" },
+                    "name" to cleanName,
+                    "addressLabel" to addressLabel.trim().take(120),
+                    "latitude" to latitude,
+                    "longitude" to longitude,
+                    "radiusMeters" to cleanRadius,
+                    "enabled" to true,
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun toggleRelativeHabitualZone(linkId: String, zoneId: String, enabled: Boolean): Result<Unit> {
+        val path = "family_links/$linkId/habitual_zones/$zoneId"
+        return try {
+            requireUserId()
+            require(linkId.isNotBlank() && zoneId.isNotBlank())
+            db.collection("family_links").document(linkId)
+                .collection("habitual_zones").document(zoneId)
+                .update(
+                    mapOf(
+                        "enabled" to enabled,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteRelativeHabitualZone(linkId: String, zoneId: String): Result<Unit> {
+        val path = "family_links/$linkId/habitual_zones/$zoneId"
+        return try {
+            requireUserId()
+            require(linkId.isNotBlank() && zoneId.isNotBlank())
+            db.collection("family_links").document(linkId)
+                .collection("habitual_zones").document(zoneId)
+                .delete()
+                .await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
             Result.failure(e)
         }
     }

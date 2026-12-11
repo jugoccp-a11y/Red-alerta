@@ -218,13 +218,17 @@ fun BarrioStreetMap(
     showHomePickerButton: Boolean = true,
     isFullscreen: Boolean = false,
     onToggleFullscreen: (() -> Unit)? = null,
+    zonePickerRadiusMeters: Double? = null,
+    externalCenterTrigger: Int = 0,
+    onZonePickerMoved: ((Double, Double) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
     val density = LocalDensity.current
+    val isZonePickerMode = zonePickerRadiusMeters != null
 
     var mapSizePx by remember { mutableStateOf(IntSize.Zero) }
-    var zoom by remember { mutableIntStateOf(DEFAULT_ZOOM) }
+    var zoom by remember { mutableIntStateOf(if (isZonePickerMode) 16 else DEFAULT_ZOOM) }
     var gestureScale by remember { mutableFloatStateOf(1f) }
     var viewLat by remember { mutableDoubleStateOf(homeLat) }
     var viewLng by remember { mutableDoubleStateOf(homeLng) }
@@ -234,6 +238,7 @@ fun BarrioStreetMap(
 
     val currentMapPins by rememberUpdatedState(mapPins)
     val currentOnSelectPin by rememberUpdatedState(onSelectPin)
+    val currentOnZonePickerMoved by rememberUpdatedState(onZonePickerMoved)
     val currentMapSize by rememberUpdatedState(mapSizePx)
 
     LaunchedEffect(homeLat, homeLng) {
@@ -243,8 +248,24 @@ fun BarrioStreetMap(
         }
     }
 
+    LaunchedEffect(externalCenterTrigger) {
+        if (externalCenterTrigger > 0 && isZonePickerMode) {
+            hasUserPanned = false
+            viewLat = homeLat
+            viewLng = homeLng
+            zoom = 16
+            gestureScale = 1f
+        }
+    }
+
+    LaunchedEffect(viewLat, viewLng, isZonePickerMode) {
+        if (isZonePickerMode) {
+            currentOnZonePickerMoved?.invoke(viewLat, viewLng)
+        }
+    }
+
     LaunchedEffect(externalPickTrigger) {
-        if (externalPickTrigger > 0) {
+        if (externalPickTrigger > 0 && !isZonePickerMode) {
             onSelectPin(null)
             isPickingHome = true
             viewLat = liveGpsLat ?: homeLat
@@ -258,16 +279,19 @@ fun BarrioStreetMap(
     val tilePx = baseTilePx * gestureScale
     val tileImageLoader = remember(context) { MapTileImageLoader.get(context) }
 
-    val hasAnimatedOverlay = remember(mapPins, liveGpsLat, liveGpsLng) {
-        mapPins.any { (it.isAlert && it.isOpen) || it.isWalkLive } || (liveGpsLat != null && liveGpsLng != null)
+    val hasAnimatedOverlay = remember(mapPins, liveGpsLat, liveGpsLng, isZonePickerMode) {
+        !isZonePickerMode && (
+            mapPins.any { (it.isAlert && it.isOpen) || it.isWalkLive } ||
+                (liveGpsLat != null && liveGpsLng != null)
+            )
     }
     val pulseFactor = if (hasAnimatedOverlay) {
         val pulseTransition = rememberInfiniteTransition(label = "radarPulse")
         val animated by pulseTransition.animateFloat(
-            initialValue = 0.85f,
-            targetValue = 1.08f,
+            initialValue = 0.78f,
+            targetValue = 1.42f,
             animationSpec = infiniteRepeatable(
-                animation = tween(1600),
+                animation = tween(1050),
                 repeatMode = RepeatMode.Reverse
             ),
             label = "pulse"
@@ -393,7 +417,7 @@ fun BarrioStreetMap(
                                 }
                             } while (event.changes.any { it.pressed })
 
-                            if (!isDragging && !isPickingHome) {
+                            if (!isDragging && !isPickingHome && !isZonePickerMode) {
                                 val sizeNow = currentMapSize
                                 if (sizeNow.width > 0 && sizeNow.height > 0) {
                                     val curZoom = zoom
@@ -405,7 +429,10 @@ fun BarrioStreetMap(
                                     val hit = currentMapPins.firstOrNull { pin ->
                                         val px = curCx + ((lngToTileX(pin.lng, curZoom) - cX) * curTilePx).toFloat()
                                         val py = curCy + ((latToTileY(pin.lat, curZoom) - cY) * curTilePx).toFloat()
-                                        hypot((downPos.x - px).toDouble(), (downPos.y - py).toDouble()) <= 52.0
+                                        val hitPx = with(density) {
+                                            if (pin.isAlert && pin.isOpen) 40.dp.toPx().toDouble() else 28.dp.toPx().toDouble()
+                                        }
+                                        hypot((downPos.x - px).toDouble(), (downPos.y - py).toDouble()) <= hitPx
                                     }
                                     currentOnSelectPin(hit)
                                 }
@@ -453,154 +480,244 @@ fun BarrioStreetMap(
                     }
                 }
 
-                // Capa vectorial encima: semáforo del barrio, anillo de 5 cuadras (550m), pines y mira de ajuste
+                // Capa vectorial encima: zona habitual en edición O semáforo del barrio, anillo de 5 cuadras (550m), pines y mira de ajuste
                 Canvas(modifier = Modifier.fillMaxSize()) {
-                    val activeCenterLat = if (isPickingHome) viewLat else homeLat
-                    val activeCenterLng = if (isPickingHome) viewLng else homeLng
+                    val activeCenterLat = if (isPickingHome || isZonePickerMode) viewLat else homeLat
                     val metersPerTile = EARTH_CIRCUMFERENCE_METERS * cos(Math.toRadians(activeCenterLat)) / maxTiles
                     val pxPerMeter = (tilePx / metersPerTile).toFloat()
 
-                    val ringCenter = if (isPickingHome) {
-                        Offset(cx, cy)
+                    if (isZonePickerMode) {
+                        val zoneRadiusPx = ((zonePickerRadiusMeters ?: 180.0).toFloat() * pxPerMeter).coerceAtLeast(18f)
+                        val centerPos = Offset(cx, cy)
+                        drawCircle(
+                            color = SafeEmerald.copy(alpha = 0.16f),
+                            radius = zoneRadiusPx,
+                            center = centerPos
+                        )
+                        drawCircle(
+                            color = NightCanvas.copy(alpha = 0.80f),
+                            radius = zoneRadiusPx,
+                            center = centerPos,
+                            style = Stroke(width = 3.2.dp.toPx())
+                        )
+                        drawCircle(
+                            color = SafeEmerald,
+                            radius = zoneRadiusPx,
+                            center = centerPos,
+                            style = Stroke(width = 1.8.dp.toPx())
+                        )
+                        val crossRadius = 16.dp.toPx()
+                        drawLine(
+                            color = NightCanvas,
+                            start = Offset(cx - crossRadius, cy),
+                            end = Offset(cx + crossRadius, cy),
+                            strokeWidth = 3.6.dp.toPx()
+                        )
+                        drawLine(
+                            color = NightCanvas,
+                            start = Offset(cx, cy - crossRadius),
+                            end = Offset(cx, cy + crossRadius),
+                            strokeWidth = 3.6.dp.toPx()
+                        )
+                        drawLine(
+                            color = SafeEmerald,
+                            start = Offset(cx - crossRadius, cy),
+                            end = Offset(cx + crossRadius, cy),
+                            strokeWidth = 1.8.dp.toPx()
+                        )
+                        drawLine(
+                            color = SafeEmerald,
+                            start = Offset(cx, cy - crossRadius),
+                            end = Offset(cx, cy + crossRadius),
+                            strokeWidth = 1.8.dp.toPx()
+                        )
+                        drawCircle(color = SafeEmerald, radius = 4.5.dp.toPx(), center = centerPos)
                     } else {
-                        val homeX = cx + ((lngToTileX(homeLng, zoom) - centerWorldX) * tilePx).toFloat()
-                        val homeY = cy + ((latToTileY(homeLat, zoom) - centerWorldY) * tilePx).toFloat()
-                        Offset(homeX, homeY)
-                    }
+                        val ringCenter = if (isPickingHome) {
+                            Offset(cx, cy)
+                        } else {
+                            val homeX = cx + ((lngToTileX(homeLng, zoom) - centerWorldX) * tilePx).toFloat()
+                            val homeY = cy + ((latToTileY(homeLat, zoom) - centerWorldY) * tilePx).toFloat()
+                            Offset(homeX, homeY)
+                        }
 
-                    // Halo del semáforo barrial
-                    val zoneColor = when (trafficLightStatus) {
-                        TrafficLightStatus.GREEN -> SafeEmerald
-                        TrafficLightStatus.ORANGE -> CautionAmber
-                        TrafficLightStatus.RED -> PanicCrimson
-                    }
-                    val barrioGlowRadius = (1100f * pxPerMeter).coerceAtLeast(18f)
-                    drawCircle(
-                        brush = Brush.radialGradient(
-                            colors = listOf(zoneColor.copy(alpha = 0.16f), Color.Transparent),
+                        // Halo del semáforo barrial
+                        val zoneColor = when (trafficLightStatus) {
+                            TrafficLightStatus.GREEN -> SafeEmerald
+                            TrafficLightStatus.ORANGE -> CautionAmber
+                            TrafficLightStatus.RED -> PanicCrimson
+                        }
+                        val barrioGlowRadius = (1100f * pxPerMeter).coerceAtLeast(18f)
+                        drawCircle(
+                            brush = Brush.radialGradient(
+                                colors = listOf(zoneColor.copy(alpha = 0.16f), Color.Transparent),
+                                center = ringCenter,
+                                radius = barrioGlowRadius
+                            ),
                             center = ringCenter,
                             radius = barrioGlowRadius
-                        ),
-                        center = ringCenter,
-                        radius = barrioGlowRadius
-                    )
-
-                    // Anillo geográfico destacado de 5 cuadras a la redonda (~550m)
-                    val radius5BlocksPx = (PANIC_RADIUS_METERS.toFloat() * pxPerMeter).coerceAtLeast(12f)
-                    drawCircle(
-                        color = (if (isPickingHome) SafeEmerald else CivicSky).copy(alpha = 0.11f),
-                        radius = radius5BlocksPx,
-                        center = ringCenter
-                    )
-                    drawCircle(
-                        color = NightCanvas.copy(alpha = 0.78f),
-                        radius = radius5BlocksPx,
-                        center = ringCenter,
-                        style = Stroke(
-                            width = 5.5f,
-                            pathEffect = PathEffect.dashPathEffect(floatArrayOf(16f, 10f), 0f)
                         )
-                    )
-                    drawCircle(
-                        color = if (isPickingHome) SafeEmerald else CivicSky,
-                        radius = radius5BlocksPx,
-                        center = ringCenter,
-                        style = Stroke(
-                            width = 2.8f,
-                            pathEffect = PathEffect.dashPathEffect(floatArrayOf(16f, 10f), 0f)
+
+                        // Anillo geográfico destacado de 5 cuadras a la redonda (~550m)
+                        val radius5BlocksPx = (PANIC_RADIUS_METERS.toFloat() * pxPerMeter).coerceAtLeast(12f)
+                        drawCircle(
+                            color = (if (isPickingHome) SafeEmerald else CivicSky).copy(alpha = 0.11f),
+                            radius = radius5BlocksPx,
+                            center = ringCenter
                         )
-                    )
-
-                    // Pines de alertas, reportes y recorrido en vivo
-                    mapPins.forEach { pin ->
-                        val px = cx + ((lngToTileX(pin.lng, zoom) - centerWorldX) * tilePx).toFloat()
-                        val py = cy + ((latToTileY(pin.lat, zoom) - centerWorldY) * tilePx).toFloat()
-                        val pos = Offset(px, py)
-
-                        val pinColor = when {
-                            pin.isWalkLive -> SafeEmerald
-                            pin.isAlert && pin.isOpen -> PanicCrimson
-                            pin.isAlert -> CautionAmber
-                            pin.isOpen -> CautionAmber
-                            else -> SafeEmerald
-                        }
-                        if ((pin.isAlert && pin.isOpen) || pin.isWalkLive) {
-                            drawCircle(
-                                color = pinColor.copy(alpha = 0.28f),
-                                radius = 26f * pulseFactor,
-                                center = pos
+                        drawCircle(
+                            color = NightCanvas.copy(alpha = 0.78f),
+                            radius = radius5BlocksPx,
+                            center = ringCenter,
+                            style = Stroke(
+                                width = 5.5f,
+                                pathEffect = PathEffect.dashPathEffect(floatArrayOf(16f, 10f), 0f)
                             )
+                        )
+                        drawCircle(
+                            color = if (isPickingHome) SafeEmerald else CivicSky,
+                            radius = radius5BlocksPx,
+                            center = ringCenter,
+                            style = Stroke(
+                                width = 2.8f,
+                                pathEffect = PathEffect.dashPathEffect(floatArrayOf(16f, 10f), 0f)
+                            )
+                        )
+
+                        // Pines de alertas (rojo pulsante ampliado), reportes y recorrido en vivo
+                        mapPins.forEach { pin ->
+                            val px = cx + ((lngToTileX(pin.lng, zoom) - centerWorldX) * tilePx).toFloat()
+                            val py = cy + ((latToTileY(pin.lat, zoom) - centerWorldY) * tilePx).toFloat()
+                            val pos = Offset(px, py)
+
+                            val pinColor = when {
+                                pin.isWalkLive -> SafeEmerald
+                                pin.isAlert && pin.isOpen -> PanicCrimson
+                                pin.isAlert -> CautionAmber
+                                pin.isOpen -> CautionAmber
+                                else -> SafeEmerald
+                            }
+                            if (pin.isAlert && pin.isOpen) {
+                                drawCircle(
+                                    color = PanicCrimson.copy(alpha = 0.24f),
+                                    radius = 44.dp.toPx() * pulseFactor,
+                                    center = pos
+                                )
+                                drawCircle(
+                                    color = PanicCrimson.copy(alpha = (1.52f - pulseFactor).coerceIn(0.18f, 0.85f)),
+                                    radius = 31.dp.toPx() * pulseFactor,
+                                    center = pos,
+                                    style = Stroke(width = 3.2.dp.toPx())
+                                )
+                                drawCircle(
+                                    color = NightCanvas.copy(alpha = 0.92f),
+                                    radius = 17.dp.toPx(),
+                                    center = pos
+                                )
+                                drawCircle(
+                                    color = PanicCrimson,
+                                    radius = 14.dp.toPx(),
+                                    center = pos
+                                )
+                                drawCircle(
+                                    color = Color.White,
+                                    radius = 5.5.dp.toPx(),
+                                    center = pos
+                                )
+                            } else if (pin.isWalkLive) {
+                                drawCircle(
+                                    color = SafeEmerald.copy(alpha = 0.28f),
+                                    radius = 24.dp.toPx() * pulseFactor,
+                                    center = pos
+                                )
+                                drawCircle(
+                                    color = NightCanvas.copy(alpha = 0.88f),
+                                    radius = 12.dp.toPx(),
+                                    center = pos
+                                )
+                                drawCircle(
+                                    color = SafeEmerald,
+                                    radius = 9.5.dp.toPx(),
+                                    center = pos
+                                )
+                                drawCircle(
+                                    color = Color.White,
+                                    radius = 3.5.dp.toPx(),
+                                    center = pos
+                                )
+                            } else {
+                                drawCircle(
+                                    color = NightCanvas.copy(alpha = 0.88f),
+                                    radius = 10.dp.toPx(),
+                                    center = pos
+                                )
+                                drawCircle(
+                                    color = pinColor,
+                                    radius = 7.5.dp.toPx(),
+                                    center = pos
+                                )
+                                drawCircle(
+                                    color = Color.White,
+                                    radius = 2.8.dp.toPx(),
+                                    center = pos
+                                )
+                            }
                         }
-                        drawCircle(
-                            color = NightCanvas.copy(alpha = 0.88f),
-                            radius = if (pin.isAlert || pin.isWalkLive) 15f else 11.5f,
-                            center = pos
-                        )
-                        drawCircle(
-                            color = pinColor,
-                            radius = if (pin.isAlert || pin.isWalkLive) 12f else 9f,
-                            center = pos
-                        )
-                        drawCircle(
-                            color = Color.White,
-                            radius = if (pin.isAlert || pin.isWalkLive) 4.5f else 3f,
-                            center = pos
-                        )
-                    }
 
-                    // Punto en tiempo real del GPS del teléfono (para comparar contra tu domicilio guardado)
-                    if (liveGpsLat != null && liveGpsLng != null) {
-                        val gpsX = cx + ((lngToTileX(liveGpsLng, zoom) - centerWorldX) * tilePx).toFloat()
-                        val gpsY = cy + ((latToTileY(liveGpsLat, zoom) - centerWorldY) * tilePx).toFloat()
-                        val gpsPos = Offset(gpsX, gpsY)
-                        val gpsAccPx = ((liveGpsAccuracyMeters ?: 25f) * pxPerMeter).coerceIn(14f, 120f)
-                        drawCircle(
-                            color = SafeEmerald.copy(alpha = 0.14f),
-                            radius = gpsAccPx,
-                            center = gpsPos
-                        )
-                        drawCircle(
-                            color = SafeEmerald.copy(alpha = 0.32f),
-                            radius = 18f * pulseFactor,
-                            center = gpsPos
-                        )
-                        drawCircle(color = NightCanvas, radius = 9.5f, center = gpsPos)
-                        drawCircle(color = SafeEmerald, radius = 7f, center = gpsPos)
-                    }
+                        // Punto en tiempo real del GPS del teléfono (para comparar contra tu domicilio guardado)
+                        if (liveGpsLat != null && liveGpsLng != null) {
+                            val gpsX = cx + ((lngToTileX(liveGpsLng, zoom) - centerWorldX) * tilePx).toFloat()
+                            val gpsY = cy + ((latToTileY(liveGpsLat, zoom) - centerWorldY) * tilePx).toFloat()
+                            val gpsPos = Offset(gpsX, gpsY)
+                            val gpsAccPx = ((liveGpsAccuracyMeters ?: 25f) * pxPerMeter).coerceIn(14f, 120f)
+                            drawCircle(
+                                color = SafeEmerald.copy(alpha = 0.14f),
+                                radius = gpsAccPx,
+                                center = gpsPos
+                            )
+                            drawCircle(
+                                color = SafeEmerald.copy(alpha = 0.30f),
+                                radius = 14.dp.toPx() * pulseFactor,
+                                center = gpsPos
+                            )
+                            drawCircle(color = NightCanvas, radius = 7.5.dp.toPx(), center = gpsPos)
+                            drawCircle(color = SafeEmerald, radius = 5.5.dp.toPx(), center = gpsPos)
+                        }
 
-                    // Pin de Mi Domicilio o mira de precisión para ubicar tu casa exacta
-                    if (isPickingHome) {
-                        val crossRadius = 22f
-                        drawLine(
-                            color = NightCanvas,
-                            start = Offset(cx - crossRadius, cy),
-                            end = Offset(cx + crossRadius, cy),
-                            strokeWidth = 5f
-                        )
-                        drawLine(
-                            color = NightCanvas,
-                            start = Offset(cx, cy - crossRadius),
-                            end = Offset(cx, cy + crossRadius),
-                            strokeWidth = 5f
-                        )
-                        drawLine(
-                            color = SafeEmerald,
-                            start = Offset(cx - crossRadius, cy),
-                            end = Offset(cx + crossRadius, cy),
-                            strokeWidth = 2.5f
-                        )
-                        drawLine(
-                            color = SafeEmerald,
-                            start = Offset(cx, cy - crossRadius),
-                            end = Offset(cx, cy + crossRadius),
-                            strokeWidth = 2.5f
-                        )
-                        drawCircle(color = SafeEmerald, radius = 6f, center = Offset(cx, cy))
-                    } else {
-                        drawCircle(color = CivicSky.copy(alpha = 0.28f), radius = 20f, center = ringCenter)
-                        drawCircle(color = NightCanvas, radius = 11f, center = ringCenter)
-                        drawCircle(color = CivicSky, radius = 8.5f, center = ringCenter)
-                        drawCircle(color = Color.White, radius = 3.2f, center = ringCenter)
+                        // Pin de Mi Domicilio o mira de precisión para ubicar tu casa exacta
+                        if (isPickingHome) {
+                            val crossRadius = 22f
+                            drawLine(
+                                color = NightCanvas,
+                                start = Offset(cx - crossRadius, cy),
+                                end = Offset(cx + crossRadius, cy),
+                                strokeWidth = 5f
+                            )
+                            drawLine(
+                                color = NightCanvas,
+                                start = Offset(cx, cy - crossRadius),
+                                end = Offset(cx, cy + crossRadius),
+                                strokeWidth = 5f
+                            )
+                            drawLine(
+                                color = SafeEmerald,
+                                start = Offset(cx - crossRadius, cy),
+                                end = Offset(cx + crossRadius, cy),
+                                strokeWidth = 2.5f
+                            )
+                            drawLine(
+                                color = SafeEmerald,
+                                start = Offset(cx, cy - crossRadius),
+                                end = Offset(cx, cy + crossRadius),
+                                strokeWidth = 2.5f
+                            )
+                            drawCircle(color = SafeEmerald, radius = 6f, center = Offset(cx, cy))
+                        } else {
+                            drawCircle(color = CivicSky.copy(alpha = 0.28f), radius = 16.dp.toPx(), center = ringCenter)
+                            drawCircle(color = NightCanvas, radius = 8.5.dp.toPx(), center = ringCenter)
+                            drawCircle(color = CivicSky, radius = 6.5.dp.toPx(), center = ringCenter)
+                            drawCircle(color = Color.White, radius = 2.5.dp.toPx(), center = ringCenter)
+                        }
                     }
                 }
             }
@@ -608,20 +725,21 @@ fun BarrioStreetMap(
 
         // Leyenda superior izquierda
         Surface(
-            color = (if (isPickingHome) SafeEmerald else NightCanvas).copy(alpha = if (isPickingHome) 0.94f else 0.86f),
+            color = (if (isPickingHome || isZonePickerMode) SafeEmerald else NightCanvas)
+                .copy(alpha = if (isPickingHome || isZonePickerMode) 0.94f else 0.86f),
             shape = RoundedCornerShape(12.dp),
             modifier = Modifier
                 .align(Alignment.TopStart)
                 .padding(10.dp)
         ) {
             Text(
-                text = if (isPickingHome) {
-                    "Deslizá hasta tu casa o esquina y guardá"
-                } else {
-                    "Argentina · $barrioName · Anillo 5 cuadras (550m)"
+                text = when {
+                    isZonePickerMode -> "Mové el mapa para ubicar la zona (${zonePickerRadiusMeters?.toInt() ?: 180} m)"
+                    isPickingHome -> "Deslizá hasta tu casa o esquina y guardá"
+                    else -> "Argentina · $barrioName · Anillo 5 cuadras (550m)"
                 },
                 style = MaterialTheme.typography.labelSmall,
-                color = if (isPickingHome) NightCanvas else Color.White,
+                color = if (isPickingHome || isZonePickerMode) NightCanvas else Color.White,
                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
             )
         }
@@ -705,7 +823,7 @@ fun BarrioStreetMap(
                     Text("Fijar casa", maxLines = 1)
                 }
             }
-        } else if ((hasUserPanned || zoom != DEFAULT_ZOOM) && selectedPin == null) {
+        } else if (!isZonePickerMode && (hasUserPanned || zoom != DEFAULT_ZOOM) && selectedPin == null) {
             Surface(
                 color = NightCanvas.copy(alpha = 0.9f),
                 shape = RoundedCornerShape(999.dp),
@@ -810,14 +928,14 @@ fun BarrioStreetMap(
                             hasUserPanned = false
                             viewLat = homeLat
                             viewLng = homeLng
-                            zoom = DEFAULT_ZOOM
+                            zoom = if (isZonePickerMode) 16 else DEFAULT_ZOOM
                             gestureScale = 1f
                         },
                         modifier = Modifier.size(40.dp)
                     ) {
-                        Icon(Icons.Filled.CenterFocusStrong, contentDescription = "Centrar en mi casa", tint = CivicSky)
+                        Icon(Icons.Filled.CenterFocusStrong, contentDescription = "Centrar mapa", tint = CivicSky)
                     }
-                    if (showHomePickerButton) {
+                    if (showHomePickerButton && !isZonePickerMode) {
                         IconButton(
                             onClick = {
                                 onSelectPin(null)

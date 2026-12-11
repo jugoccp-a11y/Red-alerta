@@ -140,6 +140,7 @@ import java.util.Date
 import java.util.Locale
 
 private val QUICK_CHAT_PRESETS = listOf(
+    "Estoy bien ✔",
     "Estoy saliendo del colegio",
     "Saliendo del trabajo / facultad",
     "Tomando el colectivo",
@@ -205,6 +206,8 @@ fun FamiliaScreen(
     onRespondLiveLocationRequest: (FamilyLink, Boolean) -> Unit,
     onOpenQuickChat: (FamilyLink) -> Unit,
     onOpenLiveFamilyMap: (FamilyLink) -> Unit,
+    onOpenRelativeZones: (FamilyLink) -> Unit = {},
+    relativeHabitualZonesCountByLink: Map<String, Int> = emptyMap(),
     onAcknowledgeArrivalOkAndCloseChat: (FamilyLink) -> Unit,
     onGoToPlansTab: () -> Unit
 ) {
@@ -933,6 +936,30 @@ fun FamiliaScreen(
                                     onOpenWalkSetup()
                                 },
                                 modifier = Modifier.testTag("menu_walk_safe_$relUid")
+                            )
+                            val zonesForLinkCount = relativeHabitualZonesCountByLink[link.id] ?: 0
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        if (zonesForLinkCount > 0) {
+                                            "Zonas habituales ($zonesForLinkCount)"
+                                        } else {
+                                            "Zonas habituales (marcar en mapa)"
+                                        }
+                                    )
+                                },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Filled.LocationOn,
+                                        contentDescription = null,
+                                        tint = CautionAmber
+                                    )
+                                },
+                                onClick = {
+                                    expandedMenuLinkId = null
+                                    onOpenRelativeZones(link)
+                                },
+                                modifier = Modifier.testTag("menu_habitual_zones_$relUid")
                             )
                             DropdownMenuItem(
                                 text = { Text("Chat rápido") },
