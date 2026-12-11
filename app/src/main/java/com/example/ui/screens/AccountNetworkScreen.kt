@@ -2,6 +2,7 @@ package com.example.ui.screens
 
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -14,17 +15,21 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Email
 import androidx.compose.material.icons.filled.GroupAdd
+import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.MedicalServices
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.Policy
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Star
@@ -59,6 +64,7 @@ import com.example.data.CameraInquiry
 import com.example.data.PlanTier
 import com.example.data.UserProfile
 import com.example.service.RedActivaAlertMonitorService
+import com.example.ui.components.ShieldSectionCard
 import com.example.ui.theme.CautionAmber
 import com.example.ui.theme.CivicSky
 import com.example.ui.theme.NightCanvas
@@ -106,6 +112,9 @@ fun AccountNetworkScreen(
         notes: String
     ) -> Unit,
     onStartLocalSimulacro: () -> Unit,
+    darkThemeEnabled: Boolean = true,
+    onToggleDarkTheme: (Boolean) -> Unit = {},
+    onOpenPrivacyPolicy: () -> Unit = {},
     onSignOut: () -> Unit
 ) {
     val context = LocalContext.current
@@ -124,11 +133,15 @@ fun AccountNetworkScreen(
     var propertyType by remember { mutableStateOf("CASA") }
     var cameraNotes by remember { mutableStateOf("") }
 
-    LazyColumn(
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
-    ) {
+    Box(modifier = Modifier.fillMaxSize()) {
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxSize()
+                .widthIn(max = 760.dp)
+                .align(Alignment.TopCenter),
+            contentPadding = PaddingValues(16.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
         // 1. Perfil y Domicilio (editable)
         item {
             Card(
@@ -583,7 +596,63 @@ fun AccountNetworkScreen(
             }
         }
 
-        // 7. Cerrar sesión
+        // 7. Estilo visual y Políticas de Privacidad
+        item {
+            ShieldSectionCard(accentBorder = CivicSky.copy(alpha = 0.45f)) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.weight(1f).padding(end = 8.dp)
+                        ) {
+                            Icon(
+                                imageVector = if (darkThemeEnabled) Icons.Filled.DarkMode else Icons.Filled.LightMode,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Column {
+                                Text(
+                                    text = if (darkThemeEnabled) "Modo Oscuro Táctico" else "Modo Claro Diurno",
+                                    style = MaterialTheme.typography.titleMedium
+                                )
+                                Text(
+                                    text = "Cambiá el contraste visual según sea de día o de noche.",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                        Switch(
+                            checked = darkThemeEnabled,
+                            onCheckedChange = onToggleDarkTheme,
+                            modifier = Modifier.testTag("theme_mode_switch")
+                        )
+                    }
+
+                    OutlinedButton(
+                        onClick = onOpenPrivacyPolicy,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("account_privacy_policy_button")
+                    ) {
+                        Icon(Icons.Filled.Policy, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Políticas de Privacidad de Red Activa")
+                    }
+                }
+            }
+        }
+
+        // 8. Cerrar sesión
         item {
             OutlinedButton(
                 onClick = onSignOut,
@@ -598,6 +667,7 @@ fun AccountNetworkScreen(
             }
             Spacer(modifier = Modifier.height(16.dp))
         }
+    }
     }
 
     if (showEditProfileDialog) {

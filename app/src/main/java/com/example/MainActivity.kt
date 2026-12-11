@@ -16,6 +16,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -40,6 +41,7 @@ import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -51,6 +53,7 @@ import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.ChatBubble
 import androidx.compose.material.icons.filled.FamilyRestroom
 import androidx.compose.material.icons.filled.Map
+import androidx.compose.material.icons.filled.Policy
 import androidx.compose.material.icons.outlined.AccountBalance
 import androidx.compose.material.icons.outlined.ChatBubbleOutline
 import androidx.compose.material.icons.outlined.FamilyRestroom
@@ -86,8 +89,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -122,15 +127,20 @@ import com.example.data.TrafficLightStatus
 import com.example.data.UserProfile
 import com.example.data.WalkSession
 import com.example.service.RedActivaAlertMonitorService
+import com.example.ui.components.RedActivaAtmosphericBackground
 import com.example.ui.screens.AccountNetworkScreen
 import com.example.ui.screens.ActiveAlertScreen
 import com.example.ui.screens.AuthScreen
 import com.example.ui.screens.BarrioChatScreen
 import com.example.ui.screens.FamiliaScreen
+import com.example.ui.screens.LiveFamilyMapScreen
 import com.example.ui.screens.MapRadarScreen
 import com.example.ui.screens.MunicipioScreen
+import com.example.ui.screens.PrivacyPolicyScreen
+import com.example.ui.screens.QuickChatScreen
 import com.example.ui.screens.RegistrationScreen
 import com.example.ui.screens.ReportsFeedScreen
+import com.example.ui.screens.resolvedRelativeName
 import com.example.ui.theme.CivicSky
 import com.example.ui.theme.PanicCrimson
 import com.example.ui.theme.RedActivaTheme
@@ -139,12 +149,17 @@ import com.example.ui.viewmodel.RedActivaViewModel
 import com.example.ui.viewmodel.UiState
 import com.example.utils.AlertMonitorPrefs
 import com.example.utils.AlertNotificationHelper
+import com.example.utils.AppThemePrefs
+import com.example.utils.EmergencyActions
+import com.example.utils.FamilySafetyPrefs
 import com.example.utils.LocalAlertPlayer
 import com.example.utils.LocationAccuracyHelper
 import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.FirebaseFirestore
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 
@@ -170,8 +185,28 @@ class MainActivity : ComponentActivity() {
         handleLockScreenWake(intent)
         consumeIntentExtras(intent)
         setContent {
-            RedActivaTheme(darkTheme = true) {
+            var darkThemeEnabled by remember { mutableStateOf(AppThemePrefs.isDarkTheme(this)) }
+            LaunchedEffect(darkThemeEnabled) {
+                enableEdgeToEdge(
+                    statusBarStyle = if (darkThemeEnabled) {
+                        SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+                    } else {
+                        SystemBarStyle.light(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT)
+                    },
+                    navigationBarStyle = if (darkThemeEnabled) {
+                        SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+                    } else {
+                        SystemBarStyle.light(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT)
+                    }
+                )
+            }
+            RedActivaTheme(darkTheme = darkThemeEnabled) {
                 AppContent(
+                    darkThemeEnabled = darkThemeEnabled,
+                    onToggleDarkTheme = { enabled ->
+                        darkThemeEnabled = enabled
+                        AppThemePrefs.setDarkTheme(this, enabled)
+                    },
                     pendingNotificationAlertId = pendingNotificationAlertId,
                     pendingOpenFamilyTab = pendingOpenFamilyTab,
                     onRegisterStopSiren = { callback -> activeStopSirenAction = callback },
@@ -190,13 +225,11 @@ class MainActivity : ComponentActivity() {
         consumeIntentExtras(intent)
     }
 
-    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
-        if (event.action == KeyEvent.ACTION_DOWN &&
-            (event.keyCode == KeyEvent.KEYCODE_VOLUME_UP || event.keyCode == KeyEvent.KEYCODE_VOLUME_DOWN)
-        ) {
+    override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
+        if (keyCode == KeyEvent.KEYCODE_VOLUME_UP || keyCode == KeyEvent.KEYCODE_VOLUME_DOWN) {
             silenceAllActiveSirens()
         }
-        return super.dispatchKeyEvent(event)
+        return super.onKeyDown(keyCode, event)
     }
 
     private fun silenceAllActiveSirens() {
@@ -244,6 +277,8 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 fun AppContent(
+    darkThemeEnabled: Boolean = true,
+    onToggleDarkTheme: (Boolean) -> Unit = {},
     pendingNotificationAlertId: String? = null,
     pendingOpenFamilyTab: Boolean = false,
     onRegisterStopSiren: ((() -> Unit)?) -> Unit = {},
@@ -257,6 +292,7 @@ fun AppContent(
 
     var currentUser by remember { mutableStateOf(Firebase.auth.currentUser) }
     var autoSignInChecked by remember { mutableStateOf(Firebase.auth.currentUser != null) }
+    var showPreAuthPrivacy by rememberSaveable { mutableStateOf(false) }
 
     DisposableEffect(Unit) {
         val listener = FirebaseAuth.AuthStateListener { auth ->
@@ -289,11 +325,16 @@ fun AppContent(
             CircularProgressIndicator()
         }
     } else if (user == null) {
-        AuthScreen(
-            onAuthSuccess = {
-                currentUser = Firebase.auth.currentUser
-            }
-        )
+        if (showPreAuthPrivacy) {
+            PrivacyPolicyScreen(onBack = { showPreAuthPrivacy = false })
+        } else {
+            AuthScreen(
+                onOpenPrivacyPolicy = { showPreAuthPrivacy = true },
+                onAuthSuccess = {
+                    currentUser = Firebase.auth.currentUser
+                }
+            )
+        }
     } else {
         val uid = user.uid
         val displayName = user.displayName.orEmpty()
@@ -301,6 +342,8 @@ fun AppContent(
             AuthenticatedShell(
                 currentUserId = uid,
                 defaultDisplayName = displayName,
+                darkThemeEnabled = darkThemeEnabled,
+                onToggleDarkTheme = onToggleDarkTheme,
                 pendingNotificationAlertId = pendingNotificationAlertId,
                 pendingOpenFamilyTab = pendingOpenFamilyTab,
                 onRegisterStopSiren = onRegisterStopSiren,
@@ -323,6 +366,8 @@ fun AppContent(
 private fun AuthenticatedShell(
     currentUserId: String,
     defaultDisplayName: String,
+    darkThemeEnabled: Boolean,
+    onToggleDarkTheme: (Boolean) -> Unit,
     pendingNotificationAlertId: String?,
     pendingOpenFamilyTab: Boolean,
     onRegisterStopSiren: ((() -> Unit)?) -> Unit,
@@ -386,6 +431,7 @@ private fun AuthenticatedShell(
     val simulacroMessages by viewModel.simulacroMessages.collectAsStateWithLifecycle()
     val chatCooldownSeconds by viewModel.chatCooldownSeconds.collectAsStateWithLifecycle()
     val walkRemainingSeconds by viewModel.walkRemainingSeconds.collectAsStateWithLifecycle()
+    val walkPreWarningSeconds by viewModel.walkPreWarningSeconds.collectAsStateWithLifecycle()
     val actionMessage by viewModel.actionMessage.collectAsStateWithLifecycle()
     val isBusy by viewModel.isBusy.collectAsStateWithLifecycle()
 
@@ -454,6 +500,8 @@ private fun AuthenticatedShell(
 
                 RedActivaMainContent(
                     profile = profile,
+                    darkThemeEnabled = darkThemeEnabled,
+                    onToggleDarkTheme = onToggleDarkTheme,
                     activeZone = activeZone,
                     followCurrentGps = followCurrentGps,
                     liveGpsFix = liveGpsFix,
@@ -483,6 +531,7 @@ private fun AuthenticatedShell(
                     simulacroMessages = simulacroMessages,
                     chatCooldownSeconds = chatCooldownSeconds,
                     walkRemainingSeconds = walkRemainingSeconds,
+                    walkPreWarningSeconds = walkPreWarningSeconds,
                     isBusy = isBusy,
                     snackbarHostState = snackbarHostState,
                     pendingNotificationAlertId = pendingNotificationAlertId,
@@ -561,6 +610,8 @@ private fun AuthenticatedShell(
 @Composable
 private fun RedActivaMainContent(
     profile: UserProfile,
+    darkThemeEnabled: Boolean,
+    onToggleDarkTheme: (Boolean) -> Unit,
     activeZone: ActiveZoneInfo,
     followCurrentGps: Boolean,
     liveGpsFix: com.example.utils.GpsFixResult?,
@@ -590,6 +641,7 @@ private fun RedActivaMainContent(
     simulacroMessages: List<com.example.data.AlertMessage>,
     chatCooldownSeconds: Int,
     walkRemainingSeconds: Long,
+    walkPreWarningSeconds: Long?,
     isBusy: Boolean,
     snackbarHostState: SnackbarHostState,
     pendingNotificationAlertId: String?,
@@ -610,8 +662,14 @@ private fun RedActivaMainContent(
 
     var activeTab by rememberSaveable { mutableStateOf(MainTab.RADAR) }
     var showAccountScreen by rememberSaveable { mutableStateOf(false) }
+    var showPrivacyPolicy by rememberSaveable { mutableStateOf(false) }
     var showCreateReportDialog by remember { mutableStateOf(false) }
     var showWalkSetupDialog by remember { mutableStateOf(false) }
+    var liveFamilyMapLinkId by rememberSaveable { mutableStateOf<String?>(null) }
+    var habitualZones by remember(profile.userId, profile.latitude, profile.longitude) {
+        mutableStateOf(FamilySafetyPrefs.loadZones(context, profile.userId, profile))
+    }
+    var lastWarnedWalkSignature by remember { mutableStateOf<String?>(null) }
     var isLocatingGps by remember { mutableStateOf(false) }
     var hasLocationPermission by remember {
         mutableStateOf(LocationAccuracyHelper.hasFineOrCoarsePermission(context))
@@ -678,11 +736,26 @@ private fun RedActivaMainContent(
         }
     }
 
-    // Flujo continuo en tiempo real (cada ~5s / 25m) para actualizar mapa, barrio y compartición GPS con familiares
+    // Lectura real de batería para mostrarla a los familiares vinculados
+    LaunchedEffect(profile.userId) {
+        while (isActive) {
+            val (level, charging) = EmergencyActions.readBatteryStatus(context)
+            viewModel.updateBatteryStatus(level, charging)
+            delay(60_000L)
+        }
+    }
+
+    // Flujo continuo en tiempo real (cada ~5s / 25m) para actualizar mapa, zonas habituales y GPS familiar
     val isSharingLiveToAnyRelative = remember(familyLinks, profile.userId) {
         familyLinks.any { it.isAccepted && it.isSharingLiveBy(profile.userId) }
     }
-    val shouldStreamGps = followCurrentGps || activeWalkSession?.liveLocationActive == true || isSharingLiveToAnyRelative
+    val hasEnabledHabitualZones = remember(habitualZones) {
+        habitualZones.any { it.enabled }
+    }
+    val shouldStreamGps = followCurrentGps ||
+        activeWalkSession?.liveLocationActive == true ||
+        isSharingLiveToAnyRelative ||
+        hasEnabledHabitualZones
     LaunchedEffect(shouldStreamGps, hasLocationPermission) {
         if (!shouldStreamGps || !hasLocationPermission) return@LaunchedEffect
         LocationAccuracyHelper.observeLiveLocationUpdates(
@@ -691,6 +764,42 @@ private fun RedActivaMainContent(
             minDistanceMeters = 25f
         ).collect { fix ->
             viewModel.updateLiveGpsFix(fix)
+        }
+    }
+
+    // Evaluar entradas y salidas de zonas habituales ("Casa", "Trabajo", "Colegio")
+    LaunchedEffect(liveGpsFix, profile.userId) {
+        val fix = liveGpsFix ?: return@LaunchedEffect
+        val events = FamilySafetyPrefs.evaluateTransitions(
+            context = context,
+            userId = profile.userId,
+            profile = profile,
+            latitude = fix.latitude,
+            longitude = fix.longitude,
+            accuracyMeters = fix.accuracyMeters
+        )
+        if (events.isNotEmpty()) {
+            habitualZones = FamilySafetyPrefs.loadZones(context, profile.userId, profile)
+            events.forEach { ev ->
+                viewModel.publishHabitualZoneEvent(ev)
+            }
+        }
+    }
+
+    // Recordatorio previo antes de disparar alarma de atraso (OVERDUE) en Regreso Seguro
+    LaunchedEffect(walkPreWarningSeconds, activeWalkSession?.id, activeWalkSession?.durationMinutes) {
+        val session = activeWalkSession ?: return@LaunchedEffect
+        val remaining = walkPreWarningSeconds ?: return@LaunchedEffect
+        val sig = "${session.id}|${session.durationMinutes}"
+        if (lastWarnedWalkSignature != sig) {
+            lastWarnedWalkSignature = sig
+            AlertNotificationHelper.showWalkPreOverdueNotification(
+                context = context,
+                sessionId = session.id,
+                targetName = session.notifyTargetName,
+                remainingSeconds = remaining
+            )
+            onPlayArrivalOkChime()
         }
     }
 
@@ -785,6 +894,41 @@ private fun RedActivaMainContent(
         val now = System.currentTimeMillis()
         familyLiveLocations.forEach { loc ->
             if (loc.userId == profile.userId) return@forEach
+
+            if (loc.checkInText.isNotBlank() && loc.checkInAtMs > 0L) {
+                val ciAge = now - loc.checkInAtMs
+                if (ciAge in 0L..(15L * 60L * 1000L)) {
+                    val ciKey = "ci_${loc.userId}_${loc.checkInAtMs}"
+                    if (AlertMonitorPrefs.markFamilyEventIfNew(context, ciKey)) {
+                        AlertNotificationHelper.showFamilyCheckInNotification(
+                            context = context,
+                            memberId = loc.userId,
+                            eventKey = "ci_${loc.checkInAtMs}",
+                            title = "\u2714\uFE0F ${loc.displayName}: Estoy bien",
+                            message = loc.checkInText
+                        )
+                        onPlayArrivalOkChime()
+                    }
+                }
+            }
+
+            if (loc.zoneEventText.isNotBlank() && loc.zoneEventAtMs > 0L && loc.zoneEventId.isNotBlank()) {
+                val zAge = now - loc.zoneEventAtMs
+                if (zAge in 0L..(15L * 60L * 1000L)) {
+                    val zKey = "zn_${loc.userId}_${loc.zoneEventId}"
+                    if (AlertMonitorPrefs.markFamilyEventIfNew(context, zKey)) {
+                        AlertNotificationHelper.showFamilyCheckInNotification(
+                            context = context,
+                            memberId = loc.userId,
+                            eventKey = "zn_${loc.zoneEventId}",
+                            title = "\uD83D\uDCCD ${loc.displayName} · Zona segura",
+                            message = loc.zoneEventText
+                        )
+                        onPlayArrivalOkChime()
+                    }
+                }
+            }
+
             val sessionKey = loc.walkSessionId.takeIf { it.isNotBlank() } ?: return@forEach
             val eventTimeMs = loc.walkEventAtMs
             if (eventTimeMs <= 0L) return@forEach
@@ -894,117 +1038,219 @@ private fun RedActivaMainContent(
         return
     }
 
+    val quickChatLink = remember(selectedQuickChatLinkId, familyLinks) {
+        selectedQuickChatLinkId?.let { id -> familyLinks.firstOrNull { it.id == id && it.isAccepted } }
+    }
+    if (quickChatLink != null) {
+        BackHandler { viewModel.selectQuickChatLink(null) }
+        QuickChatScreen(
+            profile = profile,
+            link = quickChatLink,
+            messages = quickChatMessages,
+            onDismiss = { viewModel.selectQuickChatLink(null) },
+            onSendPreset = { text, isArrivedSafe ->
+                if (isArrivedSafe) onPlayArrivalOkChime()
+                viewModel.sendFamilyQuickMessage(quickChatLink, profile, text, isArrivedSafe)
+            },
+            onAcknowledgeOkAndClose = {
+                onPlayArrivalOkChime()
+                viewModel.acknowledgeArrivalOkAndCloseChat(quickChatLink, profile) {
+                    viewModel.selectQuickChatLink(null)
+                }
+            }
+        )
+        return
+    }
+
+    val liveMapLink = remember(liveFamilyMapLinkId, familyLinks) {
+        liveFamilyMapLinkId?.let { id -> familyLinks.firstOrNull { it.id == id && it.isAccepted } }
+    }
+    if (liveMapLink != null) {
+        val relUid = liveMapLink.relativeUid(profile.userId)
+        val relName = resolvedRelativeName(liveMapLink, profile.userId, profile.fullName)
+        val relLoc = familyLiveLocations.firstOrNull { it.userId == relUid }
+        BackHandler { liveFamilyMapLinkId = null }
+        LiveFamilyMapScreen(
+            relativeName = relName,
+            location = relLoc,
+            onDismiss = { liveFamilyMapLinkId = null }
+        )
+        return
+    }
+
+    if (showPrivacyPolicy) {
+        PrivacyPolicyScreen(onBack = { showPrivacyPolicy = false })
+        return
+    }
+
     if (showAccountScreen) {
         BackHandler { showAccountScreen = false }
     }
 
-    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-        val isWideOrLandscape = maxWidth >= 600.dp
+    RedActivaAtmosphericBackground(modifier = Modifier.fillMaxSize()) {
+        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+            val isWideOrLandscape = maxWidth >= 600.dp
 
-        Scaffold(
-            snackbarHost = { SnackbarHost(snackbarHostState) },
-            contentWindowInsets = WindowInsets(0, 0, 0, 0),
-            topBar = {
-                Surface(
-                    color = MaterialTheme.colorScheme.surface,
-                    tonalElevation = 2.dp,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .windowInsetsPadding(WindowInsets.statusBars.union(WindowInsets.displayCutout))
-                            .padding(horizontal = 14.dp, vertical = 10.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
+            Scaffold(
+                containerColor = Color.Transparent,
+                snackbarHost = { SnackbarHost(snackbarHostState) },
+                contentWindowInsets = WindowInsets(0, 0, 0, 0),
+                topBar = {
+                    Surface(
+                        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
+                        tonalElevation = 3.dp,
+                        modifier = Modifier.fillMaxWidth()
                     ) {
-                        if (showAccountScreen) {
+                        Column(modifier = Modifier.fillMaxWidth()) {
                             Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier.weight(1f)
-                            ) {
-                                IconButton(
-                                    onClick = { showAccountScreen = false },
-                                    modifier = Modifier.size(48.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                                        contentDescription = "Volver"
-                                    )
-                                }
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = "Mi Red y Perfil",
-                                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    Text(
-                                        text = "${profile.barrioName} (${profile.municipality})",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = CivicSky,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-                            }
-                        } else {
-                            Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
-                                Text(
-                                    text = stringResource(R.string.app_name),
-                                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                val topZoneLabel = if (activeZone.barrioName.equals(activeZone.municipality, ignoreCase = true)) {
-                                    activeZone.municipality
-                                } else {
-                                    "${activeZone.barrioName}, ${activeZone.municipality}"
-                                }
-                                Text(
-                                    text = if (activeZone.awayFromHome) {
-                                        "En vivo: $topZoneLabel"
-                                    } else {
-                                        topZoneLabel
-                                    },
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = if (activeZone.awayFromHome) SafeEmerald else CivicSky,
-                                    maxLines = 2,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                            Surface(
-                                color = MaterialTheme.colorScheme.surfaceVariant,
-                                shape = RoundedCornerShape(999.dp),
                                 modifier = Modifier
-                                    .defaultMinSize(minHeight = 40.dp)
-                                    .border(1.dp, CivicSky.copy(alpha = 0.45f), RoundedCornerShape(999.dp))
-                                    .clickable { showAccountScreen = true }
-                                    .testTag("open_account_button")
+                                    .fillMaxWidth()
+                                    .windowInsetsPadding(WindowInsets.statusBars.union(WindowInsets.displayCutout))
+                                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Filled.AccountCircle,
-                                        contentDescription = "Abrir Mi Red y perfil",
-                                        tint = CivicSky,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Text(
-                                        text = stringResource(R.string.nav_account),
-                                        style = MaterialTheme.typography.labelMedium,
-                                        maxLines = 1,
-                                        softWrap = false
-                                    )
+                                if (showAccountScreen) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        IconButton(
+                                            onClick = { showAccountScreen = false },
+                                            modifier = Modifier.size(48.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                                contentDescription = "Volver"
+                                            )
+                                        }
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = "Mi Red y Perfil",
+                                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Text(
+                                                text = "${profile.barrioName} (${profile.municipality})",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.primary,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                    }
+                                } else {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        modifier = Modifier.weight(1f).padding(end = 8.dp)
+                                    ) {
+                                        Image(
+                                            painter = painterResource(id = R.drawable.ic_red_activa_emblem),
+                                            contentDescription = null,
+                                            contentScale = ContentScale.Crop,
+                                            modifier = Modifier
+                                                .size(36.dp)
+                                                .clip(RoundedCornerShape(10.dp))
+                                                .border(
+                                                    1.dp,
+                                                    MaterialTheme.colorScheme.primary.copy(alpha = 0.45f),
+                                                    RoundedCornerShape(10.dp)
+                                                )
+                                        )
+                                        Spacer(modifier = Modifier.width(10.dp))
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = stringResource(R.string.app_name),
+                                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            val topZoneLabel = if (activeZone.barrioName.equals(activeZone.municipality, ignoreCase = true)) {
+                                                activeZone.municipality
+                                            } else {
+                                                "${activeZone.barrioName}, ${activeZone.municipality}"
+                                            }
+                                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                                if (activeZone.awayFromHome) {
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .size(7.dp)
+                                                            .clip(CircleShape)
+                                                            .background(SafeEmerald)
+                                                    )
+                                                    Spacer(modifier = Modifier.width(5.dp))
+                                                }
+                                                Text(
+                                                    text = if (activeZone.awayFromHome) {
+                                                        "En vivo: $topZoneLabel"
+                                                    } else {
+                                                        topZoneLabel
+                                                    },
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = if (activeZone.awayFromHome) SafeEmerald else MaterialTheme.colorScheme.primary,
+                                                    maxLines = 2,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
+                                        }
+                                    }
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        IconButton(
+                                            onClick = { showPrivacyPolicy = true },
+                                            modifier = Modifier
+                                                .size(44.dp)
+                                                .testTag("topbar_privacy_button")
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Filled.Policy,
+                                                contentDescription = "Políticas de privacidad",
+                                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.size(20.dp)
+                                            )
+                                        }
+                                        Surface(
+                                            color = MaterialTheme.colorScheme.surfaceVariant,
+                                            shape = RoundedCornerShape(999.dp),
+                                            modifier = Modifier
+                                                .defaultMinSize(minHeight = 40.dp)
+                                                .border(
+                                                    1.dp,
+                                                    MaterialTheme.colorScheme.primary.copy(alpha = 0.45f),
+                                                    RoundedCornerShape(999.dp)
+                                                )
+                                                .clickable { showAccountScreen = true }
+                                                .testTag("open_account_button")
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Filled.AccountCircle,
+                                                    contentDescription = "Abrir Mi Red y perfil",
+                                                    tint = MaterialTheme.colorScheme.primary,
+                                                    modifier = Modifier.size(18.dp)
+                                                )
+                                                Spacer(modifier = Modifier.width(6.dp))
+                                                Text(
+                                                    text = stringResource(R.string.nav_account),
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                    maxLines = 1,
+                                                    softWrap = false
+                                                )
+                                            }
+                                        }
+                                    }
                                 }
                             }
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.35f))
                         }
                     }
-                }
-            },
+                },
             bottomBar = {
                 Surface(
                     color = MaterialTheme.colorScheme.surface,
@@ -1160,6 +1406,9 @@ private fun RedActivaMainContent(
                         viewModel.submitCameraInquiry(profile, contactName, contactPhone, localityLabel, type, notes)
                     },
                     onStartLocalSimulacro = onStartSimulacro,
+                    darkThemeEnabled = darkThemeEnabled,
+                    onToggleDarkTheme = onToggleDarkTheme,
+                    onOpenPrivacyPolicy = { showPrivacyPolicy = true },
                     onSignOut = onSignOut
                 )
             } else {
@@ -1236,9 +1485,6 @@ private fun RedActivaMainContent(
                     )
 
                     MainTab.FAMILY -> {
-                        val quickChatLink = remember(selectedQuickChatLinkId, familyLinks) {
-                            selectedQuickChatLinkId?.let { id -> familyLinks.firstOrNull { it.id == id && it.isAccepted } }
-                        }
                         FamiliaScreen(
                             profile = profile,
                             activeZone = activeZone,
@@ -1246,9 +1492,9 @@ private fun RedActivaMainContent(
                             familyLiveLocations = familyLiveLocations,
                             activeWalkSession = activeWalkSession,
                             walkRemainingSeconds = walkRemainingSeconds,
+                            walkPreWarningSeconds = walkPreWarningSeconds,
+                            habitualZones = habitualZones,
                             showWalkSetupDialog = showWalkSetupDialog,
-                            quickChatLink = quickChatLink,
-                            quickChatMessages = quickChatMessages,
                             isBusy = isBusy,
                             onOpenWalkSetup = { showWalkSetupDialog = true },
                             onDismissWalkSetup = { showWalkSetupDialog = false },
@@ -1288,14 +1534,55 @@ private fun RedActivaMainContent(
                                     )
                                 }
                             },
+                            onExtendWalkSession = { sessionId, currentMins ->
+                                viewModel.extendWalkSession(sessionId, currentMins, extraMinutes = 10L)
+                            },
                             onMarkWalkArrived = { id ->
                                 onPlayArrivalOkChime()
                                 viewModel.markArrivedSafe(id)
                             },
+                            onSendSafeCheckIn = { targetName ->
+                                onPlayArrivalOkChime()
+                                val zoneText = if (activeZone.barrioName.equals(activeZone.municipality, ignoreCase = true)) {
+                                    activeZone.municipality
+                                } else {
+                                    "${activeZone.barrioName}, ${activeZone.municipality}"
+                                }
+                                viewModel.sendSafeCheckIn(zoneText, targetName)
+                            },
+                            onAddHabitualZone = { name, addr, lat, lng, radius ->
+                                habitualZones = FamilySafetyPrefs.addOrUpdateZone(
+                                    context = context,
+                                    userId = profile.userId,
+                                    profile = profile,
+                                    name = name,
+                                    addressLabel = addr,
+                                    latitude = lat,
+                                    longitude = lng,
+                                    radiusMeters = radius
+                                )
+                            },
+                            onToggleHabitualZone = { zoneId, enabled ->
+                                habitualZones = FamilySafetyPrefs.toggleZone(
+                                    context = context,
+                                    userId = profile.userId,
+                                    profile = profile,
+                                    zoneId = zoneId,
+                                    enabled = enabled
+                                )
+                            },
+                            onDeleteHabitualZone = { zoneId ->
+                                habitualZones = FamilySafetyPrefs.deleteZone(
+                                    context = context,
+                                    userId = profile.userId,
+                                    profile = profile,
+                                    zoneId = zoneId
+                                )
+                            },
                             onRequestFamilyLink = { code, relation ->
                                 viewModel.requestFamilyLink(profile, code, relation)
                             },
-                            onAcceptFamilyLink = { linkId -> viewModel.acceptFamilyLink(linkId) },
+                            onAcceptFamilyLink = { linkId -> viewModel.acceptFamilyLink(linkId, profile.phone) },
                             onRemoveFamilyLink = { linkId -> viewModel.removeFamilyLink(linkId) },
                             onToggleShareLiveLocation = { link -> viewModel.toggleShareLiveLocation(link) },
                             onRequestLiveLocation = { link ->
@@ -1305,11 +1592,7 @@ private fun RedActivaMainContent(
                                 viewModel.respondFamilyLiveLocationRequest(link, accept)
                             },
                             onOpenQuickChat = { link -> viewModel.selectQuickChatLink(link.id) },
-                            onDismissQuickChat = { viewModel.selectQuickChatLink(null) },
-                            onSendQuickChatMessage = { link, text, isArrivedSafe ->
-                                if (isArrivedSafe) onPlayArrivalOkChime()
-                                viewModel.sendFamilyQuickMessage(link, profile, text, isArrivedSafe)
-                            },
+                            onOpenLiveFamilyMap = { link -> liveFamilyMapLinkId = link.id },
                             onAcknowledgeArrivalOkAndCloseChat = { link ->
                                 onPlayArrivalOkChime()
                                 viewModel.acknowledgeArrivalOkAndCloseChat(link, profile) {
@@ -1403,6 +1686,7 @@ private fun RedActivaMainContent(
         }
     }
     }
+    }
 }
 
 @Composable
@@ -1415,8 +1699,9 @@ private fun ResponsiveBottomNavItem(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val activeBg = if (selected) CivicSky.copy(alpha = 0.18f) else Color.Transparent
-    val tint = if (selected) CivicSky else MaterialTheme.colorScheme.onSurfaceVariant
+    val activeColor = MaterialTheme.colorScheme.primary
+    val activeBg = if (selected) activeColor.copy(alpha = 0.16f) else Color.Transparent
+    val tint = if (selected) activeColor else MaterialTheme.colorScheme.onSurfaceVariant
     Column(
         modifier = modifier
             .defaultMinSize(minHeight = 48.dp)
@@ -1431,6 +1716,13 @@ private fun ResponsiveBottomNavItem(
             modifier = Modifier
                 .clip(RoundedCornerShape(999.dp))
                 .background(activeBg)
+                .then(
+                    if (selected) {
+                        Modifier.border(1.dp, activeColor.copy(alpha = 0.35f), RoundedCornerShape(999.dp))
+                    } else {
+                        Modifier
+                    }
+                )
                 .padding(horizontal = 14.dp, vertical = 4.dp),
             contentAlignment = Alignment.Center
         ) {

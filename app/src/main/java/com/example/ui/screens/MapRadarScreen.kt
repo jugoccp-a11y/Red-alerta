@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -36,11 +37,14 @@ import androidx.compose.material.icons.filled.EditLocationAlt
 import androidx.compose.material.icons.filled.Group
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.LocalFireDepartment
+import androidx.compose.material.icons.filled.Map
 import androidx.compose.material.icons.filled.MedicalServices
 import androidx.compose.material.icons.filled.MyLocation
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.ReportProblem
 import androidx.compose.material.icons.filled.Security
+import androidx.compose.material.icons.filled.Shield
+import androidx.compose.material.icons.filled.Traffic
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -88,14 +92,19 @@ import com.example.data.TrafficLightStatus
 import com.example.data.UserProfile
 import com.example.data.WalkSession
 import com.example.ui.components.BarrioStreetMap
+import com.example.ui.components.FeatureGuideCard
+import com.example.ui.components.FeatureGuideEntry
 import com.example.ui.components.MapPinItem
+import com.example.ui.components.ShieldSectionCard
 import com.example.ui.theme.CautionAmber
 import com.example.ui.theme.CivicSky
 import com.example.ui.theme.NightCanvas
 import com.example.ui.theme.NightSurface
 import com.example.ui.theme.PanicCrimson
 import com.example.ui.theme.PanicCrimsonDark
+import com.example.ui.theme.PanicCrimsonDeep
 import com.example.ui.theme.SafeEmerald
+import com.example.utils.AppThemePrefs
 import com.example.utils.EmergencyActions
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
@@ -145,6 +154,48 @@ fun MapRadarScreen(
     var selectedPin by remember { mutableStateOf<MapPinItem?>(null) }
     var isMapFullscreen by remember { mutableStateOf(false) }
     var pickHomeTrigger by remember { mutableIntStateOf(0) }
+    var guideExpanded by remember { mutableStateOf(AppThemePrefs.isHomeGuideExpanded(context)) }
+
+    val homeGuideEntries = remember {
+        listOf(
+            FeatureGuideEntry(
+                icon = Icons.Filled.Traffic,
+                accent = SafeEmerald,
+                title = "Semáforo de tu zona",
+                description = "Verde indica tranquilidad, Naranja marca reportes barriales en las últimas 24 hs y Rojo alerta pánico activo en tu radio."
+            ),
+            FeatureGuideEntry(
+                icon = Icons.Filled.NotificationsActive,
+                accent = PanicCrimson,
+                title = "Botón de Pánico (2 segundos)",
+                description = "Elegí Seguridad, Bomberos o Médica y mantené 2s. Suena en los vecinos de tu barrio (con 5s para cancelar antes del envío)."
+            ),
+            FeatureGuideEntry(
+                icon = Icons.Filled.Map,
+                accent = CivicSky,
+                title = "Mapa y Anillo de 5 cuadras",
+                description = "Mostrá alertas activas y reportes recientes (24 hs). Podés tocar cada marcador, ampliar el mapa o mover el pin de tu casa."
+            ),
+            FeatureGuideEntry(
+                icon = Icons.Filled.MyLocation,
+                accent = SafeEmerald,
+                title = "Seguir donde estoy / Mi casa fija",
+                description = "En 'Seguir donde estoy' el mapa y las alertas viajan con vos; en 'Mi casa fija' seguís protegido alrededor de tu domicilio."
+            ),
+            FeatureGuideEntry(
+                icon = Icons.Filled.ReportProblem,
+                accent = CautionAmber,
+                title = "Reportar y Simulacro Local",
+                description = "Reportar publica hechos del barrio con foto (caducan en 24 hs). Simulacro prueba la sirena solo en tu teléfono sin molestar a nadie."
+            ),
+            FeatureGuideEntry(
+                icon = Icons.AutoMirrored.Filled.DirectionsWalk,
+                accent = CivicSky,
+                title = "Acceso rápido a Familia",
+                description = "Desde la tarjeta inferior controlás un Regreso Seguro activo o saltás directo a tu agenda de familiares."
+            )
+        )
+    }
 
     LaunchedEffect(cancelWindowSeconds) {
         if (cancelWindowSeconds > 0) {
@@ -231,45 +282,61 @@ fun MapRadarScreen(
         alertPins + walkPin + reportPins
     }
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = 16.dp, vertical = 12.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        // 1. Semáforo del sector actual (cambia automáticamente con tu GPS) + Modo seguimiento
-        Card(
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-            shape = RoundedCornerShape(20.dp),
+    Box(modifier = Modifier.fillMaxSize()) {
+        Column(
             modifier = Modifier
-                .fillMaxWidth()
-                .border(1.dp, trafficColor.copy(alpha = 0.6f), RoundedCornerShape(20.dp))
-                .testTag("traffic_light_banner")
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp, vertical = 12.dp)
+                .widthIn(max = 760.dp)
+                .align(Alignment.TopCenter),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Column(
-                modifier = Modifier.padding(14.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+            // 1. Semáforo del sector actual (Escudo Vecinal 2.0)
+            ShieldSectionCard(
+                accentBorder = trafficColor.copy(alpha = 0.65f),
+                modifier = Modifier.testTag("traffic_light_banner")
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+                Column(
+                    modifier = Modifier
+                        .background(
+                            Brush.horizontalGradient(
+                                colors = listOf(
+                                    trafficColor.copy(alpha = 0.12f),
+                                    Color.Transparent
+                                )
+                            )
+                        )
+                        .padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Box(
-                            modifier = Modifier
-                                .size(14.dp)
-                                .clip(CircleShape)
-                                .background(trafficColor)
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = trafficLightStatus.title.uppercase(),
-                            style = MaterialTheme.typography.labelLarge,
-                            color = trafficColor
-                        )
-                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Box(
+                                modifier = Modifier
+                                    .size(22.dp)
+                                    .clip(CircleShape)
+                                    .background(trafficColor.copy(alpha = 0.22f)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(12.dp)
+                                        .clip(CircleShape)
+                                        .background(trafficColor)
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = trafficLightStatus.title.uppercase(),
+                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                color = trafficColor
+                            )
+                        }
                     Surface(
                         color = MaterialTheme.colorScheme.surfaceVariant,
                         shape = RoundedCornerShape(999.dp)
@@ -318,7 +385,7 @@ fun MapRadarScreen(
                     Text(
                         text = "$muniPrefix: $liveMuniCount activos · $muniActiveAlertsCount alert. · $muniOpenReportsCount rep. (24h)",
                         style = MaterialTheme.typography.labelSmall,
-                        color = CivicSky,
+                        color = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.weight(1f)
                     )
                 }
@@ -452,17 +519,17 @@ fun MapRadarScreen(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(82.dp)
-                .clip(RoundedCornerShape(22.dp))
+                .defaultMinSize(minHeight = 84.dp)
+                .clip(RoundedCornerShape(24.dp))
                 .background(
                     Brush.horizontalGradient(
-                        colors = listOf(PanicCrimson, PanicCrimsonDark)
+                        colors = listOf(PanicCrimson, PanicCrimsonDeep, PanicCrimsonDark)
                     )
                 )
                 .border(
                     width = 2.dp,
-                    color = Color.White.copy(alpha = if (isHoldingPanic) 0.9f else 0.28f),
-                    shape = RoundedCornerShape(22.dp)
+                    color = Color.White.copy(alpha = if (isHoldingPanic) 0.95f else 0.35f),
+                    shape = RoundedCornerShape(24.dp)
                 )
                 .pointerInput(selectedEmergencyType) {
                     detectTapGestures(
@@ -496,25 +563,33 @@ fun MapRadarScreen(
                 LinearProgressIndicator(
                     progress = { holdProgress },
                     modifier = Modifier
-                        .fillMaxSize()
-                        .clip(RoundedCornerShape(22.dp)),
-                    color = Color.White.copy(alpha = 0.26f),
+                        .matchParentSize()
+                        .clip(RoundedCornerShape(24.dp)),
+                    color = Color.White.copy(alpha = 0.28f),
                     trackColor = Color.Transparent
                 )
             }
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.Center,
-                modifier = Modifier.padding(horizontal = 16.dp)
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp)
             ) {
-                Icon(
-                    imageVector = Icons.Filled.NotificationsActive,
-                    contentDescription = "Botón de pánico",
-                    tint = Color.White,
-                    modifier = Modifier.size(30.dp)
-                )
+                Surface(
+                    color = Color.White.copy(alpha = 0.18f),
+                    shape = CircleShape,
+                    modifier = Modifier.size(46.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Filled.NotificationsActive,
+                            contentDescription = "Botón de pánico",
+                            tint = Color.White,
+                            modifier = Modifier.size(26.dp)
+                        )
+                    }
+                }
                 Spacer(modifier = Modifier.width(12.dp))
-                Column {
+                Column(modifier = Modifier.weight(1f, fill = false)) {
                     Text(
                         text = if (isHoldingPanic) "SEGUÍ MANTENIENDO..." else stringResource(R.string.panic_hold_label),
                         style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
@@ -528,7 +603,7 @@ fun MapRadarScreen(
                     Text(
                         text = "Notifica en $panicZoneLabel · ${selectedEmergencyType.label}",
                         style = MaterialTheme.typography.bodyMedium,
-                        color = Color.White.copy(alpha = 0.9f)
+                        color = Color.White.copy(alpha = 0.92f)
                     )
                 }
             }
@@ -701,13 +776,9 @@ fun MapRadarScreen(
         }
 
         // 5. Acceso directo a Familia / Volviendo a Casa
-        Card(
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-            shape = RoundedCornerShape(18.dp),
-            modifier = Modifier
-                .fillMaxWidth()
-                .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(18.dp))
-                .clickable { onGoToFamilyTab() }
+        ShieldSectionCard(
+            accentBorder = if (activeWalkSession != null) SafeEmerald.copy(alpha = 0.65f) else null,
+            modifier = Modifier.clickable { onGoToFamilyTab() }
         ) {
             Row(
                 modifier = Modifier
@@ -723,7 +794,7 @@ fun MapRadarScreen(
                     Icon(
                         imageVector = Icons.AutoMirrored.Filled.DirectionsWalk,
                         contentDescription = null,
-                        tint = if (activeWalkSession != null) SafeEmerald else CivicSky,
+                        tint = if (activeWalkSession != null) SafeEmerald else MaterialTheme.colorScheme.primary,
                         modifier = Modifier.size(26.dp)
                     )
                     Spacer(modifier = Modifier.width(10.dp))
@@ -767,7 +838,22 @@ fun MapRadarScreen(
             }
         }
 
+        // 6. Guía explicativa de la Página Principal
+        FeatureGuideCard(
+            title = "¿Cómo funciona la página principal?",
+            subtitle = "Explicación clara de cada herramienta del Mapa y Pánico",
+            entries = homeGuideEntries,
+            expanded = guideExpanded,
+            onToggleExpanded = {
+                val next = !guideExpanded
+                guideExpanded = next
+                AppThemePrefs.setHomeGuideExpanded(context, next)
+            },
+            testTagPrefix = "home"
+        )
+
         Spacer(modifier = Modifier.height(6.dp))
+    }
     }
 
     if (isMapFullscreen) {

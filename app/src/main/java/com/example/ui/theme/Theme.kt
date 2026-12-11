@@ -40,15 +40,15 @@ private val LightColorScheme = lightColorScheme(
     onPrimary = Color.White,
     primaryContainer = Color(0xFFE0F2FE),
     onPrimaryContainer = Color(0xFF0C4A6E),
-    secondary = SafeEmerald,
+    secondary = SafeEmeraldDeep,
     onSecondary = Color.White,
     secondaryContainer = Color(0xFFD1FAE5),
     onSecondaryContainer = Color(0xFF064E3B),
-    tertiary = CautionAmber,
+    tertiary = CautionAmberDeep,
     onTertiary = Color.White,
     tertiaryContainer = Color(0xFFFEF3C7),
     onTertiaryContainer = Color(0xFF78350F),
-    error = PanicCrimson,
+    error = PanicCrimsonDeep,
     onError = Color.White,
     errorContainer = Color(0xFFFFE4E6),
     onErrorContainer = Color(0xFF881337),
@@ -62,10 +62,10 @@ private val LightColorScheme = lightColorScheme(
 )
 
 val RedActivaShapes = Shapes(
-    small = RoundedCornerShape(10.dp),
-    medium = RoundedCornerShape(16.dp),
-    large = RoundedCornerShape(22.dp),
-    extraLarge = RoundedCornerShape(28.dp)
+    small = RoundedCornerShape(12.dp),
+    medium = RoundedCornerShape(18.dp),
+    large = RoundedCornerShape(24.dp),
+    extraLarge = RoundedCornerShape(30.dp)
 )
 
 @Composable

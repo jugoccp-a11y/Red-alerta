@@ -304,6 +304,7 @@ data class FamilyCodeEntry(
     val displayName: String = "",
     val barrioName: String = "",
     val municipality: String = "",
+    val phone: String = "",
     @ServerTimestamp val updatedAt: Timestamp? = null
 )
 
@@ -315,8 +316,10 @@ data class FamilyLink(
     val memberUids: List<String> = emptyList(),
     val requesterUid: String = "",
     val requesterName: String = "",
+    val requesterPhone: String = "",
     val targetUid: String = "",
     val targetName: String = "",
+    val targetPhone: String = "",
     val relationLabel: String = "Familiar",
     val status: String = "PENDING",
     val sharingLiveFromUids: List<String> = emptyList(),
@@ -337,6 +340,9 @@ data class FamilyLink(
 
     fun relativeName(myUid: String): String =
         if (requesterUid == myUid) targetName else requesterName
+
+    fun relativePhone(myUid: String): String =
+        if (requesterUid == myUid) targetPhone else requesterPhone
 
     fun isIncomingPendingFor(myUid: String): Boolean =
         status == "PENDING" && targetUid == myUid
@@ -386,6 +392,13 @@ data class FamilyLiveLocation(
     val walkStatus: String = "IDLE",
     val walkSessionId: String = "",
     val walkEventAtMs: Long = 0L,
+    val batteryLevel: Int = -1,
+    val batteryCharging: Boolean = false,
+    val checkInText: String = "",
+    val checkInAtMs: Long = 0L,
+    val zoneEventText: String = "",
+    val zoneEventAtMs: Long = 0L,
+    val zoneEventId: String = "",
     val liveLocationActive: Boolean = false,
     val authorizedViewerUids: List<String> = emptyList(),
     @ServerTimestamp val updatedAt: Timestamp? = null
@@ -393,6 +406,17 @@ data class FamilyLiveLocation(
     val hasCoordinates: Boolean
         get() = latitude != 0.0 && longitude != 0.0
 }
+
+data class HabitualSafeZone(
+    val id: String,
+    val name: String,
+    val addressLabel: String,
+    val latitude: Double,
+    val longitude: Double,
+    val radiusMeters: Double = 180.0,
+    val enabled: Boolean = true,
+    val lastKnownInside: Boolean? = null
+)
 
 @Keep
 @IgnoreExtraProperties

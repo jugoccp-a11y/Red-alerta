@@ -25,11 +25,13 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.NotificationsActive
+import androidx.compose.material.icons.filled.Policy
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -44,26 +46,29 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.auth.GoogleSignInButton
+import com.example.ui.components.RedActivaAtmosphericBackground
+import com.example.ui.components.ShieldSectionCard
 import com.example.ui.theme.CautionAmber
 import com.example.ui.theme.PanicCrimson
 import com.example.ui.theme.SafeEmerald
 
 @Composable
 fun AuthScreen(
+    onOpenPrivacyPolicy: () -> Unit = {},
     onAuthSuccess: () -> Unit
 ) {
     var errorMessage by remember { mutableStateOf<String?>(null) }
 
-    Box(
+    RedActivaAtmosphericBackground(
         modifier = Modifier
             .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background)
             .windowInsetsPadding(WindowInsets.safeDrawing)
     ) {
         Column(
@@ -195,6 +200,18 @@ fun AuthScreen(
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
+
+            OutlinedButton(
+                onClick = onOpenPrivacyPolicy,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
+                    .testTag("auth_privacy_policy_button")
+            ) {
+                Icon(Icons.Filled.Policy, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(modifier = Modifier.width(8.dp))
+                Text("Leer Políticas de Privacidad")
+            }
 
             Spacer(modifier = Modifier.height(8.dp))
         }

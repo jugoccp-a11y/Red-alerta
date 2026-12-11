@@ -230,6 +230,43 @@ class RedActivaAlertMonitorService : Service() {
                 val locs = snapshot.toObjects(FamilyLiveLocation::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
                 locs.forEach { loc ->
                     if (loc.userId == uid) return@forEach
+
+                    // Check-in tranquilo ("Estoy bien") reciente (< 15 min)
+                    if (loc.checkInText.isNotBlank() && loc.checkInAtMs > 0L) {
+                        val ciAge = now - loc.checkInAtMs
+                        if (ciAge in 0L..(15L * 60L * 1000L)) {
+                            val ciKey = "ci_${loc.userId}_${loc.checkInAtMs}"
+                            if (AlertMonitorPrefs.markFamilyEventIfNew(this, ciKey)) {
+                                AlertNotificationHelper.showFamilyCheckInNotification(
+                                    context = this,
+                                    memberId = loc.userId,
+                                    eventKey = "ci_${loc.checkInAtMs}",
+                                    title = "\u2714\uFE0F ${loc.displayName}: Estoy bien",
+                                    message = loc.checkInText
+                                )
+                                localPlayer?.playArrivalOkChime(serviceScope)
+                            }
+                        }
+                    }
+
+                    // Aviso automático de entrada/salida de zona habitual ("Casa", "Trabajo", "Colegio")
+                    if (loc.zoneEventText.isNotBlank() && loc.zoneEventAtMs > 0L && loc.zoneEventId.isNotBlank()) {
+                        val zAge = now - loc.zoneEventAtMs
+                        if (zAge in 0L..(15L * 60L * 1000L)) {
+                            val zKey = "zn_${loc.userId}_${loc.zoneEventId}"
+                            if (AlertMonitorPrefs.markFamilyEventIfNew(this, zKey)) {
+                                AlertNotificationHelper.showFamilyCheckInNotification(
+                                    context = this,
+                                    memberId = loc.userId,
+                                    eventKey = "zn_${loc.zoneEventId}",
+                                    title = "\uD83D\uDCCD ${loc.displayName} · Zona segura",
+                                    message = loc.zoneEventText
+                                )
+                                localPlayer?.playArrivalOkChime(serviceScope)
+                            }
+                        }
+                    }
+
                     val sessionKey = loc.walkSessionId.takeIf { it.isNotBlank() } ?: return@forEach
                     val eventMs = loc.walkEventAtMs
                     if (eventMs <= 0L) return@forEach

@@ -1203,6 +1203,29 @@ class RedActivaRepository(
         }
     }
 
+    suspend fun extendWalkSession(sessionId: String, currentDurationMinutes: Long, extraMinutes: Long = 10L): Result<Long> {
+        val uidOrPlaceholder = auth.currentUser?.uid ?: "unauthenticated"
+        val path = "users/$uidOrPlaceholder/walk_sessions/$sessionId"
+        return try {
+            val uid = requireUserId()
+            require(sessionId.isNotBlank())
+            val nextDuration = (currentDurationMinutes + extraMinutes).coerceIn(5L, 180L)
+            db.collection("users").document(uid).collection("walk_sessions").document(sessionId)
+                .update(
+                    mapOf(
+                        "durationMinutes" to nextDuration,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            Result.success(nextDuration)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
     suspend fun submitCameraInquiry(
         profile: UserProfile,
         contactName: String,
@@ -1310,16 +1333,19 @@ class RedActivaRepository(
         val path = "family_codes/$cleanCode"
         return try {
             val uid = requireUserId()
-            db.collection("family_codes").document(cleanCode).set(
-                mapOf(
-                    "code" to cleanCode,
-                    "userId" to uid,
-                    "displayName" to profile.fullName.trim().take(60).ifBlank { "Familiar" },
-                    "barrioName" to profile.barrioName.trim().take(60).ifBlank { "Barrio" },
-                    "municipality" to profile.municipality.trim().take(60).ifBlank { "Buenos Aires" },
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
-            ).await()
+            val payload = mutableMapOf<String, Any>(
+                "code" to cleanCode,
+                "userId" to uid,
+                "displayName" to profile.fullName.trim().take(60).ifBlank { "Familiar" },
+                "barrioName" to profile.barrioName.trim().take(60).ifBlank { "Barrio" },
+                "municipality" to profile.municipality.trim().take(60).ifBlank { "Buenos Aires" },
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            val cleanPhone = profile.phone.trim().take(25)
+            if (cleanPhone.isNotBlank()) {
+                payload["phone"] = cleanPhone
+            }
+            db.collection("family_codes").document(cleanCode).set(payload).await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -1375,20 +1401,21 @@ class RedActivaRepository(
             }
 
             val cleanRelation = relationLabel.trim().take(30).ifBlank { "Familiar" }
-            linkRef.set(
-                mapOf(
-                    "linkId" to linkId,
-                    "memberUids" to listOf(uid, targetUid),
-                    "requesterUid" to uid,
-                    "requesterName" to profile.fullName.trim().take(60).ifBlank { "Familiar" },
-                    "targetUid" to targetUid,
-                    "targetName" to codeEntry.displayName.trim().take(60).ifBlank { "Familiar" },
-                    "relationLabel" to cleanRelation,
-                    "status" to "PENDING",
-                    "createdAt" to FieldValue.serverTimestamp(),
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
-            ).await()
+            val payload = mutableMapOf<String, Any>(
+                "linkId" to linkId,
+                "memberUids" to listOf(uid, targetUid),
+                "requesterUid" to uid,
+                "requesterName" to profile.fullName.trim().take(60).ifBlank { "Familiar" },
+                "targetUid" to targetUid,
+                "targetName" to codeEntry.displayName.trim().take(60).ifBlank { "Familiar" },
+                "relationLabel" to cleanRelation,
+                "status" to "PENDING",
+                "createdAt" to FieldValue.serverTimestamp(),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            profile.phone.trim().take(25).takeIf { it.isNotBlank() }?.let { payload["requesterPhone"] = it }
+            codeEntry.phone.trim().take(25).takeIf { it.isNotBlank() }?.let { payload["targetPhone"] = it }
+            linkRef.set(payload).await()
             Result.success("Solicitud enviada a ${codeEntry.displayName}. Cuando acepte podrán verse en tiempo real.")
         } catch (e: CancellationException) {
             throw e
@@ -1398,14 +1425,41 @@ class RedActivaRepository(
         }
     }
 
-    suspend fun acceptFamilyLink(linkId: String): Result<Unit> {
+    suspend fun acceptFamilyLink(linkId: String, acceptorPhone: String = ""): Result<Unit> {
         val path = "family_links/$linkId"
         return try {
             requireUserId()
             require(linkId.isNotBlank())
-            db.collection("family_links").document(linkId).update(
+            val updates = mutableMapOf<String, Any>(
+                "status" to "ACTIVE",
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            val cleanPhone = acceptorPhone.trim().take(25)
+            if (cleanPhone.isNotBlank()) {
+                updates["targetPhone"] = cleanPhone
+            }
+            db.collection("family_links").document(linkId).update(updates).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun syncOwnPhoneInFamilyLink(link: FamilyLink, myPhone: String): Result<Unit> {
+        val cleanPhone = myPhone.trim().take(25)
+        if (cleanPhone.isBlank() || !link.isAccepted) return Result.success(Unit)
+        val path = "family_links/${link.id}"
+        return try {
+            val uid = requireUserId()
+            val field = if (link.requesterUid == uid) "requesterPhone" else if (link.targetUid == uid) "targetPhone" else return Result.success(Unit)
+            val current = if (link.requesterUid == uid) link.requesterPhone else link.targetPhone
+            if (current == cleanPhone) return Result.success(Unit)
+            db.collection("family_links").document(link.id).update(
                 mapOf(
-                    "status" to "ACTIVE",
+                    field to cleanPhone,
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
             ).await()
@@ -1444,6 +1498,13 @@ class RedActivaRepository(
         walkStatus: String,
         walkSessionId: String,
         walkEventAtMs: Long,
+        batteryLevel: Int,
+        batteryCharging: Boolean,
+        checkInText: String,
+        checkInAtMs: Long,
+        zoneEventText: String,
+        zoneEventAtMs: Long,
+        zoneEventId: String,
         liveLocationActive: Boolean
     ): Result<Unit> {
         val uid = auth.currentUser?.uid ?: return Result.success(Unit)
@@ -1452,23 +1513,29 @@ class RedActivaRepository(
             require(latitude in -90.0..90.0 && longitude in -180.0..180.0)
             val cleanViewers = authorizedViewerUids.filter { it.isNotBlank() && it != uid }.distinct().take(25)
             val validStatus = walkStatus.takeIf { it in setOf("IDLE", "ACTIVE", "ARRIVED", "OVERDUE") } ?: "IDLE"
-            db.collection("family_locations").document(uid).set(
-                mapOf(
-                    "userId" to uid,
-                    "displayName" to profile.fullName.trim().take(60).ifBlank { "Familiar" },
-                    "latitude" to latitude,
-                    "longitude" to longitude,
-                    "locationLabel" to locationLabel.trim().take(120),
-                    "transportLabel" to transportLabel.trim().take(60),
-                    "destinationLabel" to destinationLabel.trim().take(120),
-                    "walkStatus" to validStatus,
-                    "walkSessionId" to walkSessionId.trim().take(128),
-                    "walkEventAtMs" to walkEventAtMs.coerceAtLeast(0L),
-                    "liveLocationActive" to liveLocationActive,
-                    "authorizedViewerUids" to cleanViewers,
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
-            ).await()
+            val payload = mutableMapOf<String, Any>(
+                "userId" to uid,
+                "displayName" to profile.fullName.trim().take(60).ifBlank { "Familiar" },
+                "latitude" to latitude,
+                "longitude" to longitude,
+                "locationLabel" to locationLabel.trim().take(120),
+                "transportLabel" to transportLabel.trim().take(60),
+                "destinationLabel" to destinationLabel.trim().take(120),
+                "walkStatus" to validStatus,
+                "walkSessionId" to walkSessionId.trim().take(128),
+                "walkEventAtMs" to walkEventAtMs.coerceAtLeast(0L),
+                "batteryLevel" to batteryLevel.coerceIn(-1, 100),
+                "batteryCharging" to batteryCharging,
+                "checkInText" to checkInText.trim().take(120),
+                "checkInAtMs" to checkInAtMs.coerceAtLeast(0L),
+                "zoneEventText" to zoneEventText.trim().take(120),
+                "zoneEventAtMs" to zoneEventAtMs.coerceAtLeast(0L),
+                "zoneEventId" to zoneEventId.trim().take(128),
+                "liveLocationActive" to liveLocationActive,
+                "authorizedViewerUids" to cleanViewers,
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            db.collection("family_locations").document(uid).set(payload).await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e

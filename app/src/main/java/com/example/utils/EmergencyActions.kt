@@ -2,6 +2,7 @@ package com.example.utils
 
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.media.AudioAttributes
@@ -11,6 +12,7 @@ import android.media.AudioManager
 import android.media.AudioTrack
 import android.media.ToneGenerator
 import android.net.Uri
+import android.os.BatteryManager
 import android.os.Build
 import android.os.VibrationEffect
 import android.os.Vibrator
@@ -42,6 +44,50 @@ object EmergencyActions {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
         runCatching { context.startActivity(intent) }
+    }
+
+    fun openWhatsAppChat(context: Context, phone: String, prefilledMessage: String? = null): Boolean {
+        val trimmed = phone.trim()
+        val hasPlus = trimmed.startsWith("+")
+        var digits = trimmed.filter { it.isDigit() }
+        if (digits.length < 6) return false
+        if (!hasPlus) {
+            if (digits.startsWith("00")) {
+                digits = digits.drop(2)
+            } else if (digits.startsWith("0")) {
+                digits = digits.drop(1)
+            }
+            if (!digits.startsWith("54") && digits.length in 8..11) {
+                digits = "549$digits"
+            } else if (digits.startsWith("54") && !digits.startsWith("549") && digits.length == 12) {
+                digits = "549${digits.drop(2)}"
+            }
+        }
+        val query = if (!prefilledMessage.isNullOrBlank()) "?text=${Uri.encode(prefilledMessage)}" else ""
+        val uri = Uri.parse("https://wa.me/$digits$query")
+        val intent = Intent(Intent.ACTION_VIEW, uri).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        return runCatching { context.startActivity(intent); true }.getOrDefault(false)
+    }
+
+    fun readBatteryStatus(context: Context): Pair<Int, Boolean> {
+        return runCatching {
+            val appContext = context.applicationContext
+            val batteryIntent = appContext.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+            val level = batteryIntent?.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) ?: -1
+            val scale = batteryIntent?.getIntExtra(BatteryManager.EXTRA_SCALE, -1) ?: -1
+            val pct = if (level >= 0 && scale > 0) {
+                ((level * 100f) / scale.toFloat()).toInt().coerceIn(0, 100)
+            } else {
+                val bm = appContext.getSystemService(Context.BATTERY_SERVICE) as? BatteryManager
+                bm?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)?.takeIf { it in 0..100 } ?: -1
+            }
+            val status = batteryIntent?.getIntExtra(BatteryManager.EXTRA_STATUS, -1) ?: -1
+            val isCharging = status == BatteryManager.BATTERY_STATUS_CHARGING ||
+                status == BatteryManager.BATTERY_STATUS_FULL
+            pct to isCharging
+        }.getOrDefault(-1 to false)
     }
 
     fun openExternalMap(context: Context, latitude: Double, longitude: Double, label: String) {
@@ -114,6 +160,31 @@ object EmergencyActions {
                 putExtra(Intent.EXTRA_TEXT, body)
             }
             val chooser = Intent.createChooser(fallback, "Enviar consulta a larejacam@gmail.com").apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            runCatching { context.startActivity(chooser) }
+        }
+    }
+
+    fun openPrivacyEmail(context: Context) {
+        val subject = "Consulta de Privacidad / Datos - Red Activa"
+        val body = "Hola equipo de Red Activa (La Reja Cam),\n\nMe comunico por una consulta sobre mis datos personales o políticas de privacidad:\n\n"
+        val mailtoUri = Uri.parse(
+            "mailto:larejacam@gmail.com" +
+                "?subject=${Uri.encode(subject)}" +
+                "&body=${Uri.encode(body)}"
+        )
+        val emailIntent = Intent(Intent.ACTION_SENDTO, mailtoUri).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        runCatching { context.startActivity(emailIntent) }.onFailure {
+            val fallback = Intent(Intent.ACTION_SEND).apply {
+                type = "message/rfc822"
+                putExtra(Intent.EXTRA_EMAIL, arrayOf("larejacam@gmail.com"))
+                putExtra(Intent.EXTRA_SUBJECT, subject)
+                putExtra(Intent.EXTRA_TEXT, body)
+            }
+            val chooser = Intent.createChooser(fallback, "Contactar por privacidad").apply {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
             runCatching { context.startActivity(chooser) }

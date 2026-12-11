@@ -1,0 +1,226 @@
+package com.example.utils
+
+import android.content.Context
+import com.example.data.GeoUtils
+import com.example.data.HabitualSafeZone
+import com.example.data.UserProfile
+import org.json.JSONArray
+import org.json.JSONObject
+import java.util.UUID
+
+object FamilySafetyPrefs {
+    private const val PREFS_NAME = "red_activa_family_safety_prefs"
+    private const val HYSTERESIS_METERS = 45.0
+    private const val EVENT_COOLDOWN_MS = 90_000L
+
+    private fun zonesKey(userId: String) = "habitual_zones_$userId"
+    private fun initializedKey(userId: String) = "habitual_zones_init_$userId"
+    private fun phoneKey(linkId: String) = "local_rel_phone_$linkId"
+    private fun cooldownKey(userId: String, zoneId: String) = "zone_cd_${userId}_$zoneId"
+
+    fun loadZones(context: Context, userId: String, profile: UserProfile? = null): List<HabitualSafeZone> {
+        if (userId.isBlank()) return emptyList()
+        val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val initialized = prefs.getBoolean(initializedKey(userId), false)
+        val raw = prefs.getString(zonesKey(userId), null)
+
+        if (!initialized && raw.isNullOrBlank() && profile != null &&
+            profile.latitude != 0.0 && profile.longitude != 0.0
+        ) {
+            val defaultHome = HabitualSafeZone(
+                id = "zone_casa_${userId.take(8)}",
+                name = "Casa",
+                addressLabel = profile.address.ifBlank { "${profile.barrioName}, ${profile.municipality}" },
+                latitude = profile.latitude,
+                longitude = profile.longitude,
+                radiusMeters = 180.0,
+                enabled = true,
+                lastKnownInside = null
+            )
+            saveZones(context, userId, listOf(defaultHome))
+            prefs.edit().putBoolean(initializedKey(userId), true).apply()
+            return listOf(defaultHome)
+        }
+
+        if (raw.isNullOrBlank()) return emptyList()
+        return runCatching {
+            val arr = JSONArray(raw)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    val insideVal = when {
+                        obj.isNull("lastKnownInside") || !obj.has("lastKnownInside") -> null
+                        else -> obj.optBoolean("lastKnownInside")
+                    }
+                    add(
+                        HabitualSafeZone(
+                            id = obj.optString("id"),
+                            name = obj.optString("name"),
+                            addressLabel = obj.optString("addressLabel"),
+                            latitude = obj.optDouble("latitude", 0.0),
+                            longitude = obj.optDouble("longitude", 0.0),
+                            radiusMeters = obj.optDouble("radiusMeters", 180.0).coerceIn(80.0, 1000.0),
+                            enabled = obj.optBoolean("enabled", true),
+                            lastKnownInside = insideVal
+                        )
+                    )
+                }
+            }.filter { it.id.isNotBlank() && it.name.isNotBlank() }
+        }.getOrDefault(emptyList())
+    }
+
+    fun saveZones(context: Context, userId: String, zones: List<HabitualSafeZone>) {
+        if (userId.isBlank()) return
+        val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val arr = JSONArray()
+        zones.take(10).forEach { z ->
+            val obj = JSONObject().apply {
+                put("id", z.id)
+                put("name", z.name.trim().take(36))
+                put("addressLabel", z.addressLabel.trim().take(100))
+                put("latitude", z.latitude)
+                put("longitude", z.longitude)
+                put("radiusMeters", z.radiusMeters)
+                put("enabled", z.enabled)
+                if (z.lastKnownInside != null) {
+                    put("lastKnownInside", z.lastKnownInside)
+                } else {
+                    put("lastKnownInside", JSONObject.NULL)
+                }
+            }
+            arr.put(obj)
+        }
+        prefs.edit()
+            .putString(zonesKey(userId), arr.toString())
+            .putBoolean(initializedKey(userId), true)
+            .apply()
+    }
+
+    fun addOrUpdateZone(
+        context: Context,
+        userId: String,
+        profile: UserProfile?,
+        name: String,
+        addressLabel: String,
+        latitude: Double,
+        longitude: Double,
+        radiusMeters: Double = 180.0,
+        existingId: String? = null
+    ): List<HabitualSafeZone> {
+        val current = loadZones(context, userId, profile).toMutableList()
+        val id = existingId?.takeIf { it.isNotBlank() }
+            ?: "zone_${UUID.randomUUID().toString().replace("-", "").take(10)}"
+        val updated = HabitualSafeZone(
+            id = id,
+            name = name.trim().take(36).ifBlank { "Zona segura" },
+            addressLabel = addressLabel.trim().take(100),
+            latitude = latitude,
+            longitude = longitude,
+            radiusMeters = radiusMeters.coerceIn(80.0, 1000.0),
+            enabled = true,
+            lastKnownInside = null
+        )
+        val idx = current.indexOfFirst { it.id == id }
+        if (idx >= 0) current[idx] = updated else current.add(updated)
+        saveZones(context, userId, current)
+        return current
+    }
+
+    fun toggleZone(
+        context: Context,
+        userId: String,
+        profile: UserProfile?,
+        zoneId: String,
+        enabled: Boolean
+    ): List<HabitualSafeZone> {
+        val updated = loadZones(context, userId, profile).map { z ->
+            if (z.id == zoneId) z.copy(enabled = enabled, lastKnownInside = if (enabled) z.lastKnownInside else null) else z
+        }
+        saveZones(context, userId, updated)
+        return updated
+    }
+
+    fun deleteZone(
+        context: Context,
+        userId: String,
+        profile: UserProfile?,
+        zoneId: String
+    ): List<HabitualSafeZone> {
+        val updated = loadZones(context, userId, profile).filterNot { it.id == zoneId }
+        saveZones(context, userId, updated)
+        return updated
+    }
+
+    /**
+     * Evalúa entradas y salidas de zonas habituales con histéresis de 45 m y cooldown
+     * para evitar falsos avisos por rebote de GPS.
+     */
+    fun evaluateTransitions(
+        context: Context,
+        userId: String,
+        profile: UserProfile?,
+        latitude: Double,
+        longitude: Double,
+        accuracyMeters: Float
+    ): List<String> {
+        if (userId.isBlank() || accuracyMeters > 120f) return emptyList()
+        val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val current = loadZones(context, userId, profile)
+        if (current.none { it.enabled }) return emptyList()
+
+        val now = System.currentTimeMillis()
+        val events = mutableListOf<String>()
+        var changed = false
+
+        val nextZones = current.map { zone ->
+            if (!zone.enabled) return@map zone
+            val dist = GeoUtils.distanceMeters(latitude, longitude, zone.latitude, zone.longitude)
+            val prev = zone.lastKnownInside
+            if (prev == null) {
+                changed = true
+                zone.copy(lastKnownInside = dist <= zone.radiusMeters)
+            } else if (!prev && dist <= zone.radiusMeters) {
+                val lastEvent = prefs.getLong(cooldownKey(userId, zone.id), 0L)
+                if ((now - lastEvent) >= EVENT_COOLDOWN_MS) {
+                    events.add("Llegó a ${zone.name}")
+                    prefs.edit().putLong(cooldownKey(userId, zone.id), now).apply()
+                }
+                changed = true
+                zone.copy(lastKnownInside = true)
+            } else if (prev && dist >= zone.radiusMeters + HYSTERESIS_METERS) {
+                val lastEvent = prefs.getLong(cooldownKey(userId, zone.id), 0L)
+                if ((now - lastEvent) >= EVENT_COOLDOWN_MS) {
+                    events.add("Salió de ${zone.name}")
+                    prefs.edit().putLong(cooldownKey(userId, zone.id), now).apply()
+                }
+                changed = true
+                zone.copy(lastKnownInside = false)
+            } else {
+                zone
+            }
+        }
+
+        if (changed) {
+            saveZones(context, userId, nextZones)
+        }
+        return events
+    }
+
+    fun saveLocalRelativePhone(context: Context, linkId: String, phone: String) {
+        if (linkId.isBlank()) return
+        val clean = phone.trim().take(25)
+        context.applicationContext
+            .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putString(phoneKey(linkId), clean)
+            .apply()
+    }
+
+    fun getLocalRelativePhone(context: Context, linkId: String): String {
+        if (linkId.isBlank()) return ""
+        return context.applicationContext
+            .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getString(phoneKey(linkId), "")
+            .orEmpty()
+    }
+}

@@ -147,16 +147,18 @@ object LocationAccuracyHelper {
             return@callbackFlow
         }
         val client = LocationServices.getFusedLocationProviderClient(appContext)
-        var lastGeocodedLat = Double.NaN
-        var lastGeocodedLng = Double.NaN
+        var lastGeocodedLat: Double? = null
+        var lastGeocodedLng: Double? = null
         var lastGeocodedAtMs = 0L
         var cachedDetails: ReverseGeoDetails? = null
 
         suspend fun emitLocation(loc: Location) {
             val now = System.currentTimeMillis()
-            val movedMeters = if (!lastGeocodedLat.isNaN()) {
+            val prevLat = lastGeocodedLat
+            val prevLng = lastGeocodedLng
+            val movedMeters = if (prevLat != null && prevLng != null) {
                 val results = FloatArray(1)
-                Location.distanceBetween(lastGeocodedLat, lastGeocodedLng, loc.latitude, loc.longitude, results)
+                Location.distanceBetween(prevLat, prevLng, loc.latitude, loc.longitude, results)
                 results[0]
             } else Float.MAX_VALUE
 

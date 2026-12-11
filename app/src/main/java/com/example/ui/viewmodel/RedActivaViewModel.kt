@@ -298,8 +298,14 @@ class RedActivaViewModel(
 
     private val _walkRemainingSeconds = MutableStateFlow(0L)
     val walkRemainingSeconds: StateFlow<Long> = _walkRemainingSeconds.asStateFlow()
+    private val _walkPreWarningSeconds = MutableStateFlow<Long?>(null)
+    val walkPreWarningSeconds: StateFlow<Long?> = _walkPreWarningSeconds.asStateFlow()
     private var walkTickerJob: Job? = null
-    private var activeWalkId: String? = null
+    private var activeWalkSignature: String? = null
+
+    private val _batteryStatus = MutableStateFlow(-1 to false)
+    private val _latestCheckIn = MutableStateFlow<Pair<String, Long>?>(null)
+    private val _latestZoneEvent = MutableStateFlow<Triple<String, Long, String>?>(null)
 
     private val _actionMessage = MutableStateFlow<String?>(null)
     val actionMessage: StateFlow<String?> = _actionMessage.asStateFlow()
@@ -310,6 +316,7 @@ class RedActivaViewModel(
     private var syncedProfileSignature: String? = null
     private var syncedActiveZoneSignature: String? = null
     private var lastLoadedBulletinKey: String? = null
+    private val syncedLinkPhones = mutableSetOf<String>()
 
     private val autoDeletedReportIds = mutableSetOf<String>()
 
@@ -357,10 +364,24 @@ class RedActivaViewModel(
             profileState.collect { ui ->
                 val profile = (ui as? UiState.Success)?.data
                 if (profile != null && profile.barrioId.isNotBlank()) {
-                    val sig = "${profile.userId}|${profile.fullName}|${profile.inviteCode}"
+                    val sig = "${profile.userId}|${profile.fullName}|${profile.inviteCode}|${profile.phone}"
                     if (syncedProfileSignature != sig) {
                         syncedProfileSignature = sig
                         repository.syncFamilyCode(profile)
+                    }
+                }
+            }
+        }
+        viewModelScope.launch {
+            combine(profileState, familyLinksState) { pUi, linksUi ->
+                (pUi as? UiState.Success)?.data to (linksUi as? UiState.Success)?.data.orEmpty()
+            }.collect { (profile, links) ->
+                if (profile == null || profile.phone.isBlank()) return@collect
+                links.filter { it.isAccepted }.forEach { link ->
+                    val myStoredPhone = if (link.requesterUid == profile.userId) link.requesterPhone else link.targetPhone
+                    val sig = "${link.id}|${profile.phone}"
+                    if (myStoredPhone != profile.phone && syncedLinkPhones.add(sig)) {
+                        repository.syncOwnPhoneInFamilyLink(link, profile.phone)
                     }
                 }
             }
@@ -409,28 +430,43 @@ class RedActivaViewModel(
                     if (ageMs > (active.durationMinutes + 30L) * 60_000L) {
                         // Cerrar silenciosamente sesiones residuales antiguas de beta sin disparar OVERDUE
                         repository.updateWalkSessionStatus(active.id, "ARRIVED")
-                    } else if (active.id != activeWalkId) {
-                        activeWalkId = active.id
-                        startLocalWalkTicker(active)
+                    } else {
+                        val sig = "${active.id}|${active.durationMinutes}"
+                        if (sig != activeWalkSignature) {
+                            activeWalkSignature = sig
+                            _walkPreWarningSeconds.value = null
+                            startLocalWalkTicker(active)
+                        }
                     }
                 } else {
-                    activeWalkId = null
+                    activeWalkSignature = null
                     walkTickerJob?.cancel()
                     _walkRemainingSeconds.value = 0L
+                    _walkPreWarningSeconds.value = null
                 }
             }
         }
-        // Publicar ubicación en vivo solo a familiares con compartición activa o viaje vigente (sin alarmas residuales)
+        // Publicar estado familiar (batería, check-in, zonas seguras y GPS vivo solo cuando corresponde)
         viewModelScope.launch {
-            combine(profileState, familyLinksState, walkSessionsState, _liveGpsFix) { pUi, linksUi, walksUi, fix ->
-                Quad(
+            val baseFlow = combine(profileState, familyLinksState, walkSessionsState) { pUi, linksUi, walksUi ->
+                Triple(
                     (pUi as? UiState.Success)?.data,
                     (linksUi as? UiState.Success)?.data.orEmpty(),
-                    (walksUi as? UiState.Success)?.data.orEmpty(),
-                    fix
+                    (walksUi as? UiState.Success)?.data.orEmpty()
                 )
-            }.collect { (profile, links, walks, fix) ->
+            }
+            val liveSignalsFlow = combine(_liveGpsFix, _batteryStatus, _latestCheckIn, _latestZoneEvent) { fix, bat, ci, zoneEv ->
+                Quad(fix, bat, ci, zoneEv)
+            }
+            combine(baseFlow, liveSignalsFlow) { base, signals ->
+                base to signals
+            }.collect { (base, signals) ->
+                val (profile, links, walks) = base
+                val (fix, battery, checkIn, zoneEvent) = signals
                 if (profile == null) return@collect
+                val acceptedLinks = links.filter { it.isAccepted }
+                if (acceptedLinks.isEmpty()) return@collect
+
                 val now = System.currentTimeMillis()
                 val rawActiveWalk = walks.firstOrNull { it.status == "ACTIVE" }
                 val activeWalk = rawActiveWalk?.takeIf {
@@ -460,20 +496,25 @@ class RedActivaViewModel(
                     else -> Triple("IDLE", "", 0L)
                 }
 
-                val isTargetedSharing = links.any { it.isAccepted && it.isSharingLiveBy(profile.userId) }
-                val targetedWalkRelUid = activeWalk?.targetRelativeUid.orEmpty()
-                val viewers = links.filter { link ->
-                    if (!link.isAccepted) return@filter false
-                    val relUid = link.relativeUid(profile.userId)
-                    val matchesWalkTarget = status != "IDLE" && (targetedWalkRelUid.isBlank() || targetedWalkRelUid == relUid)
-                    link.isSharingLiveBy(profile.userId) || matchesWalkTarget
-                }.map { it.relativeUid(profile.userId) }
+                val isTargetedSharing = acceptedLinks.any { it.isSharingLiveBy(profile.userId) }
+                val isSharingWalkCoords = activeWalk?.liveLocationActive == true
+                val exposeCoordinates = isTargetedSharing || isSharingWalkCoords
 
-                val lat = fix?.latitude ?: activeWalk?.currentLat?.takeIf { it != 0.0 } ?: profile.latitude
-                val lng = fix?.longitude ?: activeWalk?.currentLng?.takeIf { it != 0.0 } ?: profile.longitude
-                val label = fix?.addressLabel
-                    ?: activeWalk?.currentLocationLabel?.takeIf { it.isNotBlank() }
-                    ?: "${profile.barrioName}, ${profile.municipality}"
+                // Todos los familiares aceptados pueden ver batería, "Estoy bien" y eventos de zonas;
+                // las coordenadas exactas solo se envían cuando compartió GPS o Regreso Seguro.
+                val viewers = acceptedLinks.map { it.relativeUid(profile.userId) }
+
+                val lat = if (exposeCoordinates) {
+                    fix?.latitude ?: activeWalk?.currentLat?.takeIf { it != 0.0 } ?: profile.latitude
+                } else 0.0
+                val lng = if (exposeCoordinates) {
+                    fix?.longitude ?: activeWalk?.currentLng?.takeIf { it != 0.0 } ?: profile.longitude
+                } else 0.0
+                val label = if (exposeCoordinates) {
+                    fix?.addressLabel
+                        ?: activeWalk?.currentLocationLabel?.takeIf { it.isNotBlank() }
+                        ?: "${profile.barrioName}, ${profile.municipality}"
+                } else ""
 
                 repository.publishFamilyLiveLocation(
                     profile = profile,
@@ -486,7 +527,14 @@ class RedActivaViewModel(
                     walkStatus = status,
                     walkSessionId = sessionIdForEvent,
                     walkEventAtMs = eventAtMs,
-                    liveLocationActive = isTargetedSharing || (activeWalk?.liveLocationActive == true)
+                    batteryLevel = battery.first,
+                    batteryCharging = battery.second,
+                    checkInText = checkIn?.first.orEmpty(),
+                    checkInAtMs = checkIn?.second ?: 0L,
+                    zoneEventText = zoneEvent?.first.orEmpty(),
+                    zoneEventAtMs = zoneEvent?.second ?: 0L,
+                    zoneEventId = zoneEvent?.third.orEmpty(),
+                    liveLocationActive = exposeCoordinates
                 )
             }
         }
@@ -532,21 +580,51 @@ class RedActivaViewModel(
         }
     }
 
+    fun updateBatteryStatus(level: Int, charging: Boolean) {
+        _batteryStatus.value = level to charging
+    }
+
+    fun sendSafeCheckIn(zoneLabel: String, targetName: String? = null) {
+        val now = System.currentTimeMillis()
+        val cleanZone = zoneLabel.trim().take(70)
+        val msg = if (cleanZone.isNotBlank()) "Estoy bien · En $cleanZone" else "Estoy bien"
+        _latestCheckIn.value = msg to now
+        _actionMessage.value = if (!targetName.isNullOrBlank()) {
+            "✔ Check-in 'Estoy bien' enviado a $targetName."
+        } else {
+            "✔ Aviso 'Estoy bien' enviado a todos tus familiares."
+        }
+    }
+
+    fun publishHabitualZoneEvent(eventText: String) {
+        val now = System.currentTimeMillis()
+        val eventId = "zn_${now}_${eventText.hashCode()}"
+        _latestZoneEvent.value = Triple(eventText.take(120), now, eventId)
+    }
+
     private fun startLocalWalkTicker(session: WalkSession) {
         walkTickerJob?.cancel()
         walkTickerJob = viewModelScope.launch {
             val totalSecs = session.durationMinutes * 60L
+            val warnThresholdSecs = if (session.durationMinutes <= 5L) 60L else 120L
             val createdMs = session.createdAt?.toDate()?.time ?: System.currentTimeMillis()
             while (true) {
                 val elapsedSecs = ((System.currentTimeMillis() - createdMs) / 1000L).coerceAtLeast(0L)
                 if (elapsedSecs > totalSecs + 30L * 60L) {
                     repository.updateWalkSessionStatus(session.id, "ARRIVED")
                     _walkRemainingSeconds.value = 0L
+                    _walkPreWarningSeconds.value = null
                     break
                 }
                 val remaining = (totalSecs - elapsedSecs).coerceAtLeast(0L)
                 _walkRemainingSeconds.value = remaining
+                if (remaining in 1L..warnThresholdSecs) {
+                    _walkPreWarningSeconds.value = remaining
+                } else if (_walkPreWarningSeconds.value != null && remaining > warnThresholdSecs) {
+                    _walkPreWarningSeconds.value = null
+                }
                 if (remaining <= 0L) {
+                    _walkPreWarningSeconds.value = null
                     repository.updateWalkSessionStatus(session.id, "OVERDUE")
                     _actionMessage.value = "Tiempo cumplido de 'Volviendo a Casa'. Se avisó a tus familiares en la app."
                     break
@@ -723,9 +801,9 @@ class RedActivaViewModel(
         }
     }
 
-    fun acceptFamilyLink(linkId: String) {
+    fun acceptFamilyLink(linkId: String, myPhone: String = "") {
         viewModelScope.launch {
-            repository.acceptFamilyLink(linkId)
+            repository.acceptFamilyLink(linkId, myPhone)
                 .onSuccess { _actionMessage.value = "Familiar vinculado. Ya pueden verse en tiempo real." }
                 .onFailure { _actionMessage.value = it.localizedMessage ?: "No se pudo aceptar la solicitud" }
         }
@@ -1014,10 +1092,22 @@ class RedActivaViewModel(
     }
 
     fun markArrivedSafe(sessionId: String) {
+        _walkPreWarningSeconds.value = null
         viewModelScope.launch {
             repository.updateWalkSessionStatus(sessionId, "ARRIVED")
                 .onSuccess { _actionMessage.value = "¡Genial! Confirmaste a tus familiares que llegaste bien." }
                 .onFailure { _actionMessage.value = it.localizedMessage ?: "Error al confirmar llegada" }
+        }
+    }
+
+    fun extendWalkSession(sessionId: String, currentDurationMinutes: Long, extraMinutes: Long = 10L) {
+        _walkPreWarningSeconds.value = null
+        viewModelScope.launch {
+            repository.extendWalkSession(sessionId, currentDurationMinutes, extraMinutes)
+                .onSuccess { nextMins ->
+                    _actionMessage.value = "Tiempo ampliado +${extraMinutes} min ($nextMins min totales)."
+                }
+                .onFailure { _actionMessage.value = it.localizedMessage ?: "No se pudo ampliar el tiempo" }
         }
     }
 

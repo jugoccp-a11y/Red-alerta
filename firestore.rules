@@ -139,7 +139,7 @@ service cloud.firestore {
     function isValidWalkSession(data) {
       return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
              data.destinationLabel is string && data.destinationLabel.size() >= 2 && data.destinationLabel.size() <= 100 &&
-             data.durationMinutes is int && data.durationMinutes >= 5 && data.durationMinutes <= 120 &&
+             data.durationMinutes is int && data.durationMinutes >= 5 && data.durationMinutes <= 180 &&
              data.status in ['ACTIVE', 'ARRIVED', 'OVERDUE'] &&
              data.notifyTargetName is string && data.notifyTargetName.size() >= 2 && data.notifyTargetName.size() <= 60 &&
              (!('transportType' in data) || data.transportType in ['CAMINANDO', 'COLECTIVO', 'TREN', 'OTRO']) &&
@@ -182,6 +182,7 @@ service cloud.firestore {
              data.displayName is string && data.displayName.size() >= 2 && data.displayName.size() <= 60 &&
              data.barrioName is string && data.barrioName.size() >= 2 && data.barrioName.size() <= 60 &&
              data.municipality is string && data.municipality.size() >= 2 && data.municipality.size() <= 60 &&
+             (!('phone' in data) || (data.phone is string && data.phone.size() <= 25)) &&
              isValidTimestamp(data.updatedAt);
     }
 
@@ -194,6 +195,8 @@ service cloud.firestore {
              data.targetUid in data.memberUids &&
              data.requesterName is string && data.requesterName.size() >= 2 && data.requesterName.size() <= 60 &&
              data.targetName is string && data.targetName.size() >= 2 && data.targetName.size() <= 60 &&
+             (!('requesterPhone' in data) || (data.requesterPhone is string && data.requesterPhone.size() <= 25)) &&
+             (!('targetPhone' in data) || (data.targetPhone is string && data.targetPhone.size() <= 25)) &&
              data.relationLabel is string && data.relationLabel.size() >= 2 && data.relationLabel.size() <= 30 &&
              data.status in ['PENDING', 'ACTIVE'] &&
              (!('sharingLiveFromUids' in data) || (data.sharingLiveFromUids is list && data.sharingLiveFromUids.size() <= 2)) &&
@@ -232,6 +235,13 @@ service cloud.firestore {
              data.walkStatus in ['IDLE', 'ACTIVE', 'ARRIVED', 'OVERDUE'] &&
              (!('walkSessionId' in data) || (data.walkSessionId is string && data.walkSessionId.size() <= 128)) &&
              (!('walkEventAtMs' in data) || (data.walkEventAtMs is int && data.walkEventAtMs >= 0)) &&
+             (!('batteryLevel' in data) || (data.batteryLevel is int && data.batteryLevel >= -1 && data.batteryLevel <= 100)) &&
+             (!('batteryCharging' in data) || data.batteryCharging is bool) &&
+             (!('checkInText' in data) || (data.checkInText is string && data.checkInText.size() <= 120)) &&
+             (!('checkInAtMs' in data) || (data.checkInAtMs is int && data.checkInAtMs >= 0)) &&
+             (!('zoneEventText' in data) || (data.zoneEventText is string && data.zoneEventText.size() <= 120)) &&
+             (!('zoneEventAtMs' in data) || (data.zoneEventAtMs is int && data.zoneEventAtMs >= 0)) &&
+             (!('zoneEventId' in data) || (data.zoneEventId is string && data.zoneEventId.size() <= 128)) &&
              data.liveLocationActive is bool &&
              data.authorizedViewerUids is list && data.authorizedViewerUids.size() <= 25 &&
              (data.authorizedViewerUids.size() == 0 || data.authorizedViewerUids[0] is string) &&
@@ -315,7 +325,7 @@ service cloud.firestore {
                          incoming().createdAt == existing().createdAt &&
                          existing().status in ['ACTIVE', 'OVERDUE'] &&
                          incoming().diff(existing()).affectedKeys().hasOnly([
-                           'status', 'currentLocationLabel', 'currentLat', 'currentLng',
+                           'status', 'durationMinutes', 'currentLocationLabel', 'currentLat', 'currentLng',
                            'liveLocationActive', 'locationUpdatedAt', 'updatedAt'
                          ]);
 
@@ -594,7 +604,7 @@ service cloud.firestore {
                          'code', 'userId', 'displayName', 'barrioName', 'municipality', 'updatedAt'
                        ]) &&
                        incoming().keys().hasOnly([
-                         'code', 'userId', 'displayName', 'barrioName', 'municipality', 'updatedAt'
+                         'code', 'userId', 'displayName', 'barrioName', 'municipality', 'phone', 'updatedAt'
                        ]) &&
                        isValidFamilyCode(incoming());
 
@@ -604,7 +614,7 @@ service cloud.firestore {
                        incoming().userId == existing().userId &&
                        incoming().code == existing().code &&
                        incoming().keys().hasOnly([
-                         'code', 'userId', 'displayName', 'barrioName', 'municipality', 'updatedAt'
+                         'code', 'userId', 'displayName', 'barrioName', 'municipality', 'phone', 'updatedAt'
                        ]) &&
                        isValidFamilyCode(incoming());
 
@@ -626,8 +636,8 @@ service cloud.firestore {
                          'createdAt', 'updatedAt'
                        ]) &&
                        incoming().keys().hasOnly([
-                         'linkId', 'memberUids', 'requesterUid', 'requesterName',
-                         'targetUid', 'targetName', 'relationLabel', 'status',
+                         'linkId', 'memberUids', 'requesterUid', 'requesterName', 'requesterPhone',
+                         'targetUid', 'targetName', 'targetPhone', 'relationLabel', 'status',
                          'sharingLiveFromUids', 'locationRequestFromUid', 'locationRequestFromName',
                          'locationRequestId', 'locationRequestAtMs', 'quickChatEpoch',
                          'quickChatAwaitingOkUid', 'quickChatArrivalId', 'quickChatArrivalFromName',
@@ -646,11 +656,11 @@ service cloud.firestore {
                        incoming().createdAt == existing().createdAt &&
                        (
                          (existing().targetUid == request.auth.uid &&
-                          incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])) ||
+                          incoming().diff(existing()).affectedKeys().hasOnly(['status', 'targetPhone', 'updatedAt'])) ||
                          (existing().status == 'ACTIVE' &&
                           incoming().status == 'ACTIVE' &&
                           incoming().diff(existing()).affectedKeys().hasOnly([
-                            'relationLabel', 'sharingLiveFromUids',
+                            'relationLabel', 'requesterPhone', 'targetPhone', 'sharingLiveFromUids',
                             'locationRequestFromUid', 'locationRequestFromName',
                             'locationRequestId', 'locationRequestAtMs',
                             'quickChatEpoch', 'quickChatAwaitingOkUid',
@@ -710,6 +720,9 @@ service cloud.firestore {
                          'userId', 'displayName', 'latitude', 'longitude', 'locationLabel',
                          'transportLabel', 'destinationLabel', 'walkStatus',
                          'walkSessionId', 'walkEventAtMs',
+                         'batteryLevel', 'batteryCharging',
+                         'checkInText', 'checkInAtMs',
+                         'zoneEventText', 'zoneEventAtMs', 'zoneEventId',
                          'liveLocationActive', 'authorizedViewerUids', 'updatedAt'
                        ]) &&
                        isValidFamilyLiveLocation(incoming());
@@ -727,6 +740,9 @@ service cloud.firestore {
                          'userId', 'displayName', 'latitude', 'longitude', 'locationLabel',
                          'transportLabel', 'destinationLabel', 'walkStatus',
                          'walkSessionId', 'walkEventAtMs',
+                         'batteryLevel', 'batteryCharging',
+                         'checkInText', 'checkInAtMs',
+                         'zoneEventText', 'zoneEventAtMs', 'zoneEventId',
                          'liveLocationActive', 'authorizedViewerUids', 'updatedAt'
                        ]) &&
                        isValidFamilyLiveLocation(incoming());

@@ -298,6 +298,91 @@ object AlertNotificationHelper {
         }
     }
 
+    fun showFamilyCheckInNotification(
+        context: Context,
+        memberId: String,
+        eventKey: String,
+        title: String,
+        message: String
+    ) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val granted = ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.POST_NOTIFICATIONS
+            ) == PackageManager.PERMISSION_GRANTED
+            if (!granted) return
+        }
+        ensureChannel(context)
+        val openIntent = Intent(context, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            putExtra(EXTRA_OPEN_FAMILY_TAB, true)
+        }
+        val pendingIntent = PendingIntent.getActivity(
+            context,
+            ("family_ci_${memberId}_$eventKey").hashCode(),
+            openIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val notification = NotificationCompat.Builder(context, FAMILY_ARRIVAL_CHANNEL_ID)
+            .setSmallIcon(R.mipmap.ic_launcher)
+            .setContentTitle(title)
+            .setContentText(message)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(message))
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setColor(0xFF10B981.toInt())
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setAutoCancel(true)
+            .setContentIntent(pendingIntent)
+            .build()
+
+        runCatching {
+            NotificationManagerCompat.from(context).notify(("family_ci_${memberId}_$eventKey").hashCode(), notification)
+        }
+    }
+
+    fun showWalkPreOverdueNotification(
+        context: Context,
+        sessionId: String,
+        targetName: String,
+        remainingSeconds: Long
+    ) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val granted = ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.POST_NOTIFICATIONS
+            ) == PackageManager.PERMISSION_GRANTED
+            if (!granted) return
+        }
+        ensureChannel(context)
+        val openIntent = Intent(context, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            putExtra(EXTRA_OPEN_FAMILY_TAB, true)
+        }
+        val pendingIntent = PendingIntent.getActivity(
+            context,
+            ("walk_warn_$sessionId").hashCode(),
+            openIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val minsLeft = ((remainingSeconds + 59L) / 60L).coerceAtLeast(1L)
+        val message = "Falta${if (minsLeft == 1L) "" else "n"} ~$minsLeft min para avisar demora a $targetName. Entrá para sumar +10 min o confirmar 'Llegué ✔'."
+        val notification = NotificationCompat.Builder(context, FAMILY_CHANNEL_ID)
+            .setSmallIcon(R.mipmap.ic_launcher)
+            .setContentTitle("⏳ Regreso Seguro por vencer")
+            .setContentText(message)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(message))
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setColor(0xFFF59E0B.toInt())
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setAutoCancel(true)
+            .setContentIntent(pendingIntent)
+            .build()
+
+        runCatching {
+            NotificationManagerCompat.from(context).notify(("walk_warn_$sessionId").hashCode(), notification)
+        }
+    }
+
     fun cancelEmergencyNotification(context: Context, alertId: String) {
         runCatching {
             NotificationManagerCompat.from(context).cancel(alertId.hashCode())
