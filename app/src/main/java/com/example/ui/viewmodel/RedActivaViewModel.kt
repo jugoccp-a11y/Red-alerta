@@ -12,6 +12,7 @@ import com.example.data.CameraInquiry
 import com.example.data.EmergencyType
 import com.example.data.FamilyLink
 import com.example.data.FamilyLiveLocation
+import com.example.data.FamilyQuickMessage
 import com.example.data.GeoUtils
 import com.example.data.IncidentReport
 import com.example.data.MunicipalBulletinItem
@@ -20,6 +21,7 @@ import com.example.data.MunicipalityChatMessage
 import com.example.data.PANIC_RADIUS_METERS
 import com.example.data.PanicAlert
 import com.example.data.PlanTier
+import com.example.data.REPORT_MAP_TTL_MS
 import com.example.data.RedActivaRepository
 import com.example.data.ReportCategory
 import com.example.data.ReportComment
@@ -143,12 +145,9 @@ class RedActivaViewModel(
             }
         }.toUiStateFlow("Error al observar alertas de tu zona")
 
-    val municipalityReportsState: StateFlow<UiState<List<IncidentReport>>> =
-        activeMunicipalityFlow.flatMapLatest { municipality ->
-            if (municipality == null) flowOf(emptyList()) else repository.observeMunicipalityReports(municipality)
-        }.toUiStateFlow("Error al observar reportes del municipio")
+    private val _tickerNowMs = MutableStateFlow(System.currentTimeMillis())
 
-    val reportsState: StateFlow<UiState<List<IncidentReport>>> =
+    private val rawBarrioReportsFlow: Flow<List<IncidentReport>> =
         activeZoneState.flatMapLatest { zone ->
             if (zone == null) {
                 flowOf(emptyList())
@@ -162,17 +161,48 @@ class RedActivaViewModel(
                     }
                 }
             }
+        }
+
+    private val rawMunicipalityReportsFlow: Flow<List<IncidentReport>> =
+        activeMunicipalityFlow.flatMapLatest { municipality ->
+            if (municipality == null) flowOf(emptyList()) else repository.observeMunicipalityReports(municipality)
+        }
+
+    val municipalityReportsState: StateFlow<UiState<List<IncidentReport>>> =
+        combine(rawMunicipalityReportsFlow, _tickerNowMs) { list, nowMs ->
+            list.filter { rep ->
+                val createdMs = rep.createdAt?.toDate()?.time
+                createdMs == null || (nowMs - createdMs) <= REPORT_MAP_TTL_MS
+            }
+        }.toUiStateFlow("Error al observar reportes del municipio")
+
+    val reportsState: StateFlow<UiState<List<IncidentReport>>> =
+        combine(rawBarrioReportsFlow, _tickerNowMs) { list, nowMs ->
+            list.filter { rep ->
+                val createdMs = rep.createdAt?.toDate()?.time
+                createdMs == null || (nowMs - createdMs) <= REPORT_MAP_TTL_MS
+            }
         }.toUiStateFlow("Error al observar reportes de tu zona")
 
     val barrioMembersCountState: StateFlow<UiState<Long>> =
-        activeBarrioIdFlow.flatMapLatest { barrioId ->
-            if (barrioId == null) flowOf(0L) else repository.observeBarrioMembersCount(barrioId)
-        }.toUiStateFlow("Error al contar vecinos del barrio")
+        combine(
+            activeBarrioIdFlow.flatMapLatest { barrioId ->
+                if (barrioId == null) flowOf(emptyList()) else repository.observeBarrioMembers(barrioId)
+            },
+            _tickerNowMs
+        ) { members, nowMs ->
+            members.count { it.isCurrentlyLive(nowMs) }.toLong()
+        }.toUiStateFlow("Error al contar dispositivos activos del barrio")
 
     val municipalityMembersCountState: StateFlow<UiState<Long>> =
-        activeMunicipalityFlow.flatMapLatest { municipality ->
-            if (municipality == null) flowOf(0L) else repository.observeMunicipalityMembersCount(municipality)
-        }.toUiStateFlow("Error al contar vecinos del municipio")
+        combine(
+            activeMunicipalityFlow.flatMapLatest { municipality ->
+                if (municipality == null) flowOf(emptyList()) else repository.observeMunicipalityMembers(municipality)
+            },
+            _tickerNowMs
+        ) { members, nowMs ->
+            members.count { it.isCurrentlyLive(nowMs) }.toLong()
+        }.toUiStateFlow("Error al contar dispositivos activos del municipio")
 
     val municipalityChatMessagesState: StateFlow<UiState<List<MunicipalityChatMessage>>> =
         activeMuniChatIdFlow.flatMapLatest { muniId ->
@@ -182,6 +212,23 @@ class RedActivaViewModel(
     val familyLinksState: StateFlow<UiState<List<FamilyLink>>> =
         repository.observeFamilyLinks(currentUserId)
             .toUiStateFlow("Error al cargar vínculos familiares")
+
+    private val _selectedQuickChatLinkId = MutableStateFlow<String?>(null)
+    val selectedQuickChatLinkId: StateFlow<String?> = _selectedQuickChatLinkId.asStateFlow()
+
+    val quickChatMessagesState: StateFlow<UiState<List<FamilyQuickMessage>>> =
+        combine(_selectedQuickChatLinkId, familyLinksState) { linkId, linksUi ->
+            val link = (linksUi as? UiState.Success)?.data?.firstOrNull { it.id == linkId }
+            linkId to (link?.quickChatEpoch ?: 1L).coerceAtLeast(1L)
+        }.flatMapLatest { (linkId, epoch) ->
+            if (linkId.isNullOrBlank()) {
+                flowOf(emptyList())
+            } else {
+                repository.observeFamilyQuickMessages(linkId).map { msgs ->
+                    msgs.filter { it.sessionEpoch == epoch }
+                }
+            }
+        }.toUiStateFlow("Error al cargar chat rápido familiar")
 
     val familyLiveLocationsState: StateFlow<UiState<List<FamilyLiveLocation>>> =
         repository.observeAuthorizedFamilyLocations(currentUserId)
@@ -213,8 +260,6 @@ class RedActivaViewModel(
             if (key == null) flowOf(emptyList())
             else repository.observeReportComments(key.first, key.second)
         }.toUiStateFlow("Error al observar comentarios del reporte")
-
-    private val _tickerNowMs = MutableStateFlow(System.currentTimeMillis())
 
     val trafficLightStatus: StateFlow<TrafficLightStatus> =
         combine(alertsState, reportsState, _tickerNowMs) { alertsUi, reportsUi, nowMs ->
@@ -266,12 +311,47 @@ class RedActivaViewModel(
     private var syncedActiveZoneSignature: String? = null
     private var lastLoadedBulletinKey: String? = null
 
+    private val autoDeletedReportIds = mutableSetOf<String>()
+
     init {
         viewModelScope.launch {
             while (true) {
-                delay(60_000L)
+                delay(30_000L)
                 _tickerNowMs.value = System.currentTimeMillis()
             }
+        }
+        // Latido periódico de presencia activa en vivo (cada 60s mientras la app está abierta)
+        viewModelScope.launch {
+            while (true) {
+                delay(60_000L)
+                val profile = (profileState.value as? UiState.Success)?.data
+                val zone = activeZoneState.value
+                if (profile != null) {
+                    val targetBarrioId = zone?.barrioId ?: profile.barrioId
+                    val targetMuni = zone?.municipality ?: profile.municipality
+                    if (targetBarrioId.isNotBlank() && targetMuni.isNotBlank()) {
+                        repository.sendPresenceHeartbeat(targetBarrioId, targetMuni, isOnline = true)
+                    }
+                }
+            }
+        }
+        // Auto-eliminación de reportes propios vencidos (>= 24 hs)
+        viewModelScope.launch {
+            combine(rawBarrioReportsFlow, rawMunicipalityReportsFlow, _tickerNowMs) { a, b, nowMs ->
+                (a + b).distinctBy { it.id } to nowMs
+            }.catch { /* Ignorado si no hay red */ }
+                .collect { (allReports, nowMs) ->
+                    allReports.forEach { rep ->
+                        val createdMs = rep.createdAt?.toDate()?.time
+                        if (rep.userId == currentUserId &&
+                            createdMs != null &&
+                            (nowMs - createdMs) > REPORT_MAP_TTL_MS &&
+                            autoDeletedReportIds.add(rep.id)
+                        ) {
+                            repository.deleteReport(rep.id)
+                        }
+                    }
+                }
         }
         viewModelScope.launch {
             profileState.collect { ui ->
@@ -285,7 +365,7 @@ class RedActivaViewModel(
                 }
             }
         }
-        // Sincronizar presencia vecinal del usuario con la zona GPS/barrio activa para que el conteo de vecinos sea real al viajar
+        // Sincronizar presencia vecinal del usuario con la zona GPS/barrio activa para conteo en tiempo real
         viewModelScope.launch {
             combine(profileState, activeZoneState) { pUi, zone ->
                 (pUi as? UiState.Success)?.data to zone
@@ -323,17 +403,24 @@ class RedActivaViewModel(
         viewModelScope.launch {
             walkSessionsState.collect { ui ->
                 val active = (ui as? UiState.Success)?.data?.firstOrNull { it.status == "ACTIVE" }
-                if (active != null && active.id != activeWalkId) {
-                    activeWalkId = active.id
-                    startLocalWalkTicker(active)
-                } else if (active == null) {
+                if (active != null) {
+                    val createdMs = active.createdAt?.toDate()?.time ?: System.currentTimeMillis()
+                    val ageMs = (System.currentTimeMillis() - createdMs).coerceAtLeast(0L)
+                    if (ageMs > (active.durationMinutes + 30L) * 60_000L) {
+                        // Cerrar silenciosamente sesiones residuales antiguas de beta sin disparar OVERDUE
+                        repository.updateWalkSessionStatus(active.id, "ARRIVED")
+                    } else if (active.id != activeWalkId) {
+                        activeWalkId = active.id
+                        startLocalWalkTicker(active)
+                    }
+                } else {
                     activeWalkId = null
                     walkTickerJob?.cancel()
                     _walkRemainingSeconds.value = 0L
                 }
             }
         }
-        // Mantener actualizada la ubicacion y estado para familiares autorizados con viajes independientes y sin alarmas viejas
+        // Publicar ubicación en vivo solo a familiares con compartición activa o viaje vigente (sin alarmas residuales)
         viewModelScope.launch {
             combine(profileState, familyLinksState, walkSessionsState, _liveGpsFix) { pUi, linksUi, walksUi, fix ->
                 Quad(
@@ -345,8 +432,11 @@ class RedActivaViewModel(
             }.collect { (profile, links, walks, fix) ->
                 if (profile == null) return@collect
                 val now = System.currentTimeMillis()
-                val viewers = links.filter { it.isAccepted }.map { it.relativeUid(profile.userId) }
-                val activeWalk = walks.firstOrNull { it.status == "ACTIVE" }
+                val rawActiveWalk = walks.firstOrNull { it.status == "ACTIVE" }
+                val activeWalk = rawActiveWalk?.takeIf {
+                    val cMs = it.createdAt?.toDate()?.time ?: now
+                    (now - cMs) <= (it.durationMinutes + 30L) * 60_000L
+                }
                 val latestWalk = walks.firstOrNull()
 
                 val latestExpectedEndMs = latestWalk?.let { w ->
@@ -363,12 +453,17 @@ class RedActivaViewModel(
 
                 val (status, sessionIdForEvent, eventAtMs) = when {
                     activeWalk != null -> Triple("ACTIVE", activeWalk.id, activeWalk.createdAt?.toDate()?.time ?: now)
-                    latestWalk?.status == "ARRIVED" && latestExpectedEndMs > 0L && (now - latestExpectedEndMs) <= 15L * 60L * 1000L ->
+                    latestWalk?.status == "ARRIVED" && latestExpectedEndMs > 0L && (now - latestExpectedEndMs) in 0L..(15L * 60L * 1000L) ->
                         Triple("ARRIVED", latestWalk.id, latestExpectedEndMs)
-                    latestWalk?.status == "OVERDUE" && latestExpectedEndMs > 0L && (now - latestExpectedEndMs) <= 90L * 60L * 1000L ->
+                    latestWalk?.status == "OVERDUE" && latestExpectedEndMs > 0L && (now - latestExpectedEndMs) in 0L..(15L * 60L * 1000L) ->
                         Triple("OVERDUE", latestWalk.id, latestExpectedEndMs)
                     else -> Triple("IDLE", "", 0L)
                 }
+
+                val isTargetedSharing = links.any { it.isAccepted && it.isSharingLiveBy(profile.userId) }
+                val viewers = links.filter {
+                    it.isAccepted && (it.isSharingLiveBy(profile.userId) || status != "IDLE")
+                }.map { it.relativeUid(profile.userId) }
 
                 val lat = fix?.latitude ?: activeWalk?.currentLat?.takeIf { it != 0.0 } ?: profile.latitude
                 val lng = fix?.longitude ?: activeWalk?.currentLng?.takeIf { it != 0.0 } ?: profile.longitude
@@ -387,13 +482,22 @@ class RedActivaViewModel(
                     walkStatus = status,
                     walkSessionId = sessionIdForEvent,
                     walkEventAtMs = eventAtMs,
-                    liveLocationActive = activeWalk?.liveLocationActive == true || fix != null
+                    liveLocationActive = isTargetedSharing || (activeWalk?.liveLocationActive == true)
                 )
             }
         }
     }
 
     private data class Quad<A, B, C, D>(val a: A, val b: B, val c: C, val d: D)
+
+    suspend fun markOfflineBeforeSignOut(zone: ActiveZoneInfo?) {
+        val profile = (profileState.value as? UiState.Success)?.data
+        val barrioId = zone?.barrioId ?: profile?.barrioId ?: ""
+        val municipality = zone?.municipality ?: profile?.municipality ?: ""
+        if (barrioId.isNotBlank() && municipality.isNotBlank()) {
+            repository.sendPresenceHeartbeat(barrioId, municipality, isOnline = false)
+        }
+    }
 
     fun updateLiveGpsFix(fix: GpsFixResult) {
         _liveGpsFix.value = fix
@@ -431,6 +535,11 @@ class RedActivaViewModel(
             val createdMs = session.createdAt?.toDate()?.time ?: System.currentTimeMillis()
             while (true) {
                 val elapsedSecs = ((System.currentTimeMillis() - createdMs) / 1000L).coerceAtLeast(0L)
+                if (elapsedSecs > totalSecs + 30L * 60L) {
+                    repository.updateWalkSessionStatus(session.id, "ARRIVED")
+                    _walkRemainingSeconds.value = 0L
+                    break
+                }
                 val remaining = (totalSecs - elapsedSecs).coerceAtLeast(0L)
                 _walkRemainingSeconds.value = remaining
                 if (remaining <= 0L) {
@@ -621,8 +730,86 @@ class RedActivaViewModel(
     fun removeFamilyLink(linkId: String) {
         viewModelScope.launch {
             repository.removeFamilyLink(linkId)
-                .onSuccess { _actionMessage.value = "Vínculo familiar quitado." }
+                .onSuccess {
+                    if (_selectedQuickChatLinkId.value == linkId) _selectedQuickChatLinkId.value = null
+                    _actionMessage.value = "Vínculo familiar eliminado de tu agenda."
+                }
                 .onFailure { _actionMessage.value = it.localizedMessage ?: "No se pudo desvincular" }
+        }
+    }
+
+    fun selectQuickChatLink(linkId: String?) {
+        _selectedQuickChatLinkId.value = linkId
+    }
+
+    fun toggleShareLiveLocation(link: FamilyLink) {
+        val currentlySharing = link.isSharingLiveBy(currentUserId)
+        val relName = link.relativeName(currentUserId)
+        viewModelScope.launch {
+            repository.setFamilyLiveLocationSharing(link.id, !currentlySharing)
+                .onSuccess {
+                    _actionMessage.value = if (!currentlySharing) {
+                        "Compartiendo tu geolocalización en tiempo real con $relName."
+                    } else {
+                        "Dejaste de compartir tu geolocalización en tiempo real con $relName."
+                    }
+                }
+                .onFailure { _actionMessage.value = it.localizedMessage ?: "No se pudo actualizar la geolocalización" }
+        }
+    }
+
+    fun requestFamilyLiveLocation(link: FamilyLink, requesterName: String) {
+        val relName = link.relativeName(currentUserId)
+        viewModelScope.launch {
+            repository.requestFamilyLiveLocation(link.id, requesterName)
+                .onSuccess {
+                    _actionMessage.value = "Solicitud enviada a $relName para ver su ubicación en tiempo real."
+                }
+                .onFailure { _actionMessage.value = it.localizedMessage ?: "No se pudo solicitar la ubicación" }
+        }
+    }
+
+    fun respondFamilyLiveLocationRequest(link: FamilyLink, accept: Boolean) {
+        val relName = link.relativeName(currentUserId)
+        viewModelScope.launch {
+            repository.respondFamilyLiveLocationRequest(link.id, accept)
+                .onSuccess {
+                    _actionMessage.value = if (accept) {
+                        "Aceptaste compartir tu geolocalización en tiempo real con $relName."
+                    } else {
+                        "Rechazaste la solicitud de ubicación de $relName."
+                    }
+                }
+                .onFailure { _actionMessage.value = it.localizedMessage ?: "No se pudo responder la solicitud" }
+        }
+    }
+
+    fun sendFamilyQuickMessage(
+        link: FamilyLink,
+        profile: UserProfile,
+        text: String,
+        isArrivedSafe: Boolean
+    ) {
+        viewModelScope.launch {
+            repository.sendFamilyQuickMessage(link, profile, text, isArrivedSafe)
+                .onFailure { _actionMessage.value = it.localizedMessage ?: "No se pudo enviar el aviso" }
+        }
+    }
+
+    fun acknowledgeArrivalOkAndCloseChat(
+        link: FamilyLink,
+        profile: UserProfile,
+        onClosed: () -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            repository.acknowledgeFamilyArrivalOkAndCloseChat(link, profile)
+                .onSuccess {
+                    if (_selectedQuickChatLinkId.value == link.id) {
+                        _selectedQuickChatLinkId.value = null
+                    }
+                    onClosed()
+                }
+                .onFailure { _actionMessage.value = it.localizedMessage ?: "No se pudo cerrar el chat rápido" }
         }
     }
 

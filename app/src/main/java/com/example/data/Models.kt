@@ -13,7 +13,8 @@ import kotlin.math.sqrt
 
 const val PANIC_RADIUS_METERS = 550.0 // ~5 cuadras a la redonda en Buenos Aires
 const val ALERT_TTL_MS = 6L * 60L * 60L * 1000L // Las alertas vencen del radar luego de 6 horas
-const val REPORT_MAP_TTL_MS = 24L * 60L * 60L * 1000L // Reportes de más de 24 hs pasan al historial sin encender el semáforo
+const val REPORT_MAP_TTL_MS = 24L * 60L * 60L * 1000L // Reportes de más de 24 hs caducan y se eliminan automáticamente
+const val PRESENCE_TTL_MS = 3L * 60L * 1000L // Dispositivos activos en vivo en los últimos 3 minutos
 const val MAX_FREE_FAMILY_LINKS = 2
 const val CHAT_MAX_CHARS = 120
 const val CHAT_COOLDOWN_SECONDS = 45
@@ -96,6 +97,23 @@ data class BarrioStats(
     val registeredCount: Long = 0L,
     @ServerTimestamp val updatedAt: Timestamp? = null
 )
+
+@Keep
+@IgnoreExtraProperties
+data class BarrioMember(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val barrioId: String = "",
+    val municipality: String = "",
+    val isOnline: Boolean = true,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+) {
+    fun isCurrentlyLive(nowMs: Long = System.currentTimeMillis()): Boolean {
+        if (!isOnline) return false
+        val updatedMs = updatedAt?.toDate()?.time ?: return false
+        return (nowMs - updatedMs) <= PRESENCE_TTL_MS
+    }
+}
 
 @Keep
 @IgnoreExtraProperties
@@ -300,6 +318,16 @@ data class FamilyLink(
     val targetName: String = "",
     val relationLabel: String = "Familiar",
     val status: String = "PENDING",
+    val sharingLiveFromUids: List<String> = emptyList(),
+    val locationRequestFromUid: String = "",
+    val locationRequestFromName: String = "",
+    val locationRequestId: String = "",
+    val locationRequestAtMs: Long = 0L,
+    val quickChatEpoch: Long = 1L,
+    val quickChatAwaitingOkUid: String = "",
+    val quickChatArrivalId: String = "",
+    val quickChatArrivalFromName: String = "",
+    val quickChatArrivalAtMs: Long = 0L,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
@@ -314,7 +342,34 @@ data class FamilyLink(
 
     val isAccepted: Boolean
         get() = status == "ACTIVE"
+
+    fun isSharingLiveBy(uid: String): Boolean =
+        sharingLiveFromUids.contains(uid)
+
+    fun isLocationRequestedFromMe(myUid: String): Boolean =
+        status == "ACTIVE" &&
+            locationRequestFromUid.isNotBlank() &&
+            locationRequestFromUid != myUid &&
+            locationRequestId.isNotBlank()
+
+    fun isAwaitingMyOk(myUid: String): Boolean =
+        status == "ACTIVE" &&
+            quickChatAwaitingOkUid.isNotBlank() &&
+            quickChatAwaitingOkUid != myUid
 }
+
+@Keep
+@IgnoreExtraProperties
+data class FamilyQuickMessage(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val senderName: String = "",
+    val memberUids: List<String> = emptyList(),
+    val text: String = "",
+    val messageType: String = "PRESET",
+    val sessionEpoch: Long = 1L,
+    @ServerTimestamp val createdAt: Timestamp? = null
+)
 
 @Keep
 @IgnoreExtraProperties

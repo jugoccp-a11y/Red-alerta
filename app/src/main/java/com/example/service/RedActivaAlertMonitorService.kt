@@ -10,6 +10,7 @@ import android.os.PowerManager
 import android.util.Log
 import androidx.core.content.ContextCompat
 import com.example.R
+import com.example.data.FamilyLink
 import com.example.data.FamilyLiveLocation
 import com.example.data.GeoUtils
 import com.example.data.PanicAlert
@@ -19,18 +20,25 @@ import com.example.utils.LocalAlertPlayer
 import com.google.firebase.Firebase
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.DocumentSnapshot
+import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.ListenerRegistration
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 
 class RedActivaAlertMonitorService : Service() {
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private var alertListener: ListenerRegistration? = null
     private var familyListener: ListenerRegistration? = null
+    private var familyLinksListener: ListenerRegistration? = null
+    private var presenceJob: Job? = null
     private var localPlayer: LocalAlertPlayer? = null
     private var currentKey: String = ""
 
@@ -72,7 +80,13 @@ class RedActivaAlertMonitorService : Service() {
         val nextKey = "$effectiveUid|${target.barrioId}|${target.municipality}"
         if (nextKey != currentKey || alertListener == null) {
             currentKey = nextKey
-            attachListeners(effectiveUid, target.barrioId, target.centerLat, target.centerLng)
+            attachListeners(
+                uid = effectiveUid,
+                barrioId = target.barrioId,
+                municipality = target.municipality,
+                centerLat = target.centerLat,
+                centerLng = target.centerLng
+            )
         }
 
         return START_STICKY
@@ -81,14 +95,38 @@ class RedActivaAlertMonitorService : Service() {
     private fun attachListeners(
         uid: String,
         barrioId: String,
+        municipality: String,
         centerLat: Double,
         centerLng: Double
     ) {
         alertListener?.remove()
         familyListener?.remove()
+        familyLinksListener?.remove()
+        presenceJob?.cancel()
 
         val dbId = getString(R.string.firestore_database_id)
         val db = FirebaseFirestore.getInstance(dbId)
+
+        if (municipality.length >= 2 && barrioId.length >= 2) {
+            presenceJob = serviceScope.launch {
+                while (isActive) {
+                    if (Firebase.auth.currentUser?.uid == uid) {
+                        runCatching {
+                            db.collection("barrio_members").document(uid).set(
+                                mapOf(
+                                    "userId" to uid,
+                                    "barrioId" to barrioId.take(64),
+                                    "municipality" to municipality.take(60),
+                                    "isOnline" to true,
+                                    "updatedAt" to FieldValue.serverTimestamp()
+                                )
+                            )
+                        }
+                    }
+                    delay(60_000L)
+                }
+            }
+        }
 
         alertListener = db.collection("alerts")
             .whereEqualTo("barrioId", barrioId)
@@ -102,7 +140,6 @@ class RedActivaAlertMonitorService : Service() {
                 val activeIncoming = alerts.filter { it.isCurrentlyActive(now) && it.userId != uid }
                 val activeIds = alerts.filter { it.isCurrentlyActive(now) }.map { it.id }.toSet()
 
-                // Cancel notifications for resolved/expired/deleted alerts
                 alerts.filter { !it.isCurrentlyActive(now) }.forEach {
                     AlertNotificationHelper.cancelEmergencyNotification(this, it.id)
                     AlertMonitorPrefs.unmarkAlert(this, it.id)
@@ -124,6 +161,47 @@ class RedActivaAlertMonitorService : Service() {
                 }
             }
 
+        familyLinksListener = db.collection("family_links")
+            .whereArrayContains("memberUids", uid)
+            .addSnapshotListener { snapshot, error ->
+                if (error != null || snapshot == null) return@addSnapshotListener
+                val now = System.currentTimeMillis()
+                val links = snapshot.toObjects(FamilyLink::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                links.filter { it.isAccepted }.forEach { link ->
+                    if (link.isLocationRequestedFromMe(uid) && link.locationRequestAtMs > 0L) {
+                        val reqAgeMs = (now - link.locationRequestAtMs).coerceAtLeast(0L)
+                        if (reqAgeMs <= 10L * 60L * 1000L) {
+                            val reqKey = "locreq_${link.id}_${link.locationRequestId}"
+                            if (AlertMonitorPrefs.markFamilyEventIfNew(this, reqKey)) {
+                                acquireBriefWakeLock()
+                                AlertNotificationHelper.showFamilyLocationRequestNotification(
+                                    context = this,
+                                    linkId = link.id,
+                                    requesterName = link.locationRequestFromName.ifBlank { link.relativeName(uid) }
+                                )
+                                localPlayer?.playArrivalOkChime(serviceScope)
+                            }
+                        }
+                    }
+
+                    if (link.isAwaitingMyOk(uid) && link.quickChatArrivalId.isNotBlank() && link.quickChatArrivalAtMs > 0L) {
+                        val arrAgeMs = (now - link.quickChatArrivalAtMs).coerceAtLeast(0L)
+                        if (arrAgeMs <= 15L * 60L * 1000L) {
+                            val arrKey = "arr_${link.id}_${link.quickChatArrivalId}"
+                            if (AlertMonitorPrefs.markFamilyEventIfNew(this, arrKey)) {
+                                AlertNotificationHelper.showFamilyArrivalOkNotification(
+                                    context = this,
+                                    memberId = link.relativeUid(uid),
+                                    displayName = link.quickChatArrivalFromName.ifBlank { link.relativeName(uid) },
+                                    destinationLabel = "casa"
+                                )
+                                localPlayer?.playArrivalOkChime(serviceScope)
+                            }
+                        }
+                    }
+                }
+            }
+
         familyListener = db.collection("family_locations")
             .whereArrayContains("authorizedViewerUids", uid)
             .addSnapshotListener { snapshot, error ->
@@ -131,40 +209,38 @@ class RedActivaAlertMonitorService : Service() {
                 val now = System.currentTimeMillis()
                 val locs = snapshot.toObjects(FamilyLiveLocation::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
                 locs.forEach { loc ->
-                    val sessionKey = loc.walkSessionId.ifBlank { "legacy_${loc.updatedAt?.seconds ?: 0L}" }
-                    val eventMs = loc.walkEventAtMs.takeIf { it > 0L } ?: (loc.updatedAt?.toDate()?.time ?: 0L)
-                    val ageMs = if (eventMs > 0L) (now - eventMs).coerceAtLeast(0L) else Long.MAX_VALUE
+                    if (loc.userId == uid) return@forEach
+                    val sessionKey = loc.walkSessionId.takeIf { it.isNotBlank() } ?: return@forEach
+                    val eventMs = loc.walkEventAtMs
+                    if (eventMs <= 0L) return@forEach
+                    val ageMs = now - eventMs
+                    if (ageMs < 0L || ageMs > 15L * 60L * 1000L) return@forEach
 
                     when (loc.walkStatus) {
                         "OVERDUE" -> {
-                            // Solo alertar viajes recientes (< 90 min) y 1 sola vez por walkSessionId
-                            if (loc.walkSessionId.isNotBlank() && ageMs <= 90L * 60L * 1000L) {
-                                val key = "${loc.userId}_${sessionKey}_OVERDUE"
-                                if (AlertMonitorPrefs.markFamilyEventIfNew(this, key)) {
-                                    acquireBriefWakeLock()
-                                    AlertNotificationHelper.showFamilyStatusNotification(
-                                        context = this,
-                                        memberId = loc.userId,
-                                        title = "\u2757 ${loc.displayName} no confirmó llegada",
-                                        message = "Se cumplió el tiempo de 'Volviendo a Casa' (${loc.transportLabel}). Última zona: ${loc.locationLabel.ifBlank { loc.destinationLabel }}."
-                                    )
-                                    localPlayer?.startSirenAndVibration(serviceScope, durationMillis = 7_000L)
-                                }
+                            val key = "${loc.userId}_${sessionKey}_OVERDUE"
+                            if (AlertMonitorPrefs.markFamilyEventIfNew(this, key)) {
+                                acquireBriefWakeLock()
+                                AlertNotificationHelper.showFamilyStatusNotification(
+                                    context = this,
+                                    memberId = loc.userId,
+                                    title = "\u2757 ${loc.displayName} no confirmó llegada",
+                                    message = "Se cumplió el tiempo de 'Volviendo a Casa' (${loc.transportLabel}). Última zona: ${loc.locationLabel.ifBlank { loc.destinationLabel }}."
+                                )
+                                localPlayer?.startSirenAndVibration(serviceScope, durationMillis = 7_000L)
                             }
                         }
 
                         "ARRIVED" -> {
-                            if (loc.walkSessionId.isNotBlank() && ageMs <= 20L * 60L * 1000L) {
-                                val key = "${loc.userId}_${sessionKey}_ARRIVED"
-                                if (AlertMonitorPrefs.markFamilyEventIfNew(this, key)) {
-                                    AlertNotificationHelper.showFamilyArrivalOkNotification(
-                                        context = this,
-                                        memberId = loc.userId,
-                                        displayName = loc.displayName,
-                                        destinationLabel = loc.destinationLabel
-                                    )
-                                    localPlayer?.playArrivalOkChime(serviceScope)
-                                }
+                            val key = "${loc.userId}_${sessionKey}_ARRIVED"
+                            if (AlertMonitorPrefs.markFamilyEventIfNew(this, key)) {
+                                AlertNotificationHelper.showFamilyArrivalOkNotification(
+                                    context = this,
+                                    memberId = loc.userId,
+                                    displayName = loc.displayName,
+                                    destinationLabel = loc.destinationLabel
+                                )
+                                localPlayer?.playArrivalOkChime(serviceScope)
                             }
                         }
                     }
@@ -181,8 +257,10 @@ class RedActivaAlertMonitorService : Service() {
     }
 
     override fun onDestroy() {
+        presenceJob?.cancel()
         alertListener?.remove()
         familyListener?.remove()
+        familyLinksListener?.remove()
         localPlayer?.stop()
         serviceScope.cancel()
         super.onDestroy()

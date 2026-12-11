@@ -685,3 +685,151 @@ test("Report comments allow neighbor replies with optional photo and author-only
       .delete()
   );
 });
+
+test("Live device presence, targeted family location sharing/request, and quick chat isolation", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const charlieDb = testEnv.authenticatedContext("charlie_intruso").firestore();
+  const now = new Date(Date.now() - 1500);
+
+  // Presence heartbeat with isOnline
+  await assertSucceeds(
+    aliceDb.collection("barrio_members").doc(ALICE_UID).set({
+      userId: ALICE_UID,
+      barrioId: BARRIO_ID,
+      municipality: "Moreno",
+      isOnline: true,
+      updatedAt: now,
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("barrio_members").doc(ALICE_UID).update({
+      isOnline: false,
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+
+  // Create and activate link
+  const linkId = [ALICE_UID, BOB_UID].sort().join("_");
+  await assertSucceeds(
+    aliceDb.collection("family_links").doc(linkId).set({
+      linkId,
+      memberUids: [ALICE_UID, BOB_UID],
+      requesterUid: ALICE_UID,
+      requesterName: "Juan Pérez",
+      targetUid: BOB_UID,
+      targetName: "María Pérez",
+      relationLabel: "Pareja",
+      status: "PENDING",
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+
+  // Pending link cannot mutate live sharing/quick chat yet
+  await assertFails(
+    aliceDb.collection("family_links").doc(linkId).update({
+      sharingLiveFromUids: [ALICE_UID],
+      updatedAt: new Date(Date.now() - 800),
+    })
+  );
+
+  // Accept link
+  await assertSucceeds(
+    bobDb.collection("family_links").doc(linkId).update({
+      status: "ACTIVE",
+      updatedAt: new Date(Date.now() - 700),
+    })
+  );
+
+  // Alice requests Bob's live geolocation & Bob accepts and shares
+  await assertSucceeds(
+    aliceDb.collection("family_links").doc(linkId).update({
+      locationRequestFromUid: ALICE_UID,
+      locationRequestFromName: "Juan Pérez",
+      locationRequestId: "req_1",
+      locationRequestAtMs: Date.now() - 600,
+      updatedAt: new Date(Date.now() - 600),
+    })
+  );
+  await assertSucceeds(
+    bobDb.collection("family_links").doc(linkId).update({
+      sharingLiveFromUids: [BOB_UID],
+      locationRequestFromUid: "",
+      locationRequestId: "",
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+
+  // Preset quick messages work for Alice and Bob, fail for intruder Charlie
+  const qmRef = bobDb.collection("family_links").doc(linkId).collection("quick_messages").doc("qm_1");
+  await assertSucceeds(
+    qmRef.set({
+      userId: BOB_UID,
+      senderName: "María Pérez",
+      memberUids: [ALICE_UID, BOB_UID],
+      text: "Ya llegué a casa",
+      messageType: "ARRIVED_SAFE",
+      sessionEpoch: 1,
+      createdAt: new Date(Date.now() - 400),
+    })
+  );
+  await assertSucceeds(
+    aliceDb
+      .collection("family_links")
+      .doc(linkId)
+      .collection("quick_messages")
+      .where("memberUids", "array-contains", ALICE_UID)
+      .get()
+  );
+  await assertFails(
+    charlieDb
+      .collection("family_links")
+      .doc(linkId)
+      .collection("quick_messages")
+      .doc("qm_1")
+      .get()
+  );
+  await assertFails(
+    charlieDb
+      .collection("family_links")
+      .doc(linkId)
+      .collection("quick_messages")
+      .where("memberUids", "array-contains", ALICE_UID)
+      .get()
+  );
+  await assertFails(
+    charlieDb
+      .collection("family_links")
+      .doc(linkId)
+      .collection("quick_messages")
+      .get()
+  );
+  await assertFails(
+    charlieDb
+      .collection("family_links")
+      .doc(linkId)
+      .collection("quick_messages")
+      .doc("qm_2")
+      .set({
+        userId: "charlie_intruso",
+        senderName: "Intruso",
+        memberUids: [ALICE_UID, BOB_UID],
+        text: "Hola",
+        messageType: "PRESET",
+        sessionEpoch: 1,
+        createdAt: new Date(Date.now() - 300),
+      })
+  );
+
+  // Alice taps OK to reset quick chat epoch
+  await assertSucceeds(
+    aliceDb.collection("family_links").doc(linkId).update({
+      quickChatEpoch: 2,
+      quickChatAwaitingOkUid: "",
+      quickChatArrivalId: "",
+      updatedAt: new Date(Date.now() - 200),
+    })
+  );
+});
+

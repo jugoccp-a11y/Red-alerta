@@ -19,12 +19,15 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
@@ -75,6 +78,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -83,6 +87,7 @@ import androidx.compose.ui.window.DialogProperties
 import com.example.data.ActiveZoneInfo
 import com.example.data.GeoUtils
 import com.example.data.IncidentReport
+import com.example.data.REPORT_MAP_TTL_MS
 import com.example.data.ReportCategory
 import com.example.data.ReportComment
 import com.example.data.UserProfile
@@ -96,12 +101,6 @@ import com.example.utils.LocationAccuracyHelper
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Locale
-
-private enum class ReportAgeFilter(val label: String) {
-    ALL("Todos"),
-    FRESH("Vigentes (<24h)"),
-    HISTORY("Historial (>24h)")
-}
 
 @Composable
 fun ReportsFeedScreen(
@@ -129,7 +128,6 @@ fun ReportsFeedScreen(
     onDeleteComment: (reportId: String, commentId: String) -> Unit
 ) {
     var selectedCategory by remember { mutableStateOf<ReportCategory?>(null) }
-    var ageFilter by remember { mutableStateOf(ReportAgeFilter.ALL) }
     var pendingDeleteReport by remember { mutableStateOf<IncidentReport?>(null) }
     var selectedDetailReportId by remember { mutableStateOf<String?>(null) }
     val dateTimeFormatter = remember { SimpleDateFormat("dd/MM/yy HH:mm", Locale.getDefault()) }
@@ -139,15 +137,12 @@ fun ReportsFeedScreen(
     }
 
     val nowMs = System.currentTimeMillis()
-    val filteredReports = remember(reports, selectedCategory, ageFilter) {
+    val filteredReports = remember(reports, selectedCategory, nowMs) {
         reports.filter { rep ->
+            val createdMs = rep.createdAt?.toDate()?.time
+            val within24h = createdMs == null || (nowMs - createdMs) <= REPORT_MAP_TTL_MS
             val catOk = selectedCategory == null || rep.categoryEnum == selectedCategory
-            val ageOk = when (ageFilter) {
-                ReportAgeFilter.ALL -> true
-                ReportAgeFilter.FRESH -> rep.isFreshForMap(nowMs)
-                ReportAgeFilter.HISTORY -> !rep.isFreshForMap(nowMs)
-            }
-            catOk && ageOk
+            within24h && catOk
         }
     }
 
@@ -163,20 +158,10 @@ fun ReportsFeedScreen(
                 style = MaterialTheme.typography.headlineMedium
             )
             Text(
-                text = "${activeZone.municipality} · Solo los reportes de las últimas 24 hs encienden el mapa; los anteriores quedan en el historial con fecha y hora.",
+                text = "${activeZone.municipality} · Reportes vecinales vigentes por 24 hs (caducan y se eliminan automáticamente).",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
-
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                items(ReportAgeFilter.entries) { f ->
-                    FilterChip(
-                        selected = ageFilter == f,
-                        onClick = { ageFilter = f },
-                        label = { Text(f.label) }
-                    )
-                }
-            }
 
             LazyRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -399,10 +384,10 @@ private fun ReportCard(
                         color = catColor
                     )
                 }
-                val (badgeLabel, badgeColor) = when {
-                    !isOpen -> "Solucionado" to SafeEmerald
-                    isFresh -> "Vigente (<24h)" to catColor
-                    else -> "Historial (>24h)" to MaterialTheme.colorScheme.onSurfaceVariant
+                val (badgeLabel, badgeColor) = if (!isOpen) {
+                    "Solucionado" to SafeEmerald
+                } else {
+                    "Vigente (<24h)" to catColor
                 }
                 Surface(
                     color = badgeColor.copy(alpha = 0.16f),
@@ -557,6 +542,11 @@ private fun ReportDetailCommentsDialog(
         } else null
     }
 
+    val density = LocalDensity.current
+    val safeTopInset = with(density) {
+        WindowInsets.statusBars.union(WindowInsets.displayCutout).getTop(this).toDp()
+    }.coerceAtLeast(28.dp)
+
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false)
@@ -565,14 +555,14 @@ private fun ReportDetailCommentsDialog(
             modifier = Modifier
                 .fillMaxSize()
                 .background(NightCanvas)
-                .windowInsetsPadding(WindowInsets.safeDrawing)
+                .windowInsetsPadding(WindowInsets.navigationBars)
         ) {
             Column(modifier = Modifier.fillMaxSize()) {
                 // Header del reporte
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                        .padding(top = safeTopInset + 4.dp, start = 16.dp, end = 16.dp, bottom = 12.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {

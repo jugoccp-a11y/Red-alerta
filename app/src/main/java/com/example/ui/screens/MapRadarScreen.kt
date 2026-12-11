@@ -162,12 +162,8 @@ fun MapRadarScreen(
         TrafficLightStatus.RED -> PanicCrimson
     }
 
-    val registeredTotal = maxOf(barrioMembersCount, barrioStats?.registeredCount ?: 0L, 1L)
-    val muniRegisteredTotal = maxOf(
-        municipalityMembersCount,
-        municipalityBarrios.sumOf { it.registeredCount },
-        registeredTotal
-    )
+    val liveBarrioCount = barrioMembersCount
+    val liveMuniCount = municipalityMembersCount
 
     var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(Unit) {
@@ -280,13 +276,13 @@ fun MapRadarScreen(
                         ) {
                             Icon(
                                 imageVector = Icons.Filled.Group,
-                                contentDescription = "Vecinos registrados",
+                                contentDescription = "Dispositivos activos en alerta",
                                 tint = CivicSky,
                                 modifier = Modifier.size(15.dp)
                             )
                             Spacer(modifier = Modifier.width(5.dp))
                             Text(
-                                text = "En ${activeZone.barrioName}: $registeredTotal ${if (registeredTotal == 1L) "vecino" else "vecinos"}",
+                                text = "En ${activeZone.barrioName}: $liveBarrioCount en alerta",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurface
                             )
@@ -316,7 +312,7 @@ fun MapRadarScreen(
                 ) {
                     val muniPrefix = if (isSameZoneAsMuni) "Total partido" else "Partido de ${activeZone.municipality}"
                     Text(
-                        text = "$muniPrefix: $muniRegisteredTotal vec. · $muniActiveAlertsCount alert. · $muniOpenReportsCount rep. (24h)",
+                        text = "$muniPrefix: $liveMuniCount activos · $muniActiveAlertsCount alert. · $muniOpenReportsCount rep. (24h)",
                         style = MaterialTheme.typography.labelSmall,
                         color = CivicSky,
                         modifier = Modifier.weight(1f)

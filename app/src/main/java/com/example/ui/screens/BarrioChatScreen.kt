@@ -158,7 +158,7 @@ fun BarrioChatScreen(
                             )
                             Spacer(modifier = Modifier.width(4.dp))
                             Text(
-                                text = "$municipalityNeighborsCount ${if (municipalityNeighborsCount == 1L) "vecino" else "vecinos"}",
+                                text = "$municipalityNeighborsCount en alerta",
                                 style = MaterialTheme.typography.labelSmall
                             )
                         }

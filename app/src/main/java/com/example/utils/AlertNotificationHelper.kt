@@ -239,11 +239,11 @@ object AlertNotificationHelper {
             openIntent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
-        val dest = destinationLabel.ifBlank { "su destino" }
-        val message = "Ok \u2714\uFE0F $displayName confirmó que llegó bien a $dest. Seguimiento finalizado."
+        val dest = destinationLabel.ifBlank { "casa" }
+        val message = "Ok \u2714\uFE0F $displayName avisó que ya llegó bien a $dest. Tocá OK en Chat rápido para cerrar."
         val notification = NotificationCompat.Builder(context, FAMILY_ARRIVAL_CHANNEL_ID)
             .setSmallIcon(R.mipmap.ic_launcher)
-            .setContentTitle("\u2714\uFE0F Ok · $displayName llegó bien")
+            .setContentTitle("\u2714\uFE0F $displayName llegó bien a casa")
             .setContentText(message)
             .setStyle(NotificationCompat.BigTextStyle().bigText(message))
             .setPriority(NotificationCompat.PRIORITY_HIGH)
@@ -254,7 +254,47 @@ object AlertNotificationHelper {
             .build()
 
         runCatching {
-            NotificationManagerCompat.from(context).notify(("family_$memberId").hashCode(), notification)
+            NotificationManagerCompat.from(context).notify(("family_ok_$memberId").hashCode(), notification)
+        }
+    }
+
+    fun showFamilyLocationRequestNotification(
+        context: Context,
+        linkId: String,
+        requesterName: String
+    ) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val granted = ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.POST_NOTIFICATIONS
+            ) == PackageManager.PERMISSION_GRANTED
+            if (!granted) return
+        }
+        ensureChannel(context)
+        val openIntent = Intent(context, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            putExtra(EXTRA_OPEN_FAMILY_TAB, true)
+        }
+        val pendingIntent = PendingIntent.getActivity(
+            context,
+            ("family_req_$linkId").hashCode(),
+            openIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val message = "$requesterName solicita ver tu geolocalización en tiempo real. Entrá a Familia para aceptar o rechazar."
+        val notification = NotificationCompat.Builder(context, FAMILY_ARRIVAL_CHANNEL_ID)
+            .setSmallIcon(R.mipmap.ic_launcher)
+            .setContentTitle("\uD83D\uDCCD Solicitud de ubicación en vivo")
+            .setContentText(message)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(message))
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setAutoCancel(true)
+            .setContentIntent(pendingIntent)
+            .build()
+
+        runCatching {
+            NotificationManagerCompat.from(context).notify(("family_req_$linkId").hashCode(), notification)
         }
     }
 

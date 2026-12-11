@@ -167,29 +167,45 @@ class RedActivaRepository(
         )
     }
 
-    fun observeBarrioMembersCount(barrioId: String): Flow<Long> = flow {
+    fun observeBarrioMembers(barrioId: String): Flow<List<BarrioMember>> = flow {
         val uid = requireUserId()
         val path = "barrio_members"
         emitAll(
             db.collection("barrio_members")
                 .whereEqualTo("barrioId", barrioId)
                 .snapshots()
-                .map { snapshot -> snapshot.size().toLong() }
+                .map { snapshot ->
+                    snapshot.toObjects(BarrioMember::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                }
                 .logFirestoreErrors(uid, OperationType.LIST, path)
         )
     }
 
-    fun observeMunicipalityMembersCount(municipality: String): Flow<Long> = flow {
+    fun observeMunicipalityMembers(municipality: String): Flow<List<BarrioMember>> = flow {
         val uid = requireUserId()
         val path = "barrio_members"
         emitAll(
             db.collection("barrio_members")
                 .whereEqualTo("municipality", municipality)
                 .snapshots()
-                .map { snapshot -> snapshot.size().toLong() }
+                .map { snapshot ->
+                    snapshot.toObjects(BarrioMember::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                }
                 .logFirestoreErrors(uid, OperationType.LIST, path)
         )
     }
+
+    fun observeBarrioMembersCount(barrioId: String): Flow<Long> =
+        observeBarrioMembers(barrioId).map { list ->
+            val now = System.currentTimeMillis()
+            list.count { it.isCurrentlyLive(now) }.toLong()
+        }
+
+    fun observeMunicipalityMembersCount(municipality: String): Flow<Long> =
+        observeMunicipalityMembers(municipality).map { list ->
+            val now = System.currentTimeMillis()
+            list.count { it.isCurrentlyLive(now) }.toLong()
+        }
 
     fun observeBarrioChatMessages(barrioId: String): Flow<List<BarrioChatMessage>> = flow {
         val uid = requireUserId()
@@ -232,6 +248,23 @@ class RedActivaRepository(
                 .map { snapshot ->
                     snapshot.toObjects(FamilyLink::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
                         .sortedByDescending { it.updatedAt?.seconds ?: 0L }
+                }
+                .logFirestoreErrors(uid, OperationType.LIST, path)
+        )
+    }
+
+    fun observeFamilyQuickMessages(linkId: String): Flow<List<FamilyQuickMessage>> = flow {
+        val uid = requireUserId()
+        val path = "family_links/$linkId/quick_messages"
+        emitAll(
+            db.collection("family_links")
+                .document(linkId)
+                .collection("quick_messages")
+                .whereArrayContains("memberUids", uid)
+                .snapshots()
+                .map { snapshot ->
+                    snapshot.toObjects(FamilyQuickMessage::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        .sortedBy { it.createdAt?.seconds ?: Long.MAX_VALUE }
                 }
                 .logFirestoreErrors(uid, OperationType.LIST, path)
         )
@@ -365,6 +398,7 @@ class RedActivaRepository(
                         "userId" to uid,
                         "barrioId" to barrioId,
                         "municipality" to cleanMunicipality,
+                        "isOnline" to true,
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
                 ).await()
@@ -428,19 +462,15 @@ class RedActivaRepository(
             }
             val memberRef = db.collection("barrio_members").document(uid)
             path = memberRef.path
-            val memberSnap = memberRef.get().await()
-            val prevBarrio = memberSnap.getString("barrioId")
-            val prevMuni = memberSnap.getString("municipality")
-            if (!memberSnap.exists() || prevBarrio != cleanBarrioId || prevMuni != cleanMuni) {
-                memberRef.set(
-                    mapOf(
-                        "userId" to uid,
-                        "barrioId" to cleanBarrioId,
-                        "municipality" to cleanMuni,
-                        "updatedAt" to FieldValue.serverTimestamp()
-                    )
-                ).await()
-            }
+            memberRef.set(
+                mapOf(
+                    "userId" to uid,
+                    "barrioId" to cleanBarrioId,
+                    "municipality" to cleanMuni,
+                    "isOnline" to true,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
 
             val barrioRef = db.collection("barrios").document(cleanBarrioId)
             path = barrioRef.path
@@ -458,6 +488,35 @@ class RedActivaRepository(
                     )
                 ).await()
             }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun sendPresenceHeartbeat(
+        barrioId: String,
+        municipality: String,
+        isOnline: Boolean = true
+    ): Result<Unit> {
+        val uid = auth.currentUser?.uid ?: return Result.success(Unit)
+        val cleanBarrioId = barrioId.trim().take(64)
+        val cleanMuni = municipality.trim().take(60)
+        if (cleanBarrioId.length < 2 || cleanMuni.length < 2) return Result.success(Unit)
+        val path = "barrio_members/$uid"
+        return try {
+            db.collection("barrio_members").document(uid).set(
+                mapOf(
+                    "userId" to uid,
+                    "barrioId" to cleanBarrioId,
+                    "municipality" to cleanMuni,
+                    "isOnline" to isOnline,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -988,8 +1047,10 @@ class RedActivaRepository(
         var path = "reports/${report.id}/comments"
         return try {
             val uid = requireUserId()
-            val cleanText = text.trim().take(250)
-            require(cleanText.isNotEmpty()) { "Escribí un comentario antes de publicar." }
+            val hasPhoto = !photoData.isNullOrBlank() && photoData.length <= 180_000
+            val rawClean = text.trim().take(250)
+            val cleanText = if (rawClean.isEmpty() && hasPhoto) "Foto adjunta" else rawClean
+            require(cleanText.isNotEmpty()) { "Escribí un comentario o adjuntá una foto antes de publicar." }
             val commentId = "repcmt_${UUID.randomUUID().toString().replace("-", "").take(16)}"
             val ref = db.collection("reports").document(report.id).collection("comments").document(commentId)
             path = ref.path
@@ -1000,7 +1061,7 @@ class RedActivaRepository(
                 "text" to cleanText,
                 "createdAt" to FieldValue.serverTimestamp()
             )
-            if (!photoData.isNullOrBlank() && photoData.length <= 180_000) {
+            if (hasPhoto) {
                 payload["photoData"] = photoData
             }
             ref.set(payload.filterValues { it != null }).await()
@@ -1408,6 +1469,160 @@ class RedActivaRepository(
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun setFamilyLiveLocationSharing(linkId: String, isSharing: Boolean): Result<Unit> {
+        val path = "family_links/$linkId"
+        return try {
+            val uid = requireUserId()
+            require(linkId.isNotBlank())
+            val updates = mutableMapOf<String, Any>(
+                "sharingLiveFromUids" to if (isSharing) FieldValue.arrayUnion(uid) else FieldValue.arrayRemove(uid),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            if (isSharing) {
+                updates["locationRequestFromUid"] = ""
+                updates["locationRequestFromName"] = ""
+                updates["locationRequestId"] = ""
+                updates["locationRequestAtMs"] = 0L
+            }
+            db.collection("family_links").document(linkId).update(updates).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun requestFamilyLiveLocation(linkId: String, requesterName: String): Result<Unit> {
+        val path = "family_links/$linkId"
+        return try {
+            val uid = requireUserId()
+            require(linkId.isNotBlank())
+            val reqId = "locreq_${UUID.randomUUID().toString().replace("-", "").take(12)}"
+            db.collection("family_links").document(linkId).update(
+                mapOf(
+                    "locationRequestFromUid" to uid,
+                    "locationRequestFromName" to requesterName.trim().take(60).ifBlank { "Familiar" },
+                    "locationRequestId" to reqId,
+                    "locationRequestAtMs" to System.currentTimeMillis(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun respondFamilyLiveLocationRequest(linkId: String, accept: Boolean): Result<Unit> {
+        val path = "family_links/$linkId"
+        return try {
+            val uid = requireUserId()
+            require(linkId.isNotBlank())
+            val updates = mutableMapOf<String, Any>(
+                "locationRequestFromUid" to "",
+                "locationRequestFromName" to "",
+                "locationRequestId" to "",
+                "locationRequestAtMs" to 0L,
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            if (accept) {
+                updates["sharingLiveFromUids"] = FieldValue.arrayUnion(uid)
+            }
+            db.collection("family_links").document(linkId).update(updates).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun sendFamilyQuickMessage(
+        link: FamilyLink,
+        profile: UserProfile,
+        text: String,
+        isArrivedSafe: Boolean
+    ): Result<Unit> {
+        var path = "family_links/${link.id}/quick_messages"
+        return try {
+            val uid = requireUserId()
+            val cleanText = text.trim().take(120)
+            require(cleanText.isNotEmpty()) { "Mensaje vacío." }
+            val senderName = profile.fullName.trim().take(60).ifBlank { "Familiar" }
+            val epoch = link.quickChatEpoch.coerceAtLeast(1L)
+            val msgId = "qm_${UUID.randomUUID().toString().replace("-", "").take(16)}"
+            val msgRef = db.collection("family_links").document(link.id)
+                .collection("quick_messages").document(msgId)
+            path = msgRef.path
+            msgRef.set(
+                mapOf(
+                    "userId" to uid,
+                    "senderName" to senderName,
+                    "memberUids" to link.memberUids,
+                    "text" to cleanText,
+                    "messageType" to if (isArrivedSafe) "ARRIVED_SAFE" else "PRESET",
+                    "sessionEpoch" to epoch,
+                    "createdAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+
+            if (isArrivedSafe) {
+                val linkRef = db.collection("family_links").document(link.id)
+                path = linkRef.path
+                val arrivalId = "arr_${UUID.randomUUID().toString().replace("-", "").take(12)}"
+                linkRef.update(
+                    mapOf(
+                        "quickChatAwaitingOkUid" to uid,
+                        "quickChatArrivalId" to arrivalId,
+                        "quickChatArrivalFromName" to senderName,
+                        "quickChatArrivalAtMs" to System.currentTimeMillis(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun acknowledgeFamilyArrivalOkAndCloseChat(
+        link: FamilyLink,
+        profile: UserProfile
+    ): Result<Unit> {
+        val path = "family_links/${link.id}"
+        return try {
+            val uid = requireUserId()
+            val nextEpoch = link.quickChatEpoch.coerceAtLeast(1L) + 1L
+            db.collection("family_links").document(link.id).update(
+                mapOf(
+                    "quickChatEpoch" to nextEpoch,
+                    "quickChatAwaitingOkUid" to "",
+                    "quickChatArrivalId" to "",
+                    "quickChatArrivalFromName" to "",
+                    "quickChatArrivalAtMs" to 0L,
+                    "sharingLiveFromUids" to FieldValue.arrayRemove(link.relativeUid(uid), uid),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
             Result.failure(e)
         }
     }

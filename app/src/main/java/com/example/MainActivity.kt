@@ -9,6 +9,7 @@ import android.os.Build
 import android.os.Bundle
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -22,13 +23,14 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -73,6 +75,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -94,6 +97,7 @@ import com.example.data.CameraInquiry
 import com.example.data.EmergencyType
 import com.example.data.FamilyLink
 import com.example.data.FamilyLiveLocation
+import com.example.data.FamilyQuickMessage
 import com.example.data.GeoUtils
 import com.example.data.IncidentReport
 import com.example.data.MunicipalBulletinItem
@@ -130,6 +134,7 @@ import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.FirebaseFirestore
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 private enum class MainTab {
     RADAR,
@@ -145,7 +150,10 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        enableEdgeToEdge()
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+        )
         handleLockScreenWake(intent)
         consumeIntentExtras(intent)
         setContent {
@@ -310,6 +318,8 @@ private fun AuthenticatedShell(
     val municipalityReportsState by viewModel.municipalityReportsState.collectAsStateWithLifecycle()
     val municipalityChatMessagesState by viewModel.municipalityChatMessagesState.collectAsStateWithLifecycle()
     val familyLinksState by viewModel.familyLinksState.collectAsStateWithLifecycle()
+    val selectedQuickChatLinkId by viewModel.selectedQuickChatLinkId.collectAsStateWithLifecycle()
+    val quickChatMessagesState by viewModel.quickChatMessagesState.collectAsStateWithLifecycle()
     val familyLiveLocationsState by viewModel.familyLiveLocationsState.collectAsStateWithLifecycle()
     val municipalBulletins by viewModel.municipalBulletins.collectAsStateWithLifecycle()
     val municipalWeather by viewModel.municipalWeather.collectAsStateWithLifecycle()
@@ -406,6 +416,8 @@ private fun AuthenticatedShell(
                     municipalityReports = (municipalityReportsState as? UiState.Success)?.data.orEmpty(),
                     municipalityChatMessages = (municipalityChatMessagesState as? UiState.Success)?.data.orEmpty(),
                     familyLinks = (familyLinksState as? UiState.Success)?.data.orEmpty(),
+                    selectedQuickChatLinkId = selectedQuickChatLinkId,
+                    quickChatMessages = (quickChatMessagesState as? UiState.Success)?.data.orEmpty(),
                     familyLiveLocations = (familyLiveLocationsState as? UiState.Success)?.data.orEmpty(),
                     municipalBulletins = municipalBulletins,
                     municipalWeather = municipalWeather,
@@ -474,8 +486,13 @@ private fun AuthenticatedShell(
                     onStopSiren = { localAlertPlayer.stop() },
                     viewModel = viewModel,
                     onSignOut = {
-                        localAlertPlayer.stop()
-                        onSignOut()
+                        scope.launch {
+                            withTimeoutOrNull(1200L) {
+                                viewModel.markOfflineBeforeSignOut(activeZone)
+                            }
+                            localAlertPlayer.stop()
+                            onSignOut()
+                        }
                     }
                 )
             }
@@ -500,6 +517,8 @@ private fun RedActivaMainContent(
     municipalityReports: List<IncidentReport>,
     municipalityChatMessages: List<MunicipalityChatMessage>,
     familyLinks: List<FamilyLink>,
+    selectedQuickChatLinkId: String?,
+    quickChatMessages: List<FamilyQuickMessage>,
     familyLiveLocations: List<FamilyLiveLocation>,
     municipalBulletins: List<MunicipalBulletinItem>,
     municipalWeather: MunicipalWeatherInfo?,
@@ -548,10 +567,16 @@ private fun RedActivaMainContent(
     val incomingFamilyCount = remember(familyLinks, profile.userId) {
         familyLinks.count { it.isIncomingPendingFor(profile.userId) }
     }
+    val locationRequestCount = remember(familyLinks, profile.userId) {
+        familyLinks.count { it.isLocationRequestedFromMe(profile.userId) }
+    }
+    val awaitingArrivalOkCount = remember(familyLinks, profile.userId) {
+        familyLinks.count { it.isAwaitingMyOk(profile.userId) }
+    }
     val familyOverdueCount = remember(familyLiveLocations) {
         familyLiveLocations.count { it.walkStatus == "OVERDUE" }
     }
-    val familyBadgeCount = incomingFamilyCount + familyOverdueCount
+    val familyBadgeCount = incomingFamilyCount + locationRequestCount + awaitingArrivalOkCount + familyOverdueCount
 
     fun fetchLiveGpsNow() {
         if (isLocatingGps) return
@@ -595,8 +620,11 @@ private fun RedActivaMainContent(
         }
     }
 
-    // Flujo continuo en tiempo real (cada ~5s / 25m) para actualizar mapa, barrio y notificación del servicio sin demoras
-    val shouldStreamGps = followCurrentGps || activeWalkSession?.liveLocationActive == true
+    // Flujo continuo en tiempo real (cada ~5s / 25m) para actualizar mapa, barrio y compartición GPS con familiares
+    val isSharingLiveToAnyRelative = remember(familyLinks, profile.userId) {
+        familyLinks.any { it.isAccepted && it.isSharingLiveBy(profile.userId) }
+    }
+    val shouldStreamGps = followCurrentGps || activeWalkSession?.liveLocationActive == true || isSharingLiveToAnyRelative
     LaunchedEffect(shouldStreamGps, hasLocationPermission) {
         if (!shouldStreamGps || !hasLocationPermission) return@LaunchedEffect
         LocationAccuracyHelper.observeLiveLocationUpdates(
@@ -658,17 +686,54 @@ private fun RedActivaMainContent(
         }
     }
 
-    // Eventos de familiares en primer plano (cada viaje independiente; sin repetir al aceptar vínculo)
+    // Solicitudes de ubicación en vivo y avisos 'Ya llegué a casa' en primer plano (strict < 15 min)
+    LaunchedEffect(familyLinks, profile.userId) {
+        val now = System.currentTimeMillis()
+        familyLinks.filter { it.isAccepted }.forEach { link ->
+            if (link.isLocationRequestedFromMe(profile.userId) && link.locationRequestAtMs > 0L) {
+                val reqAgeMs = now - link.locationRequestAtMs
+                if (reqAgeMs in 0L..(10L * 60L * 1000L)) {
+                    val reqKey = "locreq_${link.id}_${link.locationRequestId}"
+                    if (AlertMonitorPrefs.markFamilyEventIfNew(context, reqKey)) {
+                        AlertNotificationHelper.showFamilyLocationRequestNotification(
+                            context = context,
+                            linkId = link.id,
+                            requesterName = link.locationRequestFromName.ifBlank { link.relativeName(profile.userId) }
+                        )
+                        onPlayArrivalOkChime()
+                    }
+                }
+            }
+            if (link.isAwaitingMyOk(profile.userId) && link.quickChatArrivalId.isNotBlank() && link.quickChatArrivalAtMs > 0L) {
+                val arrAgeMs = now - link.quickChatArrivalAtMs
+                if (arrAgeMs in 0L..(15L * 60L * 1000L)) {
+                    val arrKey = "arr_${link.id}_${link.quickChatArrivalId}"
+                    if (AlertMonitorPrefs.markFamilyEventIfNew(context, arrKey)) {
+                        AlertNotificationHelper.showFamilyArrivalOkNotification(
+                            context = context,
+                            memberId = link.relativeUid(profile.userId),
+                            displayName = link.quickChatArrivalFromName.ifBlank { link.relativeName(profile.userId) },
+                            destinationLabel = "casa"
+                        )
+                        onPlayArrivalOkChime()
+                    }
+                }
+            }
+        }
+    }
+
+    // Eventos de familiares en primer plano (cada viaje independiente; estricto < 15 min para no disparar betas viejas)
     LaunchedEffect(familyLiveLocations, profile.userId) {
         val now = System.currentTimeMillis()
         familyLiveLocations.forEach { loc ->
             if (loc.userId == profile.userId) return@forEach
             val sessionKey = loc.walkSessionId.takeIf { it.isNotBlank() } ?: return@forEach
-            val eventTimeMs = if (loc.walkEventAtMs > 0L) loc.walkEventAtMs else (loc.updatedAt?.toDate()?.time ?: 0L)
+            val eventTimeMs = loc.walkEventAtMs
             if (eventTimeMs <= 0L) return@forEach
-            val ageMs = (now - eventTimeMs).coerceAtLeast(0L)
+            val ageMs = now - eventTimeMs
+            if (ageMs < 0L || ageMs > 15L * 60L * 1000L) return@forEach
             when (loc.walkStatus) {
-                "OVERDUE" -> if (ageMs <= 90L * 60L * 1000L) {
+                "OVERDUE" -> {
                     val key = "${loc.userId}_${sessionKey}_OVERDUE"
                     if (AlertMonitorPrefs.markFamilyEventIfNew(context, key)) {
                         AlertNotificationHelper.showFamilyStatusNotification(
@@ -680,7 +745,7 @@ private fun RedActivaMainContent(
                         onPlayBalancedAlarm()
                     }
                 }
-                "ARRIVED" -> if (ageMs <= 20L * 60L * 1000L) {
+                "ARRIVED" -> {
                     val key = "${loc.userId}_${sessionKey}_ARRIVED"
                     if (AlertMonitorPrefs.markFamilyEventIfNew(context, key)) {
                         AlertNotificationHelper.showFamilyArrivalOkNotification(
@@ -774,9 +839,14 @@ private fun RedActivaMainContent(
         BackHandler { showAccountScreen = false }
     }
 
+    val density = LocalDensity.current
+    val safeTopInsetDp = with(density) {
+        WindowInsets.statusBars.union(WindowInsets.displayCutout).getTop(this).toDp()
+    }.coerceAtLeast(32.dp)
+
     Scaffold(
         snackbarHost = { SnackbarHost(snackbarHostState) },
-        contentWindowInsets = WindowInsets.safeDrawing,
+        contentWindowInsets = WindowInsets(0, 0, 0, 0),
         topBar = {
             Surface(
                 color = MaterialTheme.colorScheme.surface,
@@ -786,8 +856,7 @@ private fun RedActivaMainContent(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .windowInsetsPadding(WindowInsets.statusBars)
-                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                        .padding(top = safeTopInsetDp, start = 14.dp, end = 14.dp, bottom = 10.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -884,7 +953,15 @@ private fun RedActivaMainContent(
                                         contentDescription = null
                                     )
                                 },
-                                label = { Text(stringResource(R.string.nav_radar), fontSize = 11.sp, softWrap = false, maxLines = 1) },
+                                label = {
+                                    Text(
+                                        text = stringResource(R.string.nav_radar),
+                                        fontSize = 9.5.sp,
+                                        letterSpacing = (-0.25).sp,
+                                        softWrap = false,
+                                        maxLines = 1
+                                    )
+                                },
                                 modifier = Modifier.testTag("nav_radar")
                             )
                             NavigationBarItem(
@@ -906,7 +983,15 @@ private fun RedActivaMainContent(
                                         )
                                     }
                                 },
-                                label = { Text(stringResource(R.string.nav_family), fontSize = 11.sp, softWrap = false, maxLines = 1) },
+                                label = {
+                                    Text(
+                                        text = stringResource(R.string.nav_family),
+                                        fontSize = 9.5.sp,
+                                        letterSpacing = (-0.25).sp,
+                                        softWrap = false,
+                                        maxLines = 1
+                                    )
+                                },
                                 modifier = Modifier.testTag("nav_family")
                             )
                             NavigationBarItem(
@@ -918,7 +1003,15 @@ private fun RedActivaMainContent(
                                         contentDescription = null
                                     )
                                 },
-                                label = { Text(stringResource(R.string.nav_chat), fontSize = 11.sp, softWrap = false, maxLines = 1) },
+                                label = {
+                                    Text(
+                                        text = stringResource(R.string.nav_chat),
+                                        fontSize = 9.5.sp,
+                                        letterSpacing = (-0.25).sp,
+                                        softWrap = false,
+                                        maxLines = 1
+                                    )
+                                },
                                 modifier = Modifier.testTag("nav_chat")
                             )
                             NavigationBarItem(
@@ -930,7 +1023,15 @@ private fun RedActivaMainContent(
                                         contentDescription = null
                                     )
                                 },
-                                label = { Text(stringResource(R.string.nav_municipality), fontSize = 11.sp, softWrap = false, maxLines = 1) },
+                                label = {
+                                    Text(
+                                        text = stringResource(R.string.nav_municipality),
+                                        fontSize = 9.5.sp,
+                                        letterSpacing = (-0.25).sp,
+                                        softWrap = false,
+                                        maxLines = 1
+                                    )
+                                },
                                 modifier = Modifier.testTag("nav_municipality")
                             )
                             NavigationBarItem(
@@ -942,7 +1043,15 @@ private fun RedActivaMainContent(
                                         contentDescription = null
                                     )
                                 },
-                                label = { Text(stringResource(R.string.nav_feed), fontSize = 11.sp, softWrap = false, maxLines = 1) },
+                                label = {
+                                    Text(
+                                        text = stringResource(R.string.nav_feed),
+                                        fontSize = 9.5.sp,
+                                        letterSpacing = (-0.25).sp,
+                                        softWrap = false,
+                                        maxLines = 1
+                                    )
+                                },
                                 modifier = Modifier.testTag("nav_feed")
                             )
                         }
@@ -1061,73 +1170,94 @@ private fun RedActivaMainContent(
                         onGoToFamilyTab = { activeTab = MainTab.FAMILY }
                     )
 
-                    MainTab.FAMILY -> FamiliaScreen(
-                        profile = profile,
-                        activeZone = activeZone,
-                        familyLinks = familyLinks,
-                        familyLiveLocations = familyLiveLocations,
-                        activeWalkSession = activeWalkSession,
-                        walkRemainingSeconds = walkRemainingSeconds,
-                        showWalkSetupDialog = showWalkSetupDialog,
-                        isBusy = isBusy,
-                        onOpenWalkSetup = { showWalkSetupDialog = true },
-                        onDismissWalkSetup = { showWalkSetupDialog = false },
-                        onStartWalkSession = { dest, mins, notifyName, transportType, transportLine, locLabel, lat, lng, liveActive ->
-                            val initLat = lat ?: liveGpsFix?.latitude
-                            val initLng = lng ?: liveGpsFix?.longitude
-                            val initLabel = locLabel.ifBlank { liveGpsFix?.addressLabel.orEmpty() }
-                            viewModel.startWalkSession(
-                                destinationLabel = dest,
-                                durationMinutes = mins,
-                                notifyTargetName = notifyName,
-                                transportType = transportType,
-                                transportLine = transportLine,
-                                currentLocationLabel = initLabel,
-                                currentLat = initLat,
-                                currentLng = initLng,
-                                liveLocationActive = liveActive
-                            )
-                        },
-                        onRefreshWalkLocation = { session ->
-                            if (LocationAccuracyHelper.hasFineOrCoarsePermission(context)) {
-                                scope.launch {
-                                    val fix = LocationAccuracyHelper.fetchBestGpsFix(context)
-                                    if (fix != null) {
-                                        viewModel.updateLiveGpsFix(fix)
-                                        val label = fix.addressLabel ?: "GPS ${String.format("%.4f", fix.latitude)}, ${String.format("%.4f", fix.longitude)}"
-                                        viewModel.updateWalkLiveLocation(session.id, fix.latitude, fix.longitude, label, true)
-                                    }
-                                }
-                            } else {
-                                locationPermissionLauncher.launch(
-                                    arrayOf(
-                                        Manifest.permission.ACCESS_FINE_LOCATION,
-                                        Manifest.permission.ACCESS_COARSE_LOCATION
-                                    )
+                    MainTab.FAMILY -> {
+                        val quickChatLink = remember(selectedQuickChatLinkId, familyLinks) {
+                            selectedQuickChatLinkId?.let { id -> familyLinks.firstOrNull { it.id == id && it.isAccepted } }
+                        }
+                        FamiliaScreen(
+                            profile = profile,
+                            activeZone = activeZone,
+                            familyLinks = familyLinks,
+                            familyLiveLocations = familyLiveLocations,
+                            activeWalkSession = activeWalkSession,
+                            walkRemainingSeconds = walkRemainingSeconds,
+                            showWalkSetupDialog = showWalkSetupDialog,
+                            quickChatLink = quickChatLink,
+                            quickChatMessages = quickChatMessages,
+                            isBusy = isBusy,
+                            onOpenWalkSetup = { showWalkSetupDialog = true },
+                            onDismissWalkSetup = { showWalkSetupDialog = false },
+                            onStartWalkSession = { dest, mins, notifyName, transportType, transportLine, locLabel, lat, lng, liveActive ->
+                                val initLat = lat ?: liveGpsFix?.latitude
+                                val initLng = lng ?: liveGpsFix?.longitude
+                                val initLabel = locLabel.ifBlank { liveGpsFix?.addressLabel.orEmpty() }
+                                viewModel.startWalkSession(
+                                    destinationLabel = dest,
+                                    durationMinutes = mins,
+                                    notifyTargetName = notifyName,
+                                    transportType = transportType,
+                                    transportLine = transportLine,
+                                    currentLocationLabel = initLabel,
+                                    currentLat = initLat,
+                                    currentLng = initLng,
+                                    liveLocationActive = liveActive
                                 )
-                            }
-                        },
-                        onMarkWalkArrived = { id ->
-                            onPlayArrivalOkChime()
-                            viewModel.markArrivedSafe(id)
-                        },
-                        onRequestFamilyLink = { code, relation ->
-                            viewModel.requestFamilyLink(profile, code, relation)
-                        },
-                        onAcceptFamilyLink = { linkId -> viewModel.acceptFamilyLink(linkId) },
-                        onRemoveFamilyLink = { linkId -> viewModel.removeFamilyLink(linkId) },
-                        onGoToPlansTab = { showAccountScreen = true }
-                    )
+                            },
+                            onRefreshWalkLocation = { session ->
+                                if (LocationAccuracyHelper.hasFineOrCoarsePermission(context)) {
+                                    scope.launch {
+                                        val fix = LocationAccuracyHelper.fetchBestGpsFix(context)
+                                        if (fix != null) {
+                                            viewModel.updateLiveGpsFix(fix)
+                                            val label = fix.addressLabel ?: "GPS ${String.format("%.4f", fix.latitude)}, ${String.format("%.4f", fix.longitude)}"
+                                            viewModel.updateWalkLiveLocation(session.id, fix.latitude, fix.longitude, label, true)
+                                        }
+                                    }
+                                } else {
+                                    locationPermissionLauncher.launch(
+                                        arrayOf(
+                                            Manifest.permission.ACCESS_FINE_LOCATION,
+                                            Manifest.permission.ACCESS_COARSE_LOCATION
+                                        )
+                                    )
+                                }
+                            },
+                            onMarkWalkArrived = { id ->
+                                onPlayArrivalOkChime()
+                                viewModel.markArrivedSafe(id)
+                            },
+                            onRequestFamilyLink = { code, relation ->
+                                viewModel.requestFamilyLink(profile, code, relation)
+                            },
+                            onAcceptFamilyLink = { linkId -> viewModel.acceptFamilyLink(linkId) },
+                            onRemoveFamilyLink = { linkId -> viewModel.removeFamilyLink(linkId) },
+                            onToggleShareLiveLocation = { link -> viewModel.toggleShareLiveLocation(link) },
+                            onRequestLiveLocation = { link ->
+                                viewModel.requestFamilyLiveLocation(link, profile.fullName)
+                            },
+                            onRespondLiveLocationRequest = { link, accept ->
+                                viewModel.respondFamilyLiveLocationRequest(link, accept)
+                            },
+                            onOpenQuickChat = { link -> viewModel.selectQuickChatLink(link.id) },
+                            onDismissQuickChat = { viewModel.selectQuickChatLink(null) },
+                            onSendQuickChatMessage = { link, text, isArrivedSafe ->
+                                if (isArrivedSafe) onPlayArrivalOkChime()
+                                viewModel.sendFamilyQuickMessage(link, profile, text, isArrivedSafe)
+                            },
+                            onAcknowledgeArrivalOkAndCloseChat = { link ->
+                                onPlayArrivalOkChime()
+                                viewModel.acknowledgeArrivalOkAndCloseChat(link, profile) {
+                                    viewModel.selectQuickChatLink(null)
+                                }
+                            },
+                            onGoToPlansTab = { showAccountScreen = true }
+                        )
+                    }
 
                     MainTab.CHAT -> BarrioChatScreen(
                         profile = profile,
                         activeZone = activeZone,
-                        municipalityNeighborsCount = maxOf(
-                            municipalityMembersCount,
-                            municipalityBarrios.sumOf { it.registeredCount },
-                            barrioMembersCount,
-                            1L
-                        ),
+                        municipalityNeighborsCount = municipalityMembersCount,
                         activeAlerts = alerts,
                         alertFirstSeenMs = alertFirstSeenMs,
                         messages = municipalityChatMessages,

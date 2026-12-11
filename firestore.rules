@@ -63,6 +63,7 @@ service cloud.firestore {
       return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
              isValidId(data.barrioId) && data.barrioId.size() >= 2 && data.barrioId.size() <= 64 &&
              data.municipality is string && data.municipality.size() >= 2 && data.municipality.size() <= 60 &&
+             (!('isOnline' in data) || data.isOnline is bool) &&
              isValidTimestamp(data.updatedAt);
     }
 
@@ -194,8 +195,29 @@ service cloud.firestore {
              data.targetName is string && data.targetName.size() >= 2 && data.targetName.size() <= 60 &&
              data.relationLabel is string && data.relationLabel.size() >= 2 && data.relationLabel.size() <= 30 &&
              data.status in ['PENDING', 'ACTIVE'] &&
+             (!('sharingLiveFromUids' in data) || (data.sharingLiveFromUids is list && data.sharingLiveFromUids.size() <= 2)) &&
+             (!('locationRequestFromUid' in data) || (data.locationRequestFromUid is string && data.locationRequestFromUid.size() <= 128)) &&
+             (!('locationRequestFromName' in data) || (data.locationRequestFromName is string && data.locationRequestFromName.size() <= 60)) &&
+             (!('locationRequestId' in data) || (data.locationRequestId is string && data.locationRequestId.size() <= 128)) &&
+             (!('locationRequestAtMs' in data) || (data.locationRequestAtMs is int && data.locationRequestAtMs >= 0)) &&
+             (!('quickChatEpoch' in data) || (data.quickChatEpoch is int && data.quickChatEpoch >= 1 && data.quickChatEpoch <= 1000000)) &&
+             (!('quickChatAwaitingOkUid' in data) || (data.quickChatAwaitingOkUid is string && data.quickChatAwaitingOkUid.size() <= 128)) &&
+             (!('quickChatArrivalId' in data) || (data.quickChatArrivalId is string && data.quickChatArrivalId.size() <= 128)) &&
+             (!('quickChatArrivalFromName' in data) || (data.quickChatArrivalFromName is string && data.quickChatArrivalFromName.size() <= 60)) &&
+             (!('quickChatArrivalAtMs' in data) || (data.quickChatArrivalAtMs is int && data.quickChatArrivalAtMs >= 0)) &&
              isValidTimestamp(data.createdAt) &&
              isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidFamilyQuickMessage(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.senderName is string && data.senderName.size() >= 2 && data.senderName.size() <= 60 &&
+             data.memberUids is list && data.memberUids.size() == 2 &&
+             data.memberUids[0] is string && data.memberUids[1] is string &&
+             data.text is string && data.text.size() >= 1 && data.text.size() <= 120 &&
+             data.messageType in ['PRESET', 'ARRIVED_SAFE', 'OK_ACK'] &&
+             data.sessionEpoch is int && data.sessionEpoch >= 1 && data.sessionEpoch <= 1000000 &&
+             isValidTimestamp(data.createdAt);
     }
 
     function isValidFamilyLiveLocation(data) {
@@ -360,7 +382,7 @@ service cloud.firestore {
                          'userId', 'barrioId', 'municipality', 'updatedAt'
                        ]) &&
                        incoming().keys().hasOnly([
-                         'userId', 'barrioId', 'municipality', 'updatedAt'
+                         'userId', 'barrioId', 'municipality', 'isOnline', 'updatedAt'
                        ]) &&
                        isValidBarrioMember(incoming());
 
@@ -372,7 +394,7 @@ service cloud.firestore {
                          'userId', 'barrioId', 'municipality', 'updatedAt'
                        ]) &&
                        incoming().keys().hasOnly([
-                         'userId', 'barrioId', 'municipality', 'updatedAt'
+                         'userId', 'barrioId', 'municipality', 'isOnline', 'updatedAt'
                        ]) &&
                        isValidBarrioMember(incoming());
 
@@ -605,7 +627,10 @@ service cloud.firestore {
                        incoming().keys().hasOnly([
                          'linkId', 'memberUids', 'requesterUid', 'requesterName',
                          'targetUid', 'targetName', 'relationLabel', 'status',
-                         'createdAt', 'updatedAt'
+                         'sharingLiveFromUids', 'locationRequestFromUid', 'locationRequestFromName',
+                         'locationRequestId', 'locationRequestAtMs', 'quickChatEpoch',
+                         'quickChatAwaitingOkUid', 'quickChatArrivalId', 'quickChatArrivalFromName',
+                         'quickChatArrivalAtMs', 'createdAt', 'updatedAt'
                        ]) &&
                        isValidFamilyLink(incoming());
 
@@ -621,11 +646,46 @@ service cloud.firestore {
                        (
                          (existing().targetUid == request.auth.uid &&
                           incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])) ||
+                         (existing().status == 'ACTIVE' &&
+                          incoming().status == 'ACTIVE' &&
+                          incoming().diff(existing()).affectedKeys().hasOnly([
+                            'relationLabel', 'sharingLiveFromUids',
+                            'locationRequestFromUid', 'locationRequestFromName',
+                            'locationRequestId', 'locationRequestAtMs',
+                            'quickChatEpoch', 'quickChatAwaitingOkUid',
+                            'quickChatArrivalId', 'quickChatArrivalFromName',
+                            'quickChatArrivalAtMs', 'updatedAt'
+                          ])) ||
                          (incoming().status == existing().status &&
                           incoming().diff(existing()).affectedKeys().hasOnly(['relationLabel', 'updatedAt']))
                        );
 
       allow delete: if isSignedIn() && request.auth.uid in resource.data.memberUids;
+
+      match /quick_messages/{messageId} {
+        allow get, list: if isSignedIn() && request.auth.uid in resource.data.memberUids;
+
+        allow create: if isSignedIn() &&
+                         isValidId(linkId) &&
+                         isValidId(messageId) &&
+                         exists(/databases/$(database)/documents/family_links/$(linkId)) &&
+                         get(/databases/$(database)/documents/family_links/$(linkId)).data.status == 'ACTIVE' &&
+                         incoming().userId == request.auth.uid &&
+                         request.auth.uid in incoming().memberUids &&
+                         incoming().memberUids == get(/databases/$(database)/documents/family_links/$(linkId)).data.memberUids &&
+                         incoming().keys().hasAll([
+                           'userId', 'senderName', 'memberUids', 'text',
+                           'messageType', 'sessionEpoch', 'createdAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'userId', 'senderName', 'memberUids', 'text',
+                           'messageType', 'sessionEpoch', 'createdAt'
+                         ]) &&
+                         isValidFamilyQuickMessage(incoming());
+
+        allow update: if false;
+        allow delete: if isSignedIn() && request.auth.uid in resource.data.memberUids;
+      }
     }
 
     match /family_locations/{userId} {

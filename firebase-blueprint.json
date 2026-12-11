@@ -195,12 +195,13 @@
     },
     "BarrioMember": {
       "title": "BarrioMember",
-      "description": "Membresia sin PII para conteo exacto de vecinos registrados por barrio y municipio.",
+      "description": "Presencia en vivo sin PII para conteo en tiempo real de dispositivos activos por barrio y municipio.",
       "type": "object",
       "properties": {
         "userId": { "type": "string" },
         "barrioId": { "type": "string" },
         "municipality": { "type": "string" },
+        "isOnline": { "type": "boolean" },
         "updatedAt": { "type": "string", "format": "date-time", "description": "Escrito con FieldValue.serverTimestamp()." }
       },
       "required": ["userId", "barrioId", "municipality", "updatedAt"]
@@ -250,7 +251,7 @@
     },
     "FamilyLink": {
       "title": "FamilyLink",
-      "description": "Vinculo bidireccional autorizado entre dos familiares en Red Activa.",
+      "description": "Vinculo bidireccional autorizado entre dos familiares en Red Activa con geolocalizacion dirigida y chat rapido.",
       "type": "object",
       "properties": {
         "linkId": { "type": "string" },
@@ -261,10 +262,35 @@
         "targetName": { "type": "string" },
         "relationLabel": { "type": "string" },
         "status": { "type": "string", "enum": ["PENDING", "ACTIVE"] },
+        "sharingLiveFromUids": { "type": "array" },
+        "locationRequestFromUid": { "type": "string" },
+        "locationRequestFromName": { "type": "string" },
+        "locationRequestId": { "type": "string" },
+        "locationRequestAtMs": { "type": "integer" },
+        "quickChatEpoch": { "type": "integer" },
+        "quickChatAwaitingOkUid": { "type": "string" },
+        "quickChatArrivalId": { "type": "string" },
+        "quickChatArrivalFromName": { "type": "string" },
+        "quickChatArrivalAtMs": { "type": "integer" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["linkId", "memberUids", "requesterUid", "requesterName", "targetUid", "targetName", "relationLabel", "status", "createdAt", "updatedAt"]
+    },
+    "FamilyQuickMessage": {
+      "title": "FamilyQuickMessage",
+      "description": "Mensaje preestablecido de chat rapido familiar sin teclado.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "senderName": { "type": "string" },
+        "memberUids": { "type": "array" },
+        "text": { "type": "string" },
+        "messageType": { "type": "string", "enum": ["PRESET", "ARRIVED_SAFE", "OK_ACK"] },
+        "sessionEpoch": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "senderName", "memberUids", "text", "messageType", "sessionEpoch", "createdAt"]
     },
     "FamilyLiveLocation": {
       "title": "FamilyLiveLocation",
@@ -345,6 +371,10 @@
     "/family_links/{linkId}": {
       "schema": { "$ref": "#/entities/FamilyLink" },
       "description": "Vinculos familiares mutuos aprobados o pendientes."
+    },
+    "/family_links/{linkId}/quick_messages/{messageId}": {
+      "schema": { "$ref": "#/entities/FamilyQuickMessage" },
+      "description": "Mensajes preestablecidos del chat rapido entre los dos familiares del vinculo."
     },
     "/family_locations/{userId}": {
       "schema": { "$ref": "#/entities/FamilyLiveLocation" },
