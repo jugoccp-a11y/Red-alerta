@@ -226,71 +226,57 @@ fun ActiveAlertScreen(
             contentPadding = PaddingValues(vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            item {
-                // Ficha del siniestro y condiciones médicas / medicación del vecino
-                Card(
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                    shape = RoundedCornerShape(16.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .border(
-                            1.dp,
-                            if (alert.hasMedicalInfo) PanicCrimson else MaterialTheme.colorScheme.outline,
-                            RoundedCornerShape(16.dp)
-                        )
-                        .testTag("alert_medical_card")
-                ) {
-                    Column(
-                        modifier = Modifier.padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
+            if (isCreator || isSimulacro) {
+                item {
+                    Card(
+                        colors = CardDefaults.cardColors(containerColor = SafeEmerald.copy(alpha = 0.14f)),
+                        shape = RoundedCornerShape(16.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .border(1.5.dp, SafeEmerald, RoundedCornerShape(16.dp))
                     ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(
-                                imageVector = Icons.Filled.MedicalServices,
-                                contentDescription = null,
-                                tint = if (alert.hasMedicalInfo) PanicCrimson else CivicSky,
-                                modifier = Modifier.size(20.dp)
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
+                        Column(
+                            modifier = Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
                             Text(
-                                text = "Siniestro y ficha médica",
+                                text = if (isSimulacro) "Simulacro local en curso" else "Activaste esta alerta",
                                 style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                                color = if (alert.hasMedicalInfo) PanicCrimson else CivicSky
+                                color = SafeEmerald
                             )
-                        }
-                        Text(
-                            text = "${alert.senderName} está sufriendo ${alert.typeEnum.incidentPhrase}.",
-                            style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold),
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        if (alert.hasMedicalInfo) {
-                            if (alert.medicalConditions.isNotBlank()) {
+                            Button(
+                                onClick = onResolveAlert,
+                                colors = ButtonDefaults.buttonColors(containerColor = SafeEmerald, contentColor = NightCanvas),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(50.dp)
+                                    .testTag("resolve_alert_button")
+                            ) {
+                                Icon(Icons.Filled.CheckCircle, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
                                 Text(
-                                    text = "Condiciones médicas: ${alert.medicalConditions}",
-                                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
-                                    color = CautionAmber
+                                    text = if (isSimulacro) "Finalizar simulacro" else "Ya estoy a salvo · Cerrar alerta",
+                                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
                                 )
                             }
-                            if (alert.medications.isNotBlank()) {
-                                Text(
-                                    text = "Medicación habitual: ${alert.medications}",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = Color.White
-                                )
+                            if (!isSimulacro) {
+                                OutlinedButton(
+                                    onClick = { showDeleteConfirmDialog = true },
+                                    colors = ButtonDefaults.outlinedButtonColors(contentColor = PanicCrimson),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(48.dp)
+                                        .testTag("delete_alert_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Delete,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text("Eliminar alerta definitivamente")
+                                }
                             }
-                            if (alert.medicalNotes.isNotBlank()) {
-                                Text(
-                                    text = "Observaciones: ${alert.medicalNotes}",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        } else {
-                            Text(
-                                text = "Sin condiciones médicas ni medicación declaradas en su ficha.",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
                         }
                     }
                 }
@@ -299,7 +285,7 @@ fun ActiveAlertScreen(
             item {
                 // Botones gigantes de llamada rápida 911 / 100 / 107
                 Text(
-                    text = "Llamada rápida (dictá la dirección y ficha médica):",
+                    text = if (isCreator) "Llamar a emergencias:" else "¿Cómo ayudar? Llamada rápida (dictá dirección):",
                     style = MaterialTheme.typography.labelLarge,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -336,7 +322,7 @@ fun ActiveAlertScreen(
             }
 
             item {
-                // Coordinación para no saturar el 911
+                // Coordinación para no saturar el 911 + Ver ruta
                 Card(
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                     shape = RoundedCornerShape(16.dp),
@@ -445,36 +431,75 @@ fun ActiveAlertScreen(
                                 }
                             }
                         }
+                    }
+                }
+            }
 
-                        if (isCreator || isSimulacro) {
-                            OutlinedButton(
-                                onClick = onResolveAlert,
-                                colors = ButtonDefaults.outlinedButtonColors(contentColor = SafeEmerald),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(48.dp)
-                                    .testTag("resolve_alert_button")
-                            ) {
-                                Text(if (isSimulacro) "Finalizar simulacro" else "Ya estoy a salvo · Cerrar alerta")
+            item {
+                // Ficha del siniestro y condiciones médicas / medicación del vecino
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .border(
+                            1.dp,
+                            if (alert.hasMedicalInfo) PanicCrimson else MaterialTheme.colorScheme.outline,
+                            RoundedCornerShape(16.dp)
+                        )
+                        .testTag("alert_medical_card")
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                imageVector = Icons.Filled.MedicalServices,
+                                contentDescription = null,
+                                tint = if (alert.hasMedicalInfo) PanicCrimson else CivicSky,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = "Siniestro y ficha médica",
+                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                color = if (alert.hasMedicalInfo) PanicCrimson else CivicSky
+                            )
+                        }
+                        Text(
+                            text = "${alert.senderName} está sufriendo ${alert.typeEnum.incidentPhrase}.",
+                            style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold),
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        if (alert.hasMedicalInfo) {
+                            if (alert.medicalConditions.isNotBlank()) {
+                                Text(
+                                    text = "Condiciones médicas: ${alert.medicalConditions}",
+                                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                                    color = CautionAmber
+                                )
                             }
-                            if (!isSimulacro) {
-                                OutlinedButton(
-                                    onClick = { showDeleteConfirmDialog = true },
-                                    colors = ButtonDefaults.outlinedButtonColors(contentColor = PanicCrimson),
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(48.dp)
-                                        .testTag("delete_alert_button")
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Filled.Delete,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Text("Eliminar alerta definitivamente")
-                                }
+                            if (alert.medications.isNotBlank()) {
+                                Text(
+                                    text = "Medicación habitual: ${alert.medications}",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = Color.White
+                                )
                             }
+                            if (alert.medicalNotes.isNotBlank()) {
+                                Text(
+                                    text = "Observaciones: ${alert.medicalNotes}",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        } else {
+                            Text(
+                                text = "Sin condiciones médicas ni medicación declaradas en su ficha.",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
                         }
                     }
                 }

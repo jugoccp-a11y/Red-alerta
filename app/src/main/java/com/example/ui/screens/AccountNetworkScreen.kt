@@ -1,6 +1,12 @@
 package com.example.ui.screens
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -9,6 +15,7 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -24,6 +31,8 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Email
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.GroupAdd
 import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.MedicalServices
@@ -39,6 +48,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -53,10 +63,14 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.BarrioStats
@@ -133,6 +147,12 @@ fun AccountNetworkScreen(
     var propertyType by remember { mutableStateOf("CASA") }
     var cameraNotes by remember { mutableStateOf("") }
 
+    var guardExpanded by remember { mutableStateOf(false) }
+    var medicalExpanded by remember { mutableStateOf(false) }
+    var planExpanded by remember { mutableStateOf(false) }
+    var inviteExpanded by remember { mutableStateOf(false) }
+    var cameraExpanded by remember { mutableStateOf(false) }
+
     Box(modifier = Modifier.fillMaxSize()) {
         LazyColumn(
             modifier = Modifier
@@ -194,403 +214,347 @@ fun AccountNetworkScreen(
             }
         }
 
-        // 2. Guardia Vecinal 24/7 (Pantalla bloqueada / Segundo plano) + Simulacro
+        // 2. Guardia Vecinal 24/7 + Simulacro (plegable con estado visible)
         item {
-            Card(
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                shape = RoundedCornerShape(18.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .border(
-                        1.dp,
-                        if (backgroundGuardEnabled) SafeEmerald.copy(alpha = 0.6f) else MaterialTheme.colorScheme.outline,
-                        RoundedCornerShape(18.dp)
-                    )
+            CollapsibleAccountSection(
+                icon = Icons.Filled.Shield,
+                accent = SafeEmerald,
+                title = "Guardia 24/7 y Simulacro",
+                subtitle = "Alarma con pantalla bloqueada y prueba local",
+                statusBadge = if (backgroundGuardEnabled) "Activa ✔" else "Pausada",
+                statusBadgeColor = if (backgroundGuardEnabled) SafeEmerald else CautionAmber,
+                expanded = guardExpanded,
+                onToggle = { guardExpanded = !guardExpanded }
             ) {
-                Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
-                            Icon(Icons.Filled.Shield, contentDescription = null, tint = SafeEmerald)
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Column {
-                                Text("Guardia vecinal 24/7", style = MaterialTheme.typography.titleMedium)
-                                Text(
-                                    text = "Suena la alarma aunque la app esté cerrada o el celular bloqueado.",
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        }
-                        Switch(
-                            checked = backgroundGuardEnabled,
-                            onCheckedChange = { enabled ->
-                                backgroundGuardEnabled = enabled
-                                AlertMonitorPrefs.setEnabled(context, enabled)
-                                if (enabled) {
-                                    RedActivaAlertMonitorService.startOrUpdate(context)
-                                } else {
-                                    RedActivaAlertMonitorService.stop(context)
-                                }
-                            }
+                    Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                        Text("Guardia vecinal 24/7", style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold))
+                        Text(
+                            text = "Suena la alarma aunque la app esté cerrada o el celular bloqueado.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
-                    OutlinedButton(
-                        onClick = onStartLocalSimulacro,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(48.dp)
-                            .testTag("account_simulacro_button")
-                    ) {
-                        Icon(Icons.Filled.NotificationsActive, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text("Probar Simulacro Local (sin avisar a nadie)")
-                    }
+                    Switch(
+                        checked = backgroundGuardEnabled,
+                        onCheckedChange = { enabled ->
+                            backgroundGuardEnabled = enabled
+                            AlertMonitorPrefs.setEnabled(context, enabled)
+                            if (enabled) {
+                                RedActivaAlertMonitorService.startOrUpdate(context)
+                            } else {
+                                RedActivaAlertMonitorService.stop(context)
+                            }
+                        }
+                    )
+                }
+                OutlinedButton(
+                    onClick = onStartLocalSimulacro,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .testTag("account_simulacro_button")
+                ) {
+                    Icon(Icons.Filled.NotificationsActive, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Probar Simulacro Local (sin avisar a nadie)")
                 }
             }
         }
 
-        // 3. Ficha Médica de Emergencia (condiciones y medicación visibles en alertas reales)
+        // 3. Ficha Médica de Emergencia (plegable con indicador de estado)
         item {
-            Card(
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                shape = RoundedCornerShape(18.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .border(
-                        1.dp,
-                        if (profile.hasMedicalInfo) PanicCrimson.copy(alpha = 0.65f) else MaterialTheme.colorScheme.outline,
-                        RoundedCornerShape(18.dp)
-                    )
+            CollapsibleAccountSection(
+                icon = Icons.Filled.MedicalServices,
+                accent = PanicCrimson,
+                title = "Ficha Médica y Medicación",
+                subtitle = "Datos visibles al 107/SAME y vecinos ante una alerta",
+                statusBadge = if (profile.hasMedicalInfo) "Completa ✔" else "Sin cargar",
+                statusBadgeColor = if (profile.hasMedicalInfo) SafeEmerald else CautionAmber,
+                expanded = medicalExpanded,
+                onToggle = { medicalExpanded = !medicalExpanded }
             ) {
-                Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                Text(
+                    text = "Si activás una alerta, tus vecinos y quien llame al 107/SAME verán tus condiciones médicas y medicación habitual.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Filled.MedicalServices, contentDescription = null, tint = PanicCrimson)
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = "Ficha Médica, Condiciones y Medicación",
-                            style = MaterialTheme.typography.titleMedium
+                    MEDICAL_CONDITION_PRESETS.forEach { preset ->
+                        val currentItems = medicalConditions
+                            .split(",")
+                            .map { it.trim() }
+                            .filter { it.isNotEmpty() }
+                        val selected = currentItems.any { it.equals(preset, ignoreCase = true) }
+                        FilterChip(
+                            selected = selected,
+                            onClick = {
+                                val updated = if (selected) {
+                                    currentItems.filterNot { it.equals(preset, ignoreCase = true) }
+                                } else {
+                                    currentItems + preset
+                                }
+                                val joined = updated.joinToString(", ")
+                                if (joined.length <= 200) {
+                                    medicalConditions = joined
+                                }
+                            },
+                            label = { Text(preset, style = MaterialTheme.typography.labelSmall) }
                         )
                     }
-                    Text(
-                        text = "Si activás una alerta, tus vecinos y quien llame al 107/SAME verán tus condiciones médicas y medicación habitual.",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        MEDICAL_CONDITION_PRESETS.forEach { preset ->
-                            val currentItems = medicalConditions
-                                .split(",")
-                                .map { it.trim() }
-                                .filter { it.isNotEmpty() }
-                            val selected = currentItems.any { it.equals(preset, ignoreCase = true) }
-                            FilterChip(
-                                selected = selected,
-                                onClick = {
-                                    val updated = if (selected) {
-                                        currentItems.filterNot { it.equals(preset, ignoreCase = true) }
-                                    } else {
-                                        currentItems + preset
-                                    }
-                                    val joined = updated.joinToString(", ")
-                                    if (joined.length <= 200) {
-                                        medicalConditions = joined
-                                    }
-                                },
-                                label = { Text(preset, style = MaterialTheme.typography.labelSmall) }
-                            )
-                        }
-                    }
-                    OutlinedTextField(
-                        value = medicalConditions,
-                        onValueChange = { if (it.length <= 200) medicalConditions = it },
-                        label = { Text("Condiciones médicas (${medicalConditions.length}/200)") },
-                        placeholder = { Text("Ej. Hipertensión, Diabetes tipo 2, Ceguera...") },
-                        maxLines = 2,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("medical_conditions_input")
-                    )
-                    OutlinedTextField(
-                        value = medications,
-                        onValueChange = { if (it.length <= 200) medications = it },
-                        label = { Text("Medicación habitual y dosis (${medications.length}/200)") },
-                        placeholder = { Text("Ej. Enalapril 10mg, Metformina, Insulina...") },
-                        maxLines = 2,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("medical_medications_input")
-                    )
-                    OutlinedTextField(
-                        value = medicalNotes,
-                        onValueChange = { if (it.length <= 200) medicalNotes = it },
-                        label = { Text("Observación vital (opcional, ${medicalNotes.length}/200)") },
-                        placeholder = { Text("Ej. Grupo 0+, alérgico a penicilina...") },
-                        maxLines = 2,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("medical_notes_input")
-                    )
+                }
+                OutlinedTextField(
+                    value = medicalConditions,
+                    onValueChange = { if (it.length <= 200) medicalConditions = it },
+                    label = { Text("Condiciones médicas (${medicalConditions.length}/200)") },
+                    placeholder = { Text("Ej. Hipertensión, Diabetes tipo 2, Ceguera...") },
+                    maxLines = 2,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("medical_conditions_input")
+                )
+                OutlinedTextField(
+                    value = medications,
+                    onValueChange = { if (it.length <= 200) medications = it },
+                    label = { Text("Medicación habitual y dosis (${medications.length}/200)") },
+                    placeholder = { Text("Ej. Enalapril 10mg, Metformina, Insulina...") },
+                    maxLines = 2,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("medical_medications_input")
+                )
+                OutlinedTextField(
+                    value = medicalNotes,
+                    onValueChange = { if (it.length <= 200) medicalNotes = it },
+                    label = { Text("Observación vital (opcional, ${medicalNotes.length}/200)") },
+                    placeholder = { Text("Ej. Grupo 0+, alérgico a penicilina...") },
+                    maxLines = 2,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("medical_notes_input")
+                )
+                Button(
+                    onClick = { onUpdateMedicalInfo(medicalConditions, medications, medicalNotes) },
+                    enabled = !isBusy,
+                    colors = ButtonDefaults.buttonColors(containerColor = SafeEmerald, contentColor = NightCanvas),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .testTag("save_medical_info_button")
+                ) {
+                    Text("Guardar ficha médica y medicación")
+                }
+            }
+        }
+
+        // 4. Plan Vecino vs Plan Familia Plus (plegable)
+        item {
+            val isPlus = profile.hasPlusAccess
+            CollapsibleAccountSection(
+                icon = Icons.Filled.Star,
+                accent = if (isPlus) SafeEmerald else CautionAmber,
+                title = profile.tierEnum.label,
+                subtitle = if (isPlus) "Familiares ilimitados y monitoreo prioritario" else "Plan gratuito activo · Tocá para ver Familia Plus",
+                statusBadge = if (isPlus) "Plus ✔" else "Gratis",
+                statusBadgeColor = if (isPlus) SafeEmerald else CivicSky,
+                expanded = planExpanded,
+                onToggle = { planExpanded = !planExpanded }
+            ) {
+                Text(
+                    text = "• Plan Vecino ($0 GRATIS): Botón de Pánico, Mapa Semáforo en vivo (500m donde vayas), Reportes, Chat Municipal, Regreso Seguro y hasta 2 familiares vinculados.\n• Plan Familia Plus ($1.900 ARS/mes): Familiares ilimitados enlazados y monitoreo prioritario.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+
+                if (!isPlus) {
                     Button(
-                        onClick = { onUpdateMedicalInfo(medicalConditions, medications, medicalNotes) },
+                        onClick = { onActivatePlusTrial("PRUEBA-7-DIAS", true) },
                         enabled = !isBusy,
                         colors = ButtonDefaults.buttonColors(containerColor = SafeEmerald, contentColor = NightCanvas),
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(48.dp)
-                            .testTag("save_medical_info_button")
+                            .testTag("activate_plus_trial_button")
                     ) {
-                        Text("Guardar ficha médica y medicación")
-                    }
-                }
-            }
-        }
-
-        // 4. Plan Vecino (Gratis y completo) vs Plan Familia Plus ($1.900 ARS/mes)
-        item {
-            val isPlus = profile.hasPlusAccess
-            Card(
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                shape = RoundedCornerShape(18.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .border(1.dp, if (isPlus) SafeEmerald else CautionAmber, RoundedCornerShape(18.dp))
-            ) {
-                Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(
-                            imageVector = Icons.Filled.Star,
-                            contentDescription = null,
-                            tint = if (isPlus) SafeEmerald else CautionAmber
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = profile.tierEnum.label,
-                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
-                        )
+                        Text("Probar Plan Familia Plus gratis (7 días)")
                     }
 
-                    Text(
-                        text = "• Plan Vecino ($0 GRATIS): Botón de Pánico, Mapa Semáforo en vivo (500m donde vayas), Reportes, Chat Municipal, Volviendo a Casa y hasta 2 familiares vinculados.\n• Plan Familia Plus ($1.900 ARS/mes): Familiares ilimitados enlazados, monitoreo prioritario y bonificación especial en instalación de cámaras La Reja Cam.",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-
-                    if (!isPlus) {
-                        Button(
-                            onClick = { onActivatePlusTrial("PRUEBA-7-DIAS", true) },
-                            enabled = !isBusy,
-                            colors = ButtonDefaults.buttonColors(containerColor = SafeEmerald, contentColor = NightCanvas),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(48.dp)
-                                .testTag("activate_plus_trial_button")
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceVariant,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Text("Probar Plan Familia Plus gratis (7 días)")
-                        }
-
-                        Surface(
-                            color = MaterialTheme.colorScheme.surfaceVariant,
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Column(
-                                modifier = Modifier.padding(12.dp),
-                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            Text(
+                                text = "Suscripción mensual: $1.900 ARS · Alias: redactiva.vecinal.mp",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = CivicSky
+                            )
+                            OutlinedTextField(
+                                value = transferRef,
+                                onValueChange = { transferRef = it },
+                                label = { Text("N° de comprobante / referencia") },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            OutlinedButton(
+                                onClick = {
+                                    if (transferRef.trim().length >= 2) {
+                                        onActivatePlusTrial(transferRef, false)
+                                        transferRef = ""
+                                    }
+                                },
+                                enabled = transferRef.trim().length >= 2 && !isBusy,
+                                modifier = Modifier.fillMaxWidth().height(48.dp)
                             ) {
-                                Text(
-                                    text = "Suscripción mensual: $1.900 ARS · Alias: redactiva.vecinal.mp",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = CivicSky
-                                )
-                                OutlinedTextField(
-                                    value = transferRef,
-                                    onValueChange = { transferRef = it },
-                                    label = { Text("N° de comprobante / referencia") },
-                                    singleLine = true,
-                                    modifier = Modifier.fillMaxWidth()
-                                )
-                                OutlinedButton(
-                                    onClick = {
-                                        if (transferRef.trim().length >= 2) {
-                                            onActivatePlusTrial(transferRef, false)
-                                            transferRef = ""
-                                        }
-                                    },
-                                    enabled = transferRef.trim().length >= 2 && !isBusy,
-                                    modifier = Modifier.fillMaxWidth().height(48.dp)
-                                ) {
-                                    Text("Informar pago $1.900 ARS")
-                                }
+                                Text("Informar pago $1.900 ARS")
                             }
                         }
-                    } else {
-                        OutlinedButton(
-                            onClick = { onSwitchPlanPreview(PlanTier.FREE) },
-                            modifier = Modifier.fillMaxWidth().height(48.dp)
-                        ) {
-                            Text("Volver a Plan Vecino ($0)")
-                        }
                     }
-                }
-            }
-        }
-
-        // 5. Invitar Vecinos de tu Barrio
-        item {
-            Card(
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                shape = RoundedCornerShape(18.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(18.dp))
-            ) {
-                Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Filled.GroupAdd, contentDescription = null, tint = CivicSky)
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text("Invitá a tu barrio", style = MaterialTheme.typography.titleMedium)
-                    }
-                    Text(
-                        text = "Tu código vecinal y familiar: ${profile.inviteCode}",
-                        style = MaterialTheme.typography.titleLarge,
-                        color = CivicSky
-                    )
-                    Button(
-                        onClick = {
-                            EmergencyActions.shareInviteCode(context, profile.inviteCode, profile.barrioName)
-                        },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(48.dp)
-                            .testTag("share_invite_button")
+                } else {
+                    OutlinedButton(
+                        onClick = { onSwitchPlanPreview(PlanTier.FREE) },
+                        modifier = Modifier.fillMaxWidth().height(48.dp)
                     ) {
-                        Icon(Icons.Filled.Share, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text("Compartir invitación a vecinos")
+                        Text("Volver a Plan Vecino ($0)")
                     }
                 }
             }
         }
 
-        // 6. La Reja Cam - Instalación de Cámaras (envía directo a larejacam@gmail.com)
+        // 5. Invitar Vecinos y Código Familiar (plegable con código visible)
         item {
-            Card(
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                shape = RoundedCornerShape(18.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .border(1.dp, CivicSky.copy(alpha = 0.5f), RoundedCornerShape(18.dp))
+            CollapsibleAccountSection(
+                icon = Icons.Filled.GroupAdd,
+                accent = CivicSky,
+                title = "Invitá a tu barrio o familia",
+                subtitle = "Tu código: ${profile.inviteCode}",
+                statusBadge = profile.inviteCode,
+                statusBadgeColor = CivicSky,
+                expanded = inviteExpanded,
+                onToggle = { inviteExpanded = !inviteExpanded }
             ) {
-                Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                Text(
+                    text = "Compartí tu código para sumar vecinos a tu barrio o vincularte con tu familia.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Button(
+                    onClick = {
+                        EmergencyActions.shareInviteCode(context, profile.inviteCode, profile.barrioName)
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .testTag("share_invite_button")
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Filled.Videocam, contentDescription = null, tint = CivicSky)
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = "${stringResource(R.string.la_reja_cam_brand)} · Instalación de Cámaras",
-                            style = MaterialTheme.typography.titleMedium
+                    Icon(Icons.Filled.Share, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Compartir invitación a vecinos")
+                }
+            }
+        }
+
+        // 6. La Reja Cam - Solo consulta (proyecto en pausa)
+        item {
+            CollapsibleAccountSection(
+                icon = Icons.Filled.Videocam,
+                accent = MaterialTheme.colorScheme.onSurfaceVariant,
+                title = "${stringResource(R.string.la_reja_cam_brand)} · Consultas",
+                subtitle = "Proyecto en pausa · Dejá una consulta si querés que te contactemos al reactivarse",
+                statusBadge = "En pausa",
+                statusBadgeColor = CautionAmber,
+                expanded = cameraExpanded,
+                onToggle = { cameraExpanded = !cameraExpanded }
+            ) {
+                Text(
+                    text = "La instalación de cámaras está actualmente en pausa. Podés enviarnos igualmente una consulta a larejacam@gmail.com.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                OutlinedTextField(
+                    value = camName,
+                    onValueChange = { if (it.length <= 80) camName = it },
+                    label = { Text("Nombre completo") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = camPhone,
+                    onValueChange = { if (it.length <= 30) camPhone = it },
+                    label = { Text("Número de contacto") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = camLocality,
+                    onValueChange = { if (it.length <= 80) camLocality = it },
+                    label = { Text("Localidad / Barrio / Municipio") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    listOf("CASA" to "Casa", "COMERCIO" to "Comercio", "CUADRA" to "Cuadra").forEach { (key, label) ->
+                        FilterChip(
+                            selected = propertyType == key,
+                            onClick = { propertyType = key },
+                            label = { Text(label, maxLines = 1, softWrap = false) }
                         )
                     }
-                    Text(
-                        text = "Completá tus datos para enviarnos la consulta directa por mail a larejacam@gmail.com y recibir asesoramiento.",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    OutlinedTextField(
-                        value = camName,
-                        onValueChange = { if (it.length <= 80) camName = it },
-                        label = { Text("Nombre completo") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    OutlinedTextField(
-                        value = camPhone,
-                        onValueChange = { if (it.length <= 30) camPhone = it },
-                        label = { Text("Número de contacto") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    OutlinedTextField(
-                        value = camLocality,
-                        onValueChange = { if (it.length <= 80) camLocality = it },
-                        label = { Text("Localidad / Barrio / Municipio") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        listOf("CASA" to "Casa", "COMERCIO" to "Comercio", "CUADRA" to "Cuadra").forEach { (key, label) ->
-                            FilterChip(
-                                selected = propertyType == key,
-                                onClick = { propertyType = key },
-                                label = { Text(label, maxLines = 1, softWrap = false) }
-                            )
-                        }
-                    }
-                    OutlinedTextField(
-                        value = cameraNotes,
-                        onValueChange = { if (it.length <= 300) cameraNotes = it },
-                        label = { Text("Cantidad aprox. de cámaras o consulta") },
-                        placeholder = { Text("Ej. 4 cámaras exteriores, visión nocturna y acceso desde el celular...") },
-                        maxLines = 3,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    Button(
-                        onClick = {
-                            onSubmitCameraInquiry(camName, camPhone, camLocality, propertyType, cameraNotes)
-                            EmergencyActions.sendCameraEmailToLaRejaCam(
-                                context = context,
-                                fullName = camName,
-                                phone = camPhone,
-                                locality = camLocality,
-                                propertyType = propertyType,
-                                notes = cameraNotes
-                            )
-                            cameraNotes = ""
-                        },
-                        enabled = !isBusy && camName.trim().length >= 2 && camPhone.trim().length >= 6 && camLocality.trim().length >= 2,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(48.dp)
-                            .testTag("camera_inquiry_submit_button")
-                    ) {
-                        Icon(Icons.Filled.Email, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text("Enviar consulta a larejacam@gmail.com")
-                    }
-                    if (cameraInquiries.isNotEmpty()) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Filled.CheckCircle, contentDescription = null, tint = SafeEmerald, modifier = Modifier.size(16.dp))
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(
-                                text = "Tenés ${cameraInquiries.size} consulta(s) registrada(s).",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = SafeEmerald
-                            )
-                        }
+                }
+                OutlinedTextField(
+                    value = cameraNotes,
+                    onValueChange = { if (it.length <= 300) cameraNotes = it },
+                    label = { Text("Tu consulta") },
+                    placeholder = { Text("Escribí qué necesitás consultar...") },
+                    maxLines = 3,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Button(
+                    onClick = {
+                        onSubmitCameraInquiry(camName, camPhone, camLocality, propertyType, cameraNotes)
+                        EmergencyActions.sendCameraEmailToLaRejaCam(
+                            context = context,
+                            fullName = camName,
+                            phone = camPhone,
+                            locality = camLocality,
+                            propertyType = propertyType,
+                            notes = cameraNotes
+                        )
+                        cameraNotes = ""
+                    },
+                    enabled = !isBusy && camName.trim().length >= 2 && camPhone.trim().length >= 6 && camLocality.trim().length >= 2,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .testTag("camera_inquiry_submit_button")
+                ) {
+                    Icon(Icons.Filled.Email, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Enviar consulta a larejacam@gmail.com")
+                }
+                if (cameraInquiries.isNotEmpty()) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Filled.CheckCircle, contentDescription = null, tint = SafeEmerald, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = "Tenés ${cameraInquiries.size} consulta(s) registrada(s).",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = SafeEmerald
+                        )
                     }
                 }
             }
@@ -677,5 +641,112 @@ fun AccountNetworkScreen(
             onDismiss = { showEditProfileDialog = false },
             onSave = onUpdateProfile
         )
+    }
+}
+
+@Composable
+private fun CollapsibleAccountSection(
+    icon: ImageVector,
+    accent: Color,
+    title: String,
+    subtitle: String,
+    statusBadge: String,
+    statusBadgeColor: Color,
+    expanded: Boolean,
+    onToggle: () -> Unit,
+    content: @Composable () -> Unit
+) {
+    Card(
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        shape = RoundedCornerShape(18.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .border(
+                width = 1.dp,
+                color = if (expanded) accent.copy(alpha = 0.6f) else MaterialTheme.colorScheme.outline,
+                shape = RoundedCornerShape(18.dp)
+            )
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .defaultMinSize(minHeight = 62.dp)
+                    .clickable(onClick = onToggle)
+                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.weight(1f).padding(end = 8.dp)
+                ) {
+                    Surface(
+                        color = accent.copy(alpha = 0.16f),
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.size(36.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(imageVector = icon, contentDescription = null, tint = accent, modifier = Modifier.size(20.dp))
+                        }
+                    }
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = title,
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = subtitle,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Surface(
+                        color = statusBadgeColor.copy(alpha = 0.16f),
+                        shape = RoundedCornerShape(999.dp)
+                    ) {
+                        Text(
+                            text = statusBadge,
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                            color = statusBadgeColor,
+                            maxLines = 1,
+                            softWrap = false,
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                        )
+                    }
+                    Icon(
+                        imageVector = if (expanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
+                        contentDescription = if (expanded) "Contraer $title" else "Expandir $title",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+            AnimatedVisibility(
+                visible = expanded,
+                enter = expandVertically() + fadeIn(),
+                exit = shrinkVertically() + fadeOut()
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 16.dp, end = 16.dp, bottom = 16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.4f))
+                    Spacer(modifier = Modifier.height(2.dp))
+                    content()
+                }
+            }
+        }
     }
 }

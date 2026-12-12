@@ -1,5 +1,6 @@
 package com.example.ui.components
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
@@ -36,6 +37,7 @@ import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.MyLocation
 import androidx.compose.material.icons.filled.OpenInFull
 import androidx.compose.material.icons.filled.Remove
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -235,6 +237,7 @@ fun BarrioStreetMap(
     var hasUserPanned by remember { mutableStateOf(false) }
     var isPickingHome by remember { mutableStateOf(false) }
     var tileStyle by remember { mutableStateOf(StreetTileStyle.ESRI_STREETS) }
+    var showExtraControls by remember { mutableStateOf(false) }
 
     val currentMapPins by rememberUpdatedState(mapPins)
     val currentOnSelectPin by rememberUpdatedState(onSelectPin)
@@ -877,7 +880,7 @@ fun BarrioStreetMap(
             }
         }
 
-        // Controles de zoom, centrado, estilo, ajustar ubicación y pantalla completa
+        // Controles limpios: 3 botones principales en vista integrada y todos visibles en pantalla completa
         Column(
             modifier = Modifier
                 .align(Alignment.TopEnd)
@@ -886,13 +889,13 @@ fun BarrioStreetMap(
         ) {
             Surface(
                 color = NightCanvas.copy(alpha = 0.88f),
-                shape = RoundedCornerShape(10.dp)
+                shape = RoundedCornerShape(12.dp)
             ) {
-                Column {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     if (onToggleFullscreen != null) {
                         IconButton(
                             onClick = onToggleFullscreen,
-                            modifier = Modifier.size(40.dp)
+                            modifier = Modifier.size(44.dp)
                         ) {
                             Icon(
                                 imageVector = if (isFullscreen) Icons.Filled.CloseFullscreen else Icons.Filled.OpenInFull,
@@ -903,76 +906,92 @@ fun BarrioStreetMap(
                     }
                     IconButton(
                         onClick = {
-                            if (zoom < MAX_ZOOM) {
-                                zoom += 1
-                                gestureScale = 1f
-                            }
-                        },
-                        modifier = Modifier.size(40.dp)
-                    ) {
-                        Icon(Icons.Filled.Add, contentDescription = "Acercar mapa", tint = Color.White)
-                    }
-                    IconButton(
-                        onClick = {
-                            if (zoom > MIN_ZOOM) {
-                                zoom -= 1
-                                gestureScale = 1f
-                            }
-                        },
-                        modifier = Modifier.size(40.dp)
-                    ) {
-                        Icon(Icons.Filled.Remove, contentDescription = "Alejar mapa", tint = Color.White)
-                    }
-                    IconButton(
-                        onClick = {
                             hasUserPanned = false
                             viewLat = homeLat
                             viewLng = homeLng
                             zoom = if (isZonePickerMode) 16 else DEFAULT_ZOOM
                             gestureScale = 1f
                         },
-                        modifier = Modifier.size(40.dp)
+                        modifier = Modifier.size(44.dp)
                     ) {
                         Icon(Icons.Filled.CenterFocusStrong, contentDescription = "Centrar mapa", tint = CivicSky)
                     }
-                    if (showHomePickerButton && !isZonePickerMode) {
+                    if (!isFullscreen) {
                         IconButton(
-                            onClick = {
-                                onSelectPin(null)
-                                isPickingHome = !isPickingHome
-                                if (isPickingHome && zoom < 16) {
-                                    zoom = 16
-                                    gestureScale = 1f
-                                }
-                            },
-                            modifier = Modifier.size(40.dp)
+                            onClick = { showExtraControls = !showExtraControls },
+                            modifier = Modifier.size(44.dp)
                         ) {
                             Icon(
-                                Icons.Filled.EditLocationAlt,
-                                contentDescription = "Corregir ubicación de mi casa en el mapa",
-                                tint = if (isPickingHome) SafeEmerald else Color.White
+                                imageVector = if (showExtraControls) Icons.Filled.Close else Icons.Filled.Tune,
+                                contentDescription = if (showExtraControls) "Ocultar opciones del mapa" else "Más opciones del mapa",
+                                tint = if (showExtraControls) SafeEmerald else Color.White
                             )
                         }
                     }
-                    IconButton(
-                        onClick = {
-                            tileStyle = when (tileStyle) {
-                                StreetTileStyle.ESRI_STREETS -> StreetTileStyle.OSM_STREETS
-                                StreetTileStyle.OSM_STREETS -> StreetTileStyle.ESRI_SATELLITE
-                                StreetTileStyle.ESRI_SATELLITE -> StreetTileStyle.ESRI_STREETS
+                    AnimatedVisibility(visible = isFullscreen || showExtraControls) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            IconButton(
+                                onClick = {
+                                    if (zoom < MAX_ZOOM) {
+                                        zoom += 1
+                                        gestureScale = 1f
+                                    }
+                                },
+                                modifier = Modifier.size(44.dp)
+                            ) {
+                                Icon(Icons.Filled.Add, contentDescription = "Acercar mapa", tint = Color.White)
                             }
-                        },
-                        modifier = Modifier.size(40.dp)
-                    ) {
-                        Icon(
-                            Icons.Filled.Layers,
-                            contentDescription = "Cambiar tipo de mapa",
-                            tint = when (tileStyle) {
-                                StreetTileStyle.ESRI_STREETS -> SafeEmerald
-                                StreetTileStyle.OSM_STREETS -> CivicSky
-                                StreetTileStyle.ESRI_SATELLITE -> CautionAmber
+                            IconButton(
+                                onClick = {
+                                    if (zoom > MIN_ZOOM) {
+                                        zoom -= 1
+                                        gestureScale = 1f
+                                    }
+                                },
+                                modifier = Modifier.size(44.dp)
+                            ) {
+                                Icon(Icons.Filled.Remove, contentDescription = "Alejar mapa", tint = Color.White)
                             }
-                        )
+                            if (showHomePickerButton && !isZonePickerMode) {
+                                IconButton(
+                                    onClick = {
+                                        onSelectPin(null)
+                                        isPickingHome = !isPickingHome
+                                        if (isPickingHome && zoom < 16) {
+                                            zoom = 16
+                                            gestureScale = 1f
+                                        }
+                                    },
+                                    modifier = Modifier.size(44.dp)
+                                ) {
+                                    Icon(
+                                        Icons.Filled.EditLocationAlt,
+                                        contentDescription = "Corregir ubicación de mi casa en el mapa",
+                                        tint = if (isPickingHome) SafeEmerald else Color.White
+                                    )
+                                }
+                            }
+                            IconButton(
+                                onClick = {
+                                    tileStyle = when (tileStyle) {
+                                        StreetTileStyle.ESRI_STREETS -> StreetTileStyle.OSM_STREETS
+                                        StreetTileStyle.OSM_STREETS -> StreetTileStyle.ESRI_SATELLITE
+                                        StreetTileStyle.ESRI_SATELLITE -> StreetTileStyle.ESRI_STREETS
+                                    }
+                                },
+                                modifier = Modifier.size(44.dp)
+                            ) {
+                                Icon(
+                                    Icons.Filled.Layers,
+                                    contentDescription = "Cambiar tipo de mapa",
+                                    tint = when (tileStyle) {
+                                        StreetTileStyle.ESRI_STREETS -> SafeEmerald
+                                        StreetTileStyle.OSM_STREETS -> CivicSky
+                                        StreetTileStyle.ESRI_SATELLITE -> CautionAmber
+                                    }
+                                )
+                            }
+                        }
                     }
                 }
             }

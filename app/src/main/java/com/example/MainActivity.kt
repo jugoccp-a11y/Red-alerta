@@ -1331,54 +1331,36 @@ private fun RedActivaMainContent(
                                             }
                                         }
                                     }
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    Surface(
+                                        color = MaterialTheme.colorScheme.surfaceVariant,
+                                        shape = RoundedCornerShape(999.dp),
+                                        modifier = Modifier
+                                            .defaultMinSize(minHeight = 44.dp)
+                                            .border(
+                                                1.dp,
+                                                MaterialTheme.colorScheme.primary.copy(alpha = 0.45f),
+                                                RoundedCornerShape(999.dp)
+                                            )
+                                            .clickable { showAccountScreen = true }
+                                            .testTag("open_account_button")
                                     ) {
-                                        IconButton(
-                                            onClick = { showPrivacyPolicy = true },
-                                            modifier = Modifier
-                                                .size(44.dp)
-                                                .testTag("topbar_privacy_button")
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
+                                            verticalAlignment = Alignment.CenterVertically
                                         ) {
                                             Icon(
-                                                imageVector = Icons.Filled.Policy,
-                                                contentDescription = "Políticas de privacidad",
-                                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                modifier = Modifier.size(20.dp)
+                                                imageVector = Icons.Filled.AccountCircle,
+                                                contentDescription = "Abrir Mi Red y perfil",
+                                                tint = MaterialTheme.colorScheme.primary,
+                                                modifier = Modifier.size(18.dp)
                                             )
-                                        }
-                                        Surface(
-                                            color = MaterialTheme.colorScheme.surfaceVariant,
-                                            shape = RoundedCornerShape(999.dp),
-                                            modifier = Modifier
-                                                .defaultMinSize(minHeight = 40.dp)
-                                                .border(
-                                                    1.dp,
-                                                    MaterialTheme.colorScheme.primary.copy(alpha = 0.45f),
-                                                    RoundedCornerShape(999.dp)
-                                                )
-                                                .clickable { showAccountScreen = true }
-                                                .testTag("open_account_button")
-                                        ) {
-                                            Row(
-                                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                                                verticalAlignment = Alignment.CenterVertically
-                                            ) {
-                                                Icon(
-                                                    imageVector = Icons.Filled.AccountCircle,
-                                                    contentDescription = "Abrir Mi Red y perfil",
-                                                    tint = MaterialTheme.colorScheme.primary,
-                                                    modifier = Modifier.size(18.dp)
-                                                )
-                                                Spacer(modifier = Modifier.width(6.dp))
-                                                Text(
-                                                    text = stringResource(R.string.nav_account),
-                                                    style = MaterialTheme.typography.labelMedium,
-                                                    maxLines = 1,
-                                                    softWrap = false
-                                                )
-                                            }
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                            Text(
+                                                text = stringResource(R.string.nav_account),
+                                                style = MaterialTheme.typography.labelMedium,
+                                                maxLines = 1,
+                                                softWrap = false
+                                            )
                                         }
                                     }
                                 }

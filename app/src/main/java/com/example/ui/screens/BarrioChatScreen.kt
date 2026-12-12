@@ -163,7 +163,7 @@ fun BarrioChatScreen(
                             )
                             Spacer(modifier = Modifier.width(4.dp))
                             Text(
-                                text = "$municipalityNeighborsCount en alerta",
+                                text = "$municipalityNeighborsCount conectados",
                                 style = MaterialTheme.typography.labelSmall,
                                 maxLines = 1,
                                 softWrap = false
