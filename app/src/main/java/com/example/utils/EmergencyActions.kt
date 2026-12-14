@@ -193,6 +193,39 @@ object EmergencyActions {
         }
     }
 
+    fun openSponsorEmail(context: Context, municipality: String) {
+        val cleanMuni = municipality.ifBlank { "Mi partido" }
+        val subject = "Auspicio Comercio Vecino - RedActiva ($cleanMuni)"
+        val body = buildString {
+            append("Hola equipo de RedActiva,\n\n")
+            append("Me gustaría consultar para anunciar mi comercio/servicio en el espacio estratégico de $cleanMuni dentro de RedActiva.\n\n")
+            append("• Nombre del comercio: \n")
+            append("• Rubro: \n")
+            append("• Localidad / Barrio: $cleanMuni\n")
+            append("• WhatsApp de contacto: \n")
+        }
+        val mailtoUri = Uri.parse(
+            "mailto:larejacam@gmail.com" +
+                "?subject=${Uri.encode(subject)}" +
+                "&body=${Uri.encode(body)}"
+        )
+        val emailIntent = Intent(Intent.ACTION_SENDTO, mailtoUri).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        runCatching { context.startActivity(emailIntent) }.onFailure {
+            val fallback = Intent(Intent.ACTION_SEND).apply {
+                type = "message/rfc822"
+                putExtra(Intent.EXTRA_EMAIL, arrayOf("larejacam@gmail.com"))
+                putExtra(Intent.EXTRA_SUBJECT, subject)
+                putExtra(Intent.EXTRA_TEXT, body)
+            }
+            val chooser = Intent.createChooser(fallback, "Consultar auspicio local").apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            runCatching { context.startActivity(chooser) }
+        }
+    }
+
     fun shareWalkLiveLocation(context: Context, userName: String, session: WalkSession) {
         val whereText = buildString {
             append("$userName está volviendo a casa (${session.transportLabel}).")

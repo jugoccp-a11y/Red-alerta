@@ -219,7 +219,7 @@ fun PrivacyPolicyScreen(
                         icon = Icons.Filled.DeleteSweep,
                         accent = CivicSky,
                         title = "7. Caducidad automática y cero venta de datos",
-                        body = "Los reportes vecinales y alertas en el mapa caducan automáticamente a las 24 horas para reflejar solo la situación actual del barrio. Nunca vendemos, alquilamos ni cedemos tus datos personales a terceros con fines comerciales o publicitarios."
+                        body = "Los reportes vecinales y alertas en el mapa caducan automáticamente a las 24 horas para reflejar solo la situación actual del barrio. Nunca vendemos, alquilamos ni cedemos tus datos personales, ubicación GPS ni ficha médica a terceros. Si la app muestra un espacio patrocinado para sostener el servicio gratuito, aparece únicamente en la sección Municipio sin interrumpir emergencias ni Familia."
                     )
                 }
 

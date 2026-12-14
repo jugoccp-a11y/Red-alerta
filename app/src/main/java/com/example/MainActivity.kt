@@ -160,6 +160,7 @@ import com.example.utils.EmergencyAudioController
 import com.example.utils.FamilySafetyPrefs
 import com.example.utils.LocalAlertPlayer
 import com.example.utils.LocationAccuracyHelper
+import com.example.utils.MonetizationManager
 import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
@@ -188,6 +189,7 @@ class MainActivity : ComponentActivity() {
             statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
         )
+        MonetizationManager.initIfConfigured(this)
         handleLockScreenWake(intent)
         consumeIntentExtras(intent)
         setContent {

@@ -59,6 +59,7 @@ import com.example.data.MunicipalBulletinCategory
 import com.example.data.MunicipalBulletinItem
 import com.example.data.MunicipalWeatherInfo
 import com.example.data.UserProfile
+import com.example.ui.components.StrategicSponsorBanner
 import com.example.ui.theme.CautionAmber
 import com.example.ui.theme.CivicSky
 import com.example.ui.theme.PanicCrimson
@@ -143,6 +144,11 @@ fun MunicipioScreen(
                     )
                 }
             )
+        }
+
+        // Único espacio estratégico no intrusivo (lejos del pánico y de Familia/GPS)
+        item {
+            StrategicSponsorBanner(municipality = activeZone.municipality)
         }
 
         // Categorías de avisos oficiales
