@@ -1420,7 +1420,7 @@ private fun FamilyActionsBottomSheet(
                     }
                 }
 
-                Text("ZONAS EN EL MAPA", style = MaterialTheme.typography.labelSmall, color = CivicSky)
+                Text("LUGARES HABITUALES Y AVISOS", style = MaterialTheme.typography.labelSmall, color = CivicSky)
                 Surface(
                     color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
                     shape = RoundedCornerShape(14.dp)
@@ -1428,7 +1428,8 @@ private fun FamilyActionsBottomSheet(
                     FamilySheetActionRow(
                         icon = Icons.Filled.LocationOn,
                         tint = CautionAmber,
-                        label = if (zonesCount > 0) "Lugares de $relName en el mapa ($zonesCount)" else "Lugares de $relName en el mapa",
+                        label = if (zonesCount > 0) "Aviso por lugar ($zonesCount)" else "Aviso por lugar (Colegio, Trabajo, Casa)",
+                        subtitle = "Elegí tus lugares guardados o marcá una zona para $relName",
                         onClick = onOpenRelativeZones,
                         testTag = "menu_habitual_zones_$relUid"
                     )
@@ -1493,6 +1494,7 @@ private fun FamilySheetActionRow(
     icon: ImageVector,
     tint: Color,
     label: String,
+    subtitle: String? = null,
     labelColor: Color = MaterialTheme.colorScheme.onSurface,
     testTag: String? = null,
     onClick: () -> Unit
@@ -1508,11 +1510,20 @@ private fun FamilySheetActionRow(
         horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         Icon(imageVector = icon, contentDescription = null, tint = tint, modifier = Modifier.size(21.dp))
-        Text(
-            text = label,
-            style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium),
-            color = labelColor
-        )
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Medium),
+                color = labelColor
+            )
+            if (!subtitle.isNullOrBlank()) {
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
     }
 }
 

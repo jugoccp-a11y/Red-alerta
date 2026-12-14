@@ -71,6 +71,7 @@ import androidx.compose.ui.unit.dp
 import com.example.data.ActiveZoneInfo
 import com.example.data.FamilyLink
 import com.example.data.FamilyLiveLocation
+import com.example.data.HabitualSafeZone
 import com.example.data.RelativeHabitualZone
 import com.example.data.TrafficLightStatus
 import com.example.data.UserProfile
@@ -92,6 +93,7 @@ fun RelativeHabitualZonesScreen(
     link: FamilyLink,
     relativeLocation: FamilyLiveLocation?,
     zonesForLink: List<RelativeHabitualZone>,
+    ownHabitualZones: List<HabitualSafeZone> = emptyList(),
     liveGpsFix: GpsFixResult?,
     isBusy: Boolean,
     onSaveZone: (
@@ -104,6 +106,13 @@ fun RelativeHabitualZonesScreen(
         radiusMeters: Double,
         onSaved: () -> Unit
     ) -> Unit,
+    onSaveOwnHabitualZone: (
+        name: String,
+        addressLabel: String,
+        latitude: Double,
+        longitude: Double,
+        radiusMeters: Double
+    ) -> Unit = { _, _, _, _, _ -> },
     onToggleZone: (zoneId: String, enabled: Boolean) -> Unit,
     onDeleteZone: (zoneId: String) -> Unit,
     onDismiss: () -> Unit
@@ -121,6 +130,8 @@ fun RelativeHabitualZonesScreen(
         ?: liveGpsFix?.longitude
         ?: activeZone.centerLng
 
+    var monitorRelative by remember { mutableStateOf(true) }
+    var selectedSavedZone by remember { mutableStateOf<HabitualSafeZone?>(null) }
     var nameInput by remember { mutableStateOf("Colegio") }
     var addressInput by remember {
         mutableStateOf(
@@ -198,14 +209,113 @@ fun RelativeHabitualZonesScreen(
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         Text(
-                            text = "Marcar zona habitual de $relName en el mapa",
+                            text = "Configurar aviso por lugar en 1 toque",
                             style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
                         )
                         Text(
-                            text = "Cuando $relName salga del círculo verde marcado acá, vas a recibir una notificación con sonido al instante.",
+                            text = if (monitorRelative) {
+                                "Recibís notificación con sonido apenas $relName llegue o salga de este lugar."
+                            } else {
+                                "Tu familia recibe aviso con sonido cuando VOS llegás o salís de este lugar."
+                            },
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
+
+                        Text("¿A quién cuidamos en este lugar?", style = MaterialTheme.typography.labelLarge)
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            FilterChip(
+                                selected = monitorRelative,
+                                onClick = { monitorRelative = true },
+                                label = { Text("Cuidar a $relName") },
+                                modifier = Modifier.testTag("zone_target_relative_chip")
+                            )
+                            FilterChip(
+                                selected = !monitorRelative,
+                                onClick = { monitorRelative = false },
+                                label = { Text("Avisar cuando YO voy") },
+                                modifier = Modifier.testTag("zone_target_self_chip")
+                            )
+                        }
+
+                        if (ownHabitualZones.isNotEmpty() && monitorRelative) {
+                            Text(
+                                text = "Elegir de tus lugares ya guardados:",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = CivicSky
+                            )
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                ownHabitualZones.forEach { saved ->
+                                    FilterChip(
+                                        selected = selectedSavedZone?.id == saved.id,
+                                        onClick = {
+                                            selectedSavedZone = saved
+                                            nameInput = saved.name
+                                            addressInput = saved.addressLabel.ifBlank { saved.name }
+                                            anchorLat = saved.latitude
+                                            anchorLng = saved.longitude
+                                            pickedLat = saved.latitude
+                                            pickedLng = saved.longitude
+                                            radiusMeters = saved.radiusMeters
+                                            centerTrigger += 1
+                                        },
+                                        label = {
+                                            val rText = if (saved.radiusMeters >= 1000.0) "1 km" else "${saved.radiusMeters.toInt()} m"
+                                            Text("${saved.name} ($rText)")
+                                        },
+                                        modifier = Modifier.testTag("pick_saved_zone_${saved.id}")
+                                    )
+                                }
+                            }
+                            selectedSavedZone?.let { pickedSaved ->
+                                val alreadyActive = zonesMonitoringRelative.any {
+                                    it.name.equals(pickedSaved.name, ignoreCase = true) && it.enabled
+                                }
+                                Button(
+                                    enabled = !isBusy && !alreadyActive,
+                                    onClick = {
+                                        onSaveZone(
+                                            relUid,
+                                            relName,
+                                            pickedSaved.name,
+                                            pickedSaved.addressLabel.ifBlank { "${activeZone.barrioName}, ${activeZone.municipality}" },
+                                            pickedSaved.latitude,
+                                            pickedSaved.longitude,
+                                            pickedSaved.radiusMeters
+                                        ) {
+                                            selectedSavedZone = null
+                                        }
+                                    },
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = CivicSky,
+                                        contentColor = NightCanvas
+                                    ),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .defaultMinSize(minHeight = 46.dp)
+                                        .testTag("quick_activate_saved_zone_button")
+                                ) {
+                                    Icon(Icons.Filled.Check, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(
+                                        text = if (alreadyActive) {
+                                            "'${pickedSaved.name}' ya está activo para $relName"
+                                        } else {
+                                            "Activar '${pickedSaved.name}' para $relName al instante"
+                                        },
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                            }
+                        }
 
                         FlowRow(
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -214,7 +324,10 @@ fun RelativeHabitualZonesScreen(
                             listOf("Colegio", "Casa", "Trabajo", "Club", "Facultad").forEach { preset ->
                                 FilterChip(
                                     selected = nameInput.equals(preset, ignoreCase = true),
-                                    onClick = { nameInput = preset },
+                                    onClick = {
+                                        selectedSavedZone = null
+                                        nameInput = preset
+                                    },
                                     label = { Text(preset) }
                                 )
                             }
@@ -245,6 +358,7 @@ fun RelativeHabitualZonesScreen(
                                                     val geo = LocationAccuracyHelper.geocodeArgentinaPlace(context, addressInput)
                                                     isSearching = false
                                                     if (geo != null) {
+                                                        selectedSavedZone = null
                                                         anchorLat = geo.latitude
                                                         anchorLng = geo.longitude
                                                         pickedLat = geo.latitude
@@ -266,6 +380,7 @@ fun RelativeHabitualZonesScreen(
                                                     val fix = LocationAccuracyHelper.fetchBestGpsFix(context) ?: liveGpsFix
                                                     isSearching = false
                                                     if (fix != null) {
+                                                        selectedSavedZone = null
                                                         anchorLat = fix.latitude
                                                         anchorLng = fix.longitude
                                                         pickedLat = fix.latitude
@@ -285,7 +400,7 @@ fun RelativeHabitualZonesScreen(
                             modifier = Modifier.fillMaxWidth()
                         )
 
-                        Text("Radio de aviso al salir:", style = MaterialTheme.typography.labelLarge)
+                        Text("Radio de aviso (llegada y salida):", style = MaterialTheme.typography.labelLarge)
                         FlowRow(
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                             verticalArrangement = Arrangement.spacedBy(6.dp)
@@ -302,7 +417,7 @@ fun RelativeHabitualZonesScreen(
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(275.dp)
+                                .height(260.dp)
                                 .clip(RoundedCornerShape(14.dp))
                                 .border(1.dp, SafeEmerald.copy(alpha = 0.65f), RoundedCornerShape(14.dp))
                         ) {
@@ -340,6 +455,7 @@ fun RelativeHabitualZonesScreen(
                                             val fix = LocationAccuracyHelper.fetchBestGpsFix(context) ?: liveGpsFix
                                             isSearching = false
                                             if (fix != null) {
+                                                selectedSavedZone = null
                                                 anchorLat = fix.latitude
                                                 anchorLng = fix.longitude
                                                 pickedLat = fix.latitude
@@ -362,15 +478,30 @@ fun RelativeHabitualZonesScreen(
                             Button(
                                 enabled = !isBusy && !isSearching && nameInput.trim().length >= 2,
                                 onClick = {
-                                    onSaveZone(
-                                        relUid,
-                                        relName,
-                                        nameInput.trim(),
-                                        addressInput.trim().ifBlank { "${activeZone.barrioName}, ${activeZone.municipality}" },
-                                        pickedLat,
-                                        pickedLng,
-                                        radiusMeters
-                                    ) {}
+                                    val cleanName = nameInput.trim()
+                                    val cleanAddr = addressInput.trim().ifBlank { "${activeZone.barrioName}, ${activeZone.municipality}" }
+                                    if (monitorRelative) {
+                                        onSaveZone(
+                                            relUid,
+                                            relName,
+                                            cleanName,
+                                            cleanAddr,
+                                            pickedLat,
+                                            pickedLng,
+                                            radiusMeters
+                                        ) {
+                                            selectedSavedZone = null
+                                        }
+                                    } else {
+                                        onSaveOwnHabitualZone(
+                                            cleanName,
+                                            cleanAddr,
+                                            pickedLat,
+                                            pickedLng,
+                                            radiusMeters
+                                        )
+                                        selectedSavedZone = null
+                                    }
                                 },
                                 colors = ButtonDefaults.buttonColors(
                                     containerColor = SafeEmerald,
@@ -383,7 +514,11 @@ fun RelativeHabitualZonesScreen(
                             ) {
                                 Icon(Icons.Filled.Check, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(modifier = Modifier.width(6.dp))
-                                Text("Guardar zona", maxLines = 1, softWrap = false)
+                                Text(
+                                    text = if (monitorRelative) "Guardar zona" else "Guardar mi lugar",
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
                             }
                         }
                     }

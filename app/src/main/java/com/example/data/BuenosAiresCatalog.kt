@@ -225,9 +225,61 @@ object BuenosAiresCatalog {
         )
     )
 
+    private val knownArgentinaMunicipalities = mapOf(
+        "caba" to "CABA",
+        "capital federal" to "CABA",
+        "ciudad autonoma de buenos aires" to "CABA",
+        "cordoba" to "Córdoba",
+        "san miguel de tucuman" to "San Miguel de Tucumán",
+        "tucuman" to "San Miguel de Tucumán",
+        "mar del plata" to "General Pueyrredón",
+        "general pueyrredon" to "General Pueyrredón",
+        "rosario" to "Rosario",
+        "la plata" to "La Plata",
+        "lanus" to "Lanús",
+        "avellaneda" to "Avellaneda",
+        "lomas de zamora" to "Lomas de Zamora",
+        "quilmes" to "Quilmes",
+        "san isidro" to "San Isidro",
+        "vicente lopez" to "Vicente López",
+        "general san martin" to "General San Martín",
+        "san martin" to "General San Martín",
+        "tres de febrero" to "Tres de Febrero",
+        "hurlingham" to "Hurlingham",
+        "jose c paz" to "José C. Paz",
+        "jose c. paz" to "José C. Paz",
+        "malvinas argentinas" to "Malvinas Argentinas",
+        "escobar" to "Escobar",
+        "belen de escobar" to "Escobar",
+        "campana" to "Campana",
+        "zarate" to "Zárate",
+        "ezeiza" to "Ezeiza",
+        "esteban echeverria" to "Esteban Echeverría",
+        "almirante brown" to "Almirante Brown",
+        "florencio varela" to "Florencio Varela",
+        "berazategui" to "Berazategui",
+        "neuquen" to "Neuquén",
+        "parana" to "Paraná",
+        "rio cuarto" to "Río Cuarto",
+        "bahia blanca" to "Bahía Blanca",
+        "mendoza" to "Mendoza",
+        "salta" to "Salta",
+        "santa fe" to "Santa Fe",
+        "resistencia" to "Resistencia",
+        "corrientes" to "Corrientes",
+        "posadas" to "Posadas",
+        "san juan" to "San Juan",
+        "san luis" to "San Luis",
+        "san salvador de jujuy" to "San Salvador de Jujuy",
+        "jujuy" to "San Salvador de Jujuy",
+        "san carlos de bariloche" to "San Carlos de Bariloche",
+        "bariloche" to "San Carlos de Bariloche"
+    )
+
     fun findMunicipality(name: String): MunicipalityData? {
         val norm = normalizeText(name)
-        if (norm.contains("ciudad autonoma") || norm == "caba" || norm.contains("capital federal")) {
+        if (norm.isBlank()) return null
+        if (norm.contains("ciudad autonoma") || norm == "caba" || norm.contains("capital federal") || norm.matches(Regex("^comuna\\s+\\d+.*"))) {
             return municipalities.firstOrNull { it.name == "CABA" }
         }
         return municipalities.firstOrNull {
@@ -236,30 +288,70 @@ object BuenosAiresCatalog {
         }
     }
 
+    fun findBarrioByName(name: String): BarrioOption? {
+        val norm = normalizeText(name)
+        if (norm.length < 3) return null
+        val allBarrios = municipalities.flatMap { it.barrios }
+        return allBarrios.firstOrNull { normalizeText(it.name) == norm }
+            ?: allBarrios.firstOrNull {
+                val bNorm = normalizeText(it.name)
+                bNorm.contains(norm) || norm.contains(bNorm)
+            }
+    }
+
     fun directoryForMunicipality(municipalityName: String): List<EmergencyContactItem> {
         val local = findMunicipality(municipalityName)?.localDirectory.orEmpty()
         return nationalEmergencies + local
     }
 
     fun municipalityChatId(municipalityName: String): String {
-        val clean = sanitizeBarrioId(municipalityName, "chat")
+        val clean = sanitizeBarrioId(canonicalMunicipalityLabel(municipalityName), "chat")
         return clean.take(64)
     }
 
-    fun cleanMunicipalityLabel(raw: String?): String {
+    fun canonicalMunicipalityLabel(raw: String?): String {
         val trimmed = raw?.trim().orEmpty()
         if (trimmed.isBlank()) return ""
-        val norm = normalizeText(trimmed)
-        if (norm.contains("ciudad autonoma") || norm == "caba" || norm.contains("capital federal")) {
-            return "CABA"
-        }
-        return trimmed
+        val stripped = trimmed
             .replace("^Partido de\\s+".toRegex(RegexOption.IGNORE_CASE), "")
             .replace("^Departamento de\\s+".toRegex(RegexOption.IGNORE_CASE), "")
             .replace("^Departamento\\s+".toRegex(RegexOption.IGNORE_CASE), "")
+            .replace("^Municipio de\\s+".toRegex(RegexOption.IGNORE_CASE), "")
+            .replace("^Municipalidad de\\s+".toRegex(RegexOption.IGNORE_CASE), "")
+            .replace("^Ciudad de\\s+".toRegex(RegexOption.IGNORE_CASE), "")
             .trim()
+        if (stripped.isBlank()) return ""
+
+        val norm = normalizeText(stripped)
+        if (norm.contains("ciudad autonoma") ||
+            norm.contains("autonomous city of buenos aires") ||
+            norm == "caba" ||
+            norm.contains("capital federal") ||
+            norm.matches(Regex("^comuna\\s+\\d+.*"))
+        ) {
+            return "CABA"
+        }
+
+        findMunicipality(stripped)?.let { return it.name }
+        knownArgentinaMunicipalities[norm]?.let { return it }
+
+        val particles = setOf("de", "del", "la", "las", "los", "y", "en")
+        return stripped
+            .split(Regex("\\s+"))
+            .filter { it.isNotBlank() }
+            .mapIndexed { idx, word ->
+                val lowerWord = word.lowercase()
+                if (idx > 0 && lowerWord in particles) {
+                    lowerWord
+                } else {
+                    lowerWord.replaceFirstChar { ch -> ch.titlecase() }
+                }
+            }
+            .joinToString(" ")
             .take(60)
     }
+
+    fun cleanMunicipalityLabel(raw: String?): String = canonicalMunicipalityLabel(raw)
 
     fun sanitizeBarrioId(municipality: String, barrioName: String): String {
         val raw = "${municipality}_${barrioName}".lowercase()
@@ -280,11 +372,21 @@ object BuenosAiresCatalog {
         gpsLocalityHint: String?,
         followCurrentGps: Boolean
     ): ActiveZoneInfo {
+        val rawHomeMuni = canonicalMunicipalityLabel(profile.municipality).ifBlank { profile.municipality }
+        val homeMuni = if (findMunicipality(rawHomeMuni) != null) {
+            rawHomeMuni
+        } else {
+            findBarrioByName(rawHomeMuni)?.municipality ?: rawHomeMuni
+        }
+
         if (!followCurrentGps || gpsLat == null || gpsLng == null) {
+            val resolvedHomeBarrioId = profile.barrioId.ifBlank {
+                sanitizeBarrioId(homeMuni, profile.barrioName)
+            }
             return ActiveZoneInfo(
-                municipality = profile.municipality,
-                muniChatId = municipalityChatId(profile.municipality),
-                barrioId = profile.barrioId,
+                municipality = homeMuni,
+                muniChatId = municipalityChatId(homeMuni),
+                barrioId = resolvedHomeBarrioId,
                 barrioName = profile.barrioName,
                 centerLat = profile.latitude,
                 centerLng = profile.longitude,
@@ -297,10 +399,13 @@ object BuenosAiresCatalog {
         val away = distanceFromHome > 1_200.0
 
         if (!away) {
+            val resolvedHomeBarrioId = profile.barrioId.ifBlank {
+                sanitizeBarrioId(homeMuni, profile.barrioName)
+            }
             return ActiveZoneInfo(
-                municipality = profile.municipality,
-                muniChatId = municipalityChatId(profile.municipality),
-                barrioId = profile.barrioId,
+                municipality = homeMuni,
+                muniChatId = municipalityChatId(homeMuni),
+                barrioId = resolvedHomeBarrioId,
                 barrioName = profile.barrioName,
                 centerLat = gpsLat,
                 centerLng = gpsLng,
@@ -309,21 +414,26 @@ object BuenosAiresCatalog {
             )
         }
 
-        // Si está lejos de casa, detectamos el municipio y barrio en cualquier parte de Argentina
-        val cleanedMuniHint = cleanMunicipalityLabel(gpsMunicipalityHint)
+        // Si está lejos de casa, detectamos el municipio y barrio de forma uniforme en cualquier parte de Argentina
+        val cleanedMuniHint = canonicalMunicipalityLabel(gpsMunicipalityHint)
+        val cleanLocalityHint = canonicalMunicipalityLabel(gpsLocalityHint).take(50)
         val matchedMuniByHint = cleanedMuniHint.takeIf { it.isNotBlank() }?.let { findMunicipality(it) }
+        val matchedMuniByBarrioHint = findBarrioByName(cleanedMuniHint)?.municipality
+            ?: findBarrioByName(cleanLocalityHint)?.municipality
+
         val allBarrios = municipalities.flatMap { it.barrios }
         val closestBarrio = allBarrios.minByOrNull { GeoUtils.distanceMeters(gpsLat, gpsLng, it.lat, it.lng) }
         val closestDist = closestBarrio?.let { GeoUtils.distanceMeters(gpsLat, gpsLng, it.lat, it.lng) } ?: Double.MAX_VALUE
 
         val resolvedMunicipality = when {
             matchedMuniByHint != null -> matchedMuniByHint.name
+            matchedMuniByBarrioHint != null -> matchedMuniByBarrioHint
+            closestDist < 6_000.0 && closestBarrio != null -> closestBarrio.municipality
             cleanedMuniHint.isNotBlank() -> cleanedMuniHint
             closestDist < 12_000.0 && closestBarrio != null -> closestBarrio.municipality
-            else -> profile.municipality
+            else -> homeMuni
         }
 
-        val cleanLocalityHint = cleanMunicipalityLabel(gpsLocalityHint).take(50)
         val hintNorm = normalizeText(cleanLocalityHint)
         val muniNorm = normalizeText(resolvedMunicipality)
         val hintIsJustMunicipality = hintNorm.isBlank() || hintNorm == muniNorm
@@ -332,8 +442,12 @@ object BuenosAiresCatalog {
             closestBarrio != null &&
             closestBarrio.municipality.equals(resolvedMunicipality, ignoreCase = true) &&
             (
-                closestDist < 2_500.0 ||
-                    (closestDist < 5_000.0 && (hintIsJustMunicipality || normalizeText(closestBarrio.name).contains(hintNorm)))
+                closestDist < 3_500.0 ||
+                    (closestDist < 6_000.0 && (
+                        hintIsJustMunicipality ||
+                            normalizeText(closestBarrio.name).contains(hintNorm) ||
+                            hintNorm.contains(normalizeText(closestBarrio.name))
+                        ))
                 )
         ) {
             closestBarrio

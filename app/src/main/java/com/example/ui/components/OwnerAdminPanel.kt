@@ -16,9 +16,12 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AdminPanelSettings
+import androidx.compose.material.icons.filled.Call
+import androidx.compose.material.icons.filled.Chat
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Storefront
@@ -48,6 +51,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.ActivationCodeEntry
 import com.example.data.AppMonetizationConfig
+import com.example.data.CameraInquiry
 import com.example.data.DEFAULT_MP_ALIAS
 import com.example.data.DEFAULT_PLUS_ARS
 import com.example.data.DEFAULT_SPONSOR_ARS
@@ -71,6 +75,7 @@ fun OwnerAdminPanelContent(
     adminUsers: List<UserProfile>,
     adminActivationCodes: List<ActivationCodeEntry>,
     adminAllSponsors: List<NeighborhoodSponsor>,
+    adminCameraInquiries: List<CameraInquiry> = emptyList(),
     isBusy: Boolean,
     onApprovePlusRequest: (PlusRequest) -> Unit,
     onRejectPlusRequest: (String) -> Unit,
@@ -79,6 +84,8 @@ fun OwnerAdminPanelContent(
     onUpdateSponsorStatus: (sponsorId: String, active: Boolean, status: String) -> Unit,
     onCreateSponsorAdmin: (businessName: String, category: String, desc: String, phone: String, muni: String, onCreated: () -> Unit) -> Unit,
     onSaveMonetizationConfig: (startIoAppId: String, mpAlias: String, verifyUrl: String, sponsorArs: Long, plusArs: Long) -> Unit,
+    onUpdateCameraInquiryStatus: (inquiryId: String, status: String) -> Unit = { _, _ -> },
+    onDeleteCameraInquiry: (inquiryId: String) -> Unit = {},
     onNotifyMessage: (String) -> Unit
 ) {
     val context = LocalContext.current
@@ -86,6 +93,7 @@ fun OwnerAdminPanelContent(
 
     val pendingPlusCount = adminPlusRequests.count { it.status == "PENDING" }
     val pendingSponsorCount = adminAllSponsors.count { it.status == "PENDING" }
+    val pendingInquiriesCount = adminCameraInquiries.count { it.status == "PENDING" }
 
     Column(
         modifier = Modifier
@@ -97,7 +105,7 @@ fun OwnerAdminPanelContent(
             Icon(Icons.Filled.AdminPanelSettings, contentDescription = null, tint = CautionAmber, modifier = Modifier.size(18.dp))
             Spacer(modifier = Modifier.width(6.dp))
             Text(
-                text = "Control exclusivo del dueño · jugoccp@gmail.com",
+                text = "Control exclusivo del dueño · larejacam@gmail.com",
                 style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
                 color = CautionAmber
             )
@@ -131,6 +139,12 @@ fun OwnerAdminPanelContent(
                 selected = selectedSection == 4,
                 onClick = { selectedSection = 4 },
                 label = { Text("Start.io y MP") }
+            )
+            FilterChip(
+                selected = selectedSection == 5,
+                onClick = { selectedSection = 5 },
+                label = { Text("Consultas ($pendingInquiriesCount)") },
+                modifier = Modifier.testTag("admin_tab_camera_inquiries")
             )
         }
 
@@ -169,6 +183,13 @@ fun OwnerAdminPanelContent(
                 config = monetizationConfig,
                 isBusy = isBusy,
                 onSave = onSaveMonetizationConfig
+            )
+
+            5 -> AdminCameraInquiriesSection(
+                inquiries = adminCameraInquiries,
+                isBusy = isBusy,
+                onUpdateStatus = onUpdateCameraInquiryStatus,
+                onDelete = onDeleteCameraInquiry
             )
         }
     }
@@ -635,6 +656,130 @@ private fun AdminConfigSection(
             Icon(Icons.Filled.Settings, contentDescription = null, modifier = Modifier.size(18.dp))
             Spacer(modifier = Modifier.width(8.dp))
             Text("Guardar configuración global", fontWeight = FontWeight.Bold)
+        }
+    }
+}
+
+@Composable
+private fun AdminCameraInquiriesSection(
+    inquiries: List<CameraInquiry>,
+    isBusy: Boolean,
+    onUpdateStatus: (inquiryId: String, status: String) -> Unit,
+    onDelete: (inquiryId: String) -> Unit
+) {
+    val context = LocalContext.current
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(
+            text = "Consultas recibidas sobre La Reja Cam (proyecto en pausa). Solo visibles para vos.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        if (inquiries.isEmpty()) {
+            Text(
+                text = "Todavía no hay consultas registradas.",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        } else {
+            inquiries.take(40).forEach { inquiry ->
+                val isAnswered = inquiry.status == "ANSWERED"
+                val badgeColor = if (isAnswered) SafeEmerald else CautionAmber
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .border(1.dp, badgeColor.copy(alpha = 0.4f), RoundedCornerShape(12.dp))
+                ) {
+                    Column(
+                        modifier = Modifier.padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = inquiry.fullName.ifBlank { "Vecino" },
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                modifier = Modifier.weight(1f)
+                            )
+                            Text(
+                                text = if (isAnswered) "RESPONDIDA" else "PENDIENTE",
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                color = badgeColor
+                            )
+                        }
+                        Text(
+                            text = "${inquiry.propertyType} · ${inquiry.barrioName} (${inquiry.municipality})",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = CivicSky
+                        )
+                        if (inquiry.notes.isNotBlank()) {
+                            Text(
+                                text = inquiry.notes,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            OutlinedButton(
+                                onClick = { EmergencyActions.dialPhoneNumber(context, inquiry.phone) },
+                                modifier = Modifier.weight(1f).height(42.dp)
+                            ) {
+                                Icon(Icons.Filled.Call, contentDescription = null, modifier = Modifier.size(15.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("Llamar", maxLines = 1, softWrap = false)
+                            }
+                            Button(
+                                onClick = {
+                                    EmergencyActions.openWhatsAppChat(
+                                        context,
+                                        inquiry.phone,
+                                        "Hola ${inquiry.fullName}, te respondemos por tu consulta de La Reja Cam en RedActiva."
+                                    )
+                                },
+                                colors = ButtonDefaults.buttonColors(containerColor = CivicSky, contentColor = NightCanvas),
+                                modifier = Modifier.weight(1f).height(42.dp)
+                            ) {
+                                Icon(Icons.Filled.Chat, contentDescription = null, modifier = Modifier.size(15.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("WhatsApp", maxLines = 1, softWrap = false)
+                            }
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            OutlinedButton(
+                                onClick = {
+                                    val nextStatus = if (isAnswered) "PENDING" else "ANSWERED"
+                                    onUpdateStatus(inquiry.id, nextStatus)
+                                },
+                                enabled = !isBusy && inquiry.id.isNotBlank(),
+                                modifier = Modifier.weight(1f).height(42.dp)
+                            ) {
+                                Icon(Icons.Filled.Check, contentDescription = null, modifier = Modifier.size(15.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text(if (isAnswered) "Reabrir" else "Respondida", maxLines = 1, softWrap = false)
+                            }
+                            OutlinedButton(
+                                onClick = { onDelete(inquiry.id) },
+                                enabled = !isBusy && inquiry.id.isNotBlank(),
+                                modifier = Modifier.weight(0.75f).height(42.dp)
+                            ) {
+                                Icon(Icons.Filled.Delete, contentDescription = "Borrar consulta", tint = PanicCrimson, modifier = Modifier.size(15.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("Borrar", color = PanicCrimson, maxLines = 1, softWrap = false)
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 }

@@ -34,9 +34,11 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -49,6 +51,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.data.NeighborhoodSponsor
 import com.example.ui.theme.CivicSky
 import com.example.ui.theme.NightCanvas
@@ -57,6 +62,7 @@ import com.example.utils.EmergencyActions
 import com.example.utils.MonetizationManager
 import com.startapp.sdk.ads.banner.Banner
 import com.startapp.sdk.ads.banner.BannerListener
+import kotlinx.coroutines.delay
 
 private tailrec fun Context.findActivity(): Activity? = when (this) {
     is Activity -> this
@@ -65,27 +71,66 @@ private tailrec fun Context.findActivity(): Activity? = when (this) {
 }
 
 /**
- * Banner inferior compacto de Start.io (50dp de alto, sin pop-ups ni pantalla completa).
- * Mantiene el contenedor montado aunque una carga transitoria falle para que el SDK reintente automáticamente.
+ * Banner inferior compacto de Start.io (54dp de alto para evitar recorte por redondeo de densidad en Android 7-16).
+ * Inicializa el SDK sincrónicamente antes de crear el Banner, fuerza loadAd(320, 50) tras el layout
+ * y reintenta automáticamente ante fallos transitorios o al volver a primer plano.
  */
 @Composable
 fun StartIoCompactBottomBanner(
     appId: String,
+    adTag: String = "bottom_bar",
     modifier: Modifier = Modifier
 ) {
-    val cleanAppId = appId.trim()
+    val cleanAppId = MonetizationManager.sanitizeAppId(appId)
     if (cleanAppId.isEmpty()) return
 
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     val density = LocalDensity.current
-    val bannerHeightPx = remember(density) { with(density) { 50.dp.roundToPx() } }
-    var adLoaded by remember(cleanAppId) { mutableStateOf(false) }
+    val bannerHeightPx = remember(density) { with(density) { 54.dp.roundToPx() } }
+    var adLoaded by remember(cleanAppId, adTag) { mutableStateOf(false) }
+    var retryCount by remember(cleanAppId, adTag) { mutableIntStateOf(0) }
+    var bannerRef by remember(cleanAppId, adTag) { mutableStateOf<Banner?>(null) }
 
-    LaunchedEffect(cleanAppId) {
-        MonetizationManager.initWithAppId(context, cleanAppId)
+    LaunchedEffect(cleanAppId, adLoaded, retryCount) {
+        if (!adLoaded && retryCount in 1..4) {
+            val backoffMs = when (retryCount) {
+                1 -> 4_000L
+                2 -> 10_000L
+                else -> 20_000L
+            }
+            delay(backoffMs)
+            val b = bannerRef
+            if (b != null && !adLoaded) {
+                MonetizationManager.initWithAppId(context, cleanAppId)
+                runCatching {
+                    b.showBanner()
+                    b.loadAd(320, 50, adTag)
+                }
+            }
+        }
     }
 
-    key(cleanAppId) {
+    DisposableEffect(lifecycleOwner, bannerRef, cleanAppId, adTag) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                val b = bannerRef
+                if (b != null && !adLoaded) {
+                    MonetizationManager.initWithAppId(context, cleanAppId)
+                    runCatching {
+                        b.showBanner()
+                        b.loadAd(320, 50, adTag)
+                    }
+                }
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+        }
+    }
+
+    key(cleanAppId, adTag) {
         Surface(
             color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
             modifier = modifier
@@ -95,7 +140,7 @@ fun StartIoCompactBottomBanner(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(50.dp),
+                    .height(54.dp),
                 contentAlignment = Alignment.Center
             ) {
                 if (!adLoaded) {
@@ -110,9 +155,10 @@ fun StartIoCompactBottomBanner(
                 AndroidView(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(50.dp),
+                        .height(54.dp),
                     factory = { ctx ->
                         val hostContext = ctx.findActivity() ?: ctx
+                        MonetizationManager.initWithAppId(hostContext, cleanAppId)
                         val container = FrameLayout(ctx).apply {
                             layoutParams = ViewGroup.LayoutParams(
                                 ViewGroup.LayoutParams.MATCH_PARENT,
@@ -128,19 +174,31 @@ fun StartIoCompactBottomBanner(
 
                                 override fun onFailedToReceiveAd(view: View?) {
                                     adLoaded = false
+                                    if (retryCount < 4) {
+                                        retryCount += 1
+                                    }
                                 }
 
                                 override fun onImpression(view: View) = Unit
 
                                 override fun onClick(view: View) = Unit
                             }
-                        )
+                        ).apply {
+                            setAdTag(adTag)
+                        }
+                        bannerRef = banner
                         val bannerLp = FrameLayout.LayoutParams(
                             FrameLayout.LayoutParams.MATCH_PARENT,
                             bannerHeightPx,
                             Gravity.CENTER
                         )
                         container.addView(banner, bannerLp)
+                        container.post {
+                            runCatching {
+                                banner.showBanner()
+                                banner.loadAd(320, 50, adTag)
+                            }
+                        }
                         container
                     }
                 )
@@ -150,9 +208,9 @@ fun StartIoCompactBottomBanner(
 }
 
 /**
- * Convivencia simultánea en Municipio:
- * 1) Anuncio de internet Start.io (si hay App ID configurado vía Secrets o Admin Panel).
- * 2) Comercios Amigos globales (visibles en todos los municipios sin segmentación) + botón Mercado Pago.
+ * Espacio comercial de Municipio:
+ * 1) Banner patrocinado (Start.io).
+ * 2) Comercios Amigos de la red + formulario de alta por Mercado Pago.
  */
 @Composable
 fun StrategicSponsorBanner(
@@ -198,7 +256,10 @@ fun StrategicSponsorBanner(
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
-                    StartIoCompactBottomBanner(appId = startIoAppId)
+                    StartIoCompactBottomBanner(
+                        appId = startIoAppId,
+                        adTag = "municipio_banner"
+                    )
                 }
             }
         }
@@ -237,7 +298,7 @@ fun StrategicSponsorBanner(
                                 style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold)
                             )
                             Text(
-                                text = "Visibles en toda la red sin límite de zona. Conviven con los anuncios.",
+                                text = "Promocioná tu negocio en toda la red de RedActiva.",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )

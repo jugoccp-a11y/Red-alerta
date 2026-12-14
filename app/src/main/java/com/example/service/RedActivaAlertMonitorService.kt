@@ -166,7 +166,7 @@ class RedActivaAlertMonitorService : Service() {
         if (municipality.length >= 2 && barrioId.length >= 2) {
             presenceJob = serviceScope.launch {
                 var activeBarrioId = barrioId
-                var activeMuni = municipality
+                var activeMuni = BuenosAiresCatalog.canonicalMunicipalityLabel(municipality).ifBlank { municipality }
                 var activeBarrioName = AlertMonitorPrefs.getTarget(this@RedActivaAlertMonitorService).barrioName
                 var activeLat = centerLat
                 var activeLng = centerLng
@@ -203,7 +203,8 @@ class RedActivaAlertMonitorService : Service() {
                                     (resolved.barrioId != activeBarrioId || resolved.municipality != activeMuni)
                                 ) {
                                     activeBarrioId = resolved.barrioId
-                                    activeMuni = resolved.municipality
+                                    activeMuni = BuenosAiresCatalog.canonicalMunicipalityLabel(resolved.municipality)
+                                        .ifBlank { resolved.municipality }
                                     activeBarrioName = resolved.barrioName
                                     AlertMonitorPrefs.saveTarget(
                                         context = this@RedActivaAlertMonitorService,
@@ -229,12 +230,13 @@ class RedActivaAlertMonitorService : Service() {
                     }
 
                     if (Firebase.auth.currentUser?.uid == uid) {
+                        val canonicalMuni = BuenosAiresCatalog.canonicalMunicipalityLabel(activeMuni).ifBlank { activeMuni }
                         runCatching {
                             db.collection("barrio_members").document(uid).set(
                                 mapOf(
                                     "userId" to uid,
                                     "barrioId" to activeBarrioId.take(64),
-                                    "municipality" to activeMuni.take(60),
+                                    "municipality" to canonicalMuni.take(60),
                                     "isOnline" to true,
                                     "updatedAt" to FieldValue.serverTimestamp()
                                 )

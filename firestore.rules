@@ -12,7 +12,7 @@ service cloud.firestore {
 
     function isAdmin() {
       return isSignedIn() &&
-             request.auth.token.email == 'jugoccp@gmail.com' &&
+             request.auth.token.email == 'larejacam@gmail.com' &&
              request.auth.token.email_verified == true;
     }
 
@@ -169,7 +169,7 @@ service cloud.firestore {
              data.barrioName is string && data.barrioName.size() >= 2 && data.barrioName.size() <= 60 &&
              data.propertyType in ['CASA', 'COMERCIO', 'CUADRA'] &&
              data.notes is string && data.notes.size() <= 300 &&
-             data.status == 'PENDING' &&
+             data.status in ['PENDING', 'ANSWERED'] &&
              isValidTimestamp(data.createdAt);
     }
 
@@ -627,7 +627,7 @@ service cloud.firestore {
     }
 
     match /camera_inquiries/{inquiryId} {
-      allow get, list: if isSignedIn() && resource.data.userId == request.auth.uid;
+      allow get, list: if isSignedIn() && (resource.data.userId == request.auth.uid || isAdmin());
 
       allow create: if isSignedIn() &&
                        isValidId(inquiryId) &&
@@ -643,7 +643,14 @@ service cloud.firestore {
                        ]) &&
                        isValidCameraInquiry(incoming());
 
-      allow update, delete: if isSignedIn() && resource.data.userId == request.auth.uid;
+      allow update: if (isSignedIn() && resource.data.userId == request.auth.uid || isAdmin()) &&
+                       isValidId(inquiryId) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['status', 'notes']) &&
+                       isValidCameraInquiry(incoming());
+
+      allow delete: if isSignedIn() && (resource.data.userId == request.auth.uid || isAdmin());
     }
 
     match /plus_requests/{requestId} {

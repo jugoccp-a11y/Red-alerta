@@ -321,6 +321,10 @@ class RedActivaViewModel(
         (if (isOwnerAdmin) repository.observeAllSponsorsAdmin() else flowOf(emptyList()))
             .toUiStateFlow("Error al cargar Comercios Amigos (Admin)")
 
+    val adminCameraInquiriesState: StateFlow<UiState<List<CameraInquiry>>> =
+        (if (isOwnerAdmin) repository.observeAllCameraInquiriesForAdmin() else flowOf(emptyList()))
+            .toUiStateFlow("Error al cargar consultas de cámaras (Admin)")
+
     private val _selectedAlertId = MutableStateFlow<String?>(null)
     val selectedAlertId: StateFlow<String?> = _selectedAlertId.asStateFlow()
 
@@ -406,10 +410,10 @@ class RedActivaViewModel(
                 _tickerNowMs.value = System.currentTimeMillis()
             }
         }
-        // Latido periódico de presencia activa en vivo (cada 45s mientras la app está abierta)
+        // Latido periódico de presencia activa en vivo (inicio rápido + cada 40s mientras la app está abierta)
         viewModelScope.launch {
+            delay(2_500L)
             while (true) {
-                delay(45_000L)
                 val profile = (profileState.value as? UiState.Success)?.data
                 val zone = activeZoneState.value
                 if (profile != null) {
@@ -419,6 +423,7 @@ class RedActivaViewModel(
                         repository.sendPresenceHeartbeat(targetBarrioId, targetMuni, isOnline = true)
                     }
                 }
+                delay(40_000L)
             }
         }
         // Auto-eliminación de reportes propios vencidos (>= 24 hs)
@@ -702,16 +707,21 @@ class RedActivaViewModel(
         _latestZoneEvent.value = ZoneEventPayload(eventText.take(120), now, eventId, notifyUid = "")
     }
 
-    fun publishRelativeZoneExitEvent(zone: RelativeHabitualZone) {
+    fun publishRelativeZoneEvent(zone: RelativeHabitualZone, isArrival: Boolean) {
         val now = System.currentTimeMillis()
-        val eventId = "rzn_${zone.zoneId}_$now"
-        val text = "Salió de la zona habitual '${zone.name}' (${zone.radiusMeters.toInt()} m)"
+        val eventId = "rzn_${zone.zoneId}_${if (isArrival) "in" else "out"}_$now"
+        val verb = if (isArrival) "Llegó a" else "Salió de"
+        val text = "$verb '${zone.name}' (${zone.radiusMeters.toInt()} m)"
         _latestZoneEvent.value = ZoneEventPayload(
             text = text.take(120),
             atMs = now,
             eventId = eventId,
             notifyUid = zone.createdByUid
         )
+    }
+
+    fun publishRelativeZoneExitEvent(zone: RelativeHabitualZone) {
+        publishRelativeZoneEvent(zone, isArrival = false)
     }
 
     fun saveRelativeHabitualZone(
@@ -1515,6 +1525,36 @@ class RedActivaViewModel(
                 _actionMessage.value = "Configuración global de Start.io y Mercado Pago guardada."
             }.onFailure {
                 _actionMessage.value = it.localizedMessage ?: "No se pudo guardar la configuración"
+            }
+        }
+    }
+
+    fun updateCameraInquiryStatusAdmin(inquiryId: String, status: String) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            val res = repository.updateCameraInquiryStatusAdmin(inquiryId, status)
+            _isBusy.value = false
+            res.onSuccess {
+                _actionMessage.value = if (status == "ANSWERED") {
+                    "Consulta marcada como respondida."
+                } else {
+                    "Consulta reabierta como pendiente."
+                }
+            }.onFailure {
+                _actionMessage.value = it.localizedMessage ?: "No se pudo actualizar la consulta"
+            }
+        }
+    }
+
+    fun deleteCameraInquiryAdmin(inquiryId: String) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            val res = repository.deleteCameraInquiryAdmin(inquiryId)
+            _isBusy.value = false
+            res.onSuccess {
+                _actionMessage.value = "Consulta eliminada."
+            }.onFailure {
+                _actionMessage.value = it.localizedMessage ?: "No se pudo eliminar la consulta"
             }
         }
     }

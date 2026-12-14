@@ -227,7 +227,8 @@ object LocationAccuracyHelper {
             lower.contains("ciudad autonoma de buenos aires") ||
             lower.contains("autonomous city of buenos aires") ||
             lower == "caba" ||
-            lower == "capital federal"
+            lower == "capital federal" ||
+            lower.matches(Regex("^comuna\\s+\\d+.*"))
         ) {
             return "CABA"
         }
@@ -235,9 +236,31 @@ object LocationAccuracyHelper {
             .replace("^Partido de\\s+".toRegex(RegexOption.IGNORE_CASE), "")
             .replace("^Departamento de\\s+".toRegex(RegexOption.IGNORE_CASE), "")
             .replace("^Departamento\\s+".toRegex(RegexOption.IGNORE_CASE), "")
-            .replace("^Comuna\\s+".toRegex(RegexOption.IGNORE_CASE), "Comuna ")
+            .replace("^Municipio de\\s+".toRegex(RegexOption.IGNORE_CASE), "")
+            .replace("^Municipalidad de\\s+".toRegex(RegexOption.IGNORE_CASE), "")
+            .replace("^Ciudad de\\s+".toRegex(RegexOption.IGNORE_CASE), "")
             .trim()
             .takeIf { it.isNotBlank() }
+    }
+
+    private fun extractAdminDetails(addr: android.location.Address): Triple<String?, String?, String?> {
+        val province = cleanAdminName(addr.adminArea)
+        val rawSubAdmin = cleanAdminName(addr.subAdminArea)
+        val rawLocality = cleanAdminName(addr.locality)
+        val rawSubLocality = cleanAdminName(addr.subLocality)
+        val featureFallback = addr.featureName?.takeIf { it.isNotBlank() && !it.all { ch -> ch.isDigit() } }
+
+        val locality = rawSubLocality ?: rawLocality ?: featureFallback
+        val isAmbiguousCapitalOrCenter = rawSubAdmin.equals("Capital", ignoreCase = true) ||
+            rawSubAdmin.equals("Centro", ignoreCase = true)
+        val muni = when {
+            province == "CABA" || rawSubAdmin == "CABA" || rawLocality == "CABA" -> "CABA"
+            isAmbiguousCapitalOrCenter -> rawLocality ?: province ?: rawSubAdmin
+            !rawSubAdmin.isNullOrBlank() -> rawSubAdmin
+            !rawLocality.isNullOrBlank() -> rawLocality
+            else -> province
+        }
+        return Triple(muni, locality, province)
     }
 
     private suspend fun reverseGeocodeDetails(context: Context, lat: Double, lng: Double): ReverseGeoDetails? =
@@ -264,13 +287,7 @@ object LocationAccuracyHelper {
                 ).joinToString(" ").trim()
                     .ifBlank { addr.getAddressLine(0)?.substringBefore(",")?.trim().orEmpty() }
 
-                val locality = cleanAdminName(addr.subLocality)
-                    ?: cleanAdminName(addr.locality)
-                    ?: addr.featureName?.takeIf { it.isNotBlank() && !it.all { ch -> ch.isDigit() } }
-                val muni = cleanAdminName(addr.subAdminArea)
-                    ?: cleanAdminName(addr.locality)
-                    ?: cleanAdminName(addr.adminArea)
-                val province = cleanAdminName(addr.adminArea)
+                val (muni, locality, province) = extractAdminDetails(addr)
 
                 ReverseGeoDetails(
                     streetLabel = streetText.ifBlank { null },
@@ -345,13 +362,10 @@ object LocationAccuracyHelper {
             ).joinToString(" ").trim()
                 .ifBlank { addr.getAddressLine(0)?.substringBefore(",")?.trim().orEmpty() }
 
-            var locality = cleanAdminName(addr.subLocality)
-                ?: cleanAdminName(addr.locality)
-                ?: addr.featureName?.takeIf { it.isNotBlank() && !it.all { ch -> ch.isDigit() } }
-            var muni = cleanAdminName(addr.subAdminArea)
-                ?: cleanAdminName(addr.locality)
-                ?: cleanAdminName(addr.adminArea)
-            var province = cleanAdminName(addr.adminArea)
+            val (extractedMuni, extractedLocality, extractedProvince) = extractAdminDetails(addr)
+            var locality = extractedLocality
+            var muni = extractedMuni
+            var province = extractedProvince
 
             if (muni.isNullOrBlank() || locality.isNullOrBlank()) {
                 val rev = reverseGeocodeDetails(context, addr.latitude, addr.longitude)

@@ -219,14 +219,19 @@ object FamilySafetyPrefs {
             .apply()
     }
 
-    fun evaluateRelativeZoneExits(
+    data class RelativeZoneTransition(
+        val zone: RelativeHabitualZone,
+        val isArrival: Boolean
+    )
+
+    fun evaluateRelativeZoneTransitions(
         context: Context,
         userId: String,
         zones: List<RelativeHabitualZone>,
         latitude: Double,
         longitude: Double,
         accuracyMeters: Float
-    ): List<RelativeHabitualZone> {
+    ): List<RelativeZoneTransition> {
         if (userId.isBlank() || accuracyMeters > 120f) return emptyList()
         val activeZones = zones.filter { it.enabled && it.targetUid == userId && it.zoneId.isNotBlank() }
         if (activeZones.isEmpty()) return emptyList()
@@ -234,7 +239,7 @@ object FamilySafetyPrefs {
         val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         val editor = prefs.edit()
         val now = System.currentTimeMillis()
-        val exited = mutableListOf<RelativeHabitualZone>()
+        val transitions = mutableListOf<RelativeZoneTransition>()
         var modified = false
 
         activeZones.forEach { zone ->
@@ -247,12 +252,17 @@ object FamilySafetyPrefs {
             } else {
                 val prevInside = prefs.getBoolean(insideKey, false)
                 if (!prevInside && dist <= zone.radiusMeters) {
+                    val lastEvent = prefs.getLong(cdKey, 0L)
+                    if ((now - lastEvent) >= EVENT_COOLDOWN_MS) {
+                        transitions.add(RelativeZoneTransition(zone = zone, isArrival = true))
+                        editor.putLong(cdKey, now)
+                    }
                     editor.putBoolean(insideKey, true)
                     modified = true
                 } else if (prevInside && dist >= zone.radiusMeters + HYSTERESIS_METERS) {
                     val lastEvent = prefs.getLong(cdKey, 0L)
                     if ((now - lastEvent) >= EVENT_COOLDOWN_MS) {
-                        exited.add(zone)
+                        transitions.add(RelativeZoneTransition(zone = zone, isArrival = false))
                         editor.putLong(cdKey, now)
                     }
                     editor.putBoolean(insideKey, false)
@@ -263,8 +273,20 @@ object FamilySafetyPrefs {
         if (modified) {
             editor.apply()
         }
-        return exited
+        return transitions
     }
+
+    fun evaluateRelativeZoneExits(
+        context: Context,
+        userId: String,
+        zones: List<RelativeHabitualZone>,
+        latitude: Double,
+        longitude: Double,
+        accuracyMeters: Float
+    ): List<RelativeHabitualZone> =
+        evaluateRelativeZoneTransitions(context, userId, zones, latitude, longitude, accuracyMeters)
+            .filter { !it.isArrival }
+            .map { it.zone }
 
     fun getLocalRelativePhone(context: Context, linkId: String): String {
         if (linkId.isBlank()) return ""

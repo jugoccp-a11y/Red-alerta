@@ -955,9 +955,9 @@ test("Live device presence, targeted family location sharing/request, and quick 
 });
 
 test("Anti-scam subscriptions, admin approval, one-time codes, global sponsors, and config", async () => {
-  const adminUid = "admin_jugoccp";
+  const adminUid = "admin_larejacam";
   const adminDb = testEnv.authenticatedContext(adminUid, {
-    email: "jugoccp@gmail.com",
+    email: "larejacam@gmail.com",
     email_verified: true,
   }).firestore();
   const aliceDb = testEnv.authenticatedContext(ALICE_UID, {
@@ -1185,6 +1185,28 @@ test("Anti-scam subscriptions, admin approval, one-time codes, global sponsors, 
   );
   await assertSucceeds(
     bobDb.collection("app_config").doc("monetization").get()
+  );
+
+  // Admin can list and update camera_inquiries; regular user Bob cannot
+  await assertSucceeds(
+    aliceDb.collection("camera_inquiries").doc("cam_admin_test").set({
+      userId: ALICE_UID,
+      fullName: "Alice Vecina",
+      phone: "1155551111",
+      municipality: "Moreno",
+      barrioName: "La Reja",
+      propertyType: "CASA",
+      notes: "Consulta de prueba",
+      status: "PENDING",
+      createdAt: t1,
+    })
+  );
+  await assertFails(bobDb.collection("camera_inquiries").get());
+  await assertSucceeds(adminDb.collection("camera_inquiries").get());
+  await assertSucceeds(
+    adminDb.collection("camera_inquiries").doc("cam_admin_test").update({
+      status: "ANSWERED",
+    })
   );
 });
 

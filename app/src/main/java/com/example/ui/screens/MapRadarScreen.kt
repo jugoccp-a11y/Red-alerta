@@ -295,14 +295,15 @@ fun MapRadarScreen(
             val isSameZoneAsMuni = activeZone.barrioName.equals(activeZone.municipality, ignoreCase = true) ||
                 activeZone.barrioName.contains(activeZone.municipality, ignoreCase = true)
             val zoneDisplayLabel = if (isSameZoneAsMuni) {
-                activeZone.barrioName
+                activeZone.municipality
             } else {
-                "${activeZone.barrioName} (${activeZone.municipality})"
+                "${activeZone.barrioName}, ${activeZone.municipality}"
             }
-            val neighborsBadgeText = if (!isSameZoneAsMuni && liveMuniCount > liveBarrioCount) {
-                "En ${activeZone.barrioName}: $liveBarrioCount activos · ${activeZone.municipality}: $liveMuniCount"
+            val syncedMuniCount = maxOf(liveMuniCount, liveBarrioCount)
+            val neighborsBadgeText = if (!isSameZoneAsMuni && liveBarrioCount > 0L && syncedMuniCount > liveBarrioCount) {
+                "Vecinos en alerta (${activeZone.municipality}): $syncedMuniCount · ${activeZone.barrioName}: $liveBarrioCount"
             } else {
-                "En ${activeZone.barrioName}: $liveBarrioCount activos"
+                "Vecinos en alerta (${activeZone.municipality}): $syncedMuniCount"
             }
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -323,7 +324,7 @@ fun MapRadarScreen(
                     ) {
                         Icon(
                             imageVector = Icons.Filled.Group,
-                            contentDescription = "Vecinos activos en la zona",
+                            contentDescription = "Vecinos en alerta en el municipio",
                             tint = CivicSky,
                             modifier = Modifier.size(15.dp)
                         )
@@ -332,7 +333,7 @@ fun MapRadarScreen(
                             text = neighborsBadgeText,
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.onSurface,
-                            maxLines = 1,
+                            maxLines = 2,
                             overflow = TextOverflow.Ellipsis
                         )
                     }
@@ -405,7 +406,7 @@ fun MapRadarScreen(
                     val muniPrefix = if (isSameZoneAsMuni) "Total zona" else "Zona ${activeZone.municipality}"
                     val liveSuffix = if (activeZone.awayFromHome) " · GPS vivo 550m" else ""
                     Text(
-                        text = "$muniPrefix: $liveMuniCount activos · $muniActiveAlertsCount alert. · $muniOpenReportsCount rep. (24h)$liveSuffix",
+                        text = "$muniPrefix: $syncedMuniCount activos · $muniActiveAlertsCount alert. · $muniOpenReportsCount rep. (24h)$liveSuffix",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.primary,
                         maxLines = 1,

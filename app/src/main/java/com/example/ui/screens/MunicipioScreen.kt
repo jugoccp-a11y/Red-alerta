@@ -380,7 +380,7 @@ private fun SponsorMercadoPagoDialog(
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Text(
-                    text = "Tu comercio se mostrará en TODA la red de RedActiva sin filtro por municipio, conviviendo con los anuncios.",
+                    text = "Promocioná tu negocio en toda la red de RedActiva para que vecinos de cualquier municipio te contacten directo.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )

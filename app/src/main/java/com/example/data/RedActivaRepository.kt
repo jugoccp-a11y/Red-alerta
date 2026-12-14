@@ -468,6 +468,21 @@ class RedActivaRepository(
         )
     }
 
+    fun observeAllCameraInquiriesForAdmin(): Flow<List<CameraInquiry>> = flow {
+        val uid = requireUserId()
+        requireAdmin()
+        val path = "camera_inquiries"
+        emitAll(
+            db.collection("camera_inquiries")
+                .snapshots()
+                .map { snapshot ->
+                    snapshot.toObjects(CameraInquiry::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        .sortedByDescending { it.createdAt?.seconds ?: Long.MAX_VALUE }
+                }
+                .logFirestoreErrors(uid, OperationType.LIST, path)
+        )
+    }
+
     suspend fun registerNeighborProfile(
         fullName: String,
         phone: String,
@@ -489,7 +504,9 @@ class RedActivaRepository(
             val uid = requireUserId()
             val cleanName = fullName.trim().take(60)
             val cleanPhone = phone.trim().take(25)
-            val cleanMunicipality = municipality.trim().take(60)
+            val cleanMunicipality = BuenosAiresCatalog.canonicalMunicipalityLabel(municipality)
+                .ifBlank { municipality.trim() }
+                .take(60)
             val cleanBarrioName = barrioName.trim().take(60)
             val cleanAddress = address.trim().take(120)
 
@@ -607,7 +624,9 @@ class RedActivaRepository(
         return try {
             val uid = requireUserId()
             val cleanBarrioId = barrioId.trim().take(64)
-            val cleanMuni = municipality.trim().take(60)
+            val cleanMuni = BuenosAiresCatalog.canonicalMunicipalityLabel(municipality)
+                .ifBlank { municipality.trim() }
+                .take(60)
             if (cleanBarrioId.length < 2 || cleanMuni.length < 2) {
                 return Result.success(Unit)
             }
@@ -655,7 +674,9 @@ class RedActivaRepository(
     ): Result<Unit> {
         val uid = auth.currentUser?.uid ?: return Result.success(Unit)
         val cleanBarrioId = barrioId.trim().take(64)
-        val cleanMuni = municipality.trim().take(60)
+        val cleanMuni = BuenosAiresCatalog.canonicalMunicipalityLabel(municipality)
+            .ifBlank { municipality.trim() }
+            .take(60)
         if (cleanBarrioId.length < 2 || cleanMuni.length < 2) return Result.success(Unit)
         val path = "barrio_members/$uid"
         return try {
@@ -771,7 +792,9 @@ class RedActivaRepository(
             val uid = requireUserId()
             val cleanName = fullName.trim().take(60)
             val cleanPhone = phone.trim().take(25)
-            val cleanMunicipality = municipality.trim().take(60)
+            val cleanMunicipality = BuenosAiresCatalog.canonicalMunicipalityLabel(municipality)
+                .ifBlank { municipality.trim() }
+                .take(60)
             val cleanBarrioId = barrioId.trim().take(64)
             val cleanBarrioName = barrioName.trim().take(60)
             val cleanAddress = address.trim().take(120)
@@ -1256,6 +1279,41 @@ class RedActivaRepository(
         }
     }
 
+    suspend fun updateCameraInquiryStatusAdmin(inquiryId: String, status: String): Result<Unit> {
+        val path = "camera_inquiries/$inquiryId"
+        return try {
+            requireUserId()
+            requireAdmin()
+            require(inquiryId.isNotBlank())
+            require(status in setOf("PENDING", "ANSWERED"))
+            db.collection("camera_inquiries").document(inquiryId)
+                .update(mapOf("status" to status))
+                .await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteCameraInquiryAdmin(inquiryId: String): Result<Unit> {
+        val path = "camera_inquiries/$inquiryId"
+        return try {
+            requireUserId()
+            requireAdmin()
+            require(inquiryId.isNotBlank())
+            db.collection("camera_inquiries").document(inquiryId).delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(e)
+        }
+    }
+
     suspend fun triggerPanicAlert(
         profile: UserProfile,
         emergencyType: EmergencyType,
@@ -1279,7 +1337,10 @@ class RedActivaRepository(
                 "senderAddress" to locationAddress.trim().take(120).ifBlank { profile.address.take(120) },
                 "barrioId" to targetBarrioId.take(64).ifBlank { profile.barrioId },
                 "barrioName" to targetBarrioName.take(60).ifBlank { profile.barrioName.take(60) },
-                "municipality" to targetMunicipality.take(60).ifBlank { profile.municipality.take(60) },
+                "municipality" to BuenosAiresCatalog.canonicalMunicipalityLabel(targetMunicipality)
+                    .ifBlank { targetMunicipality }
+                    .take(60)
+                    .ifBlank { profile.municipality.take(60) },
                 "emergencyType" to emergencyType.name,
                 "latitude" to latitude,
                 "longitude" to longitude,
@@ -1483,7 +1544,10 @@ class RedActivaRepository(
                 "authorName" to profile.fullName.take(60),
                 "barrioId" to targetBarrioId.take(64).ifBlank { profile.barrioId },
                 "barrioName" to targetBarrioName.take(60).ifBlank { profile.barrioName.take(60) },
-                "municipality" to targetMunicipality.take(60).ifBlank { profile.municipality.take(60) },
+                "municipality" to BuenosAiresCatalog.canonicalMunicipalityLabel(targetMunicipality)
+                    .ifBlank { targetMunicipality }
+                    .take(60)
+                    .ifBlank { profile.municipality.take(60) },
                 "category" to category.name,
                 "locationLabel" to cleanLoc,
                 "description" to cleanDesc,
@@ -1831,7 +1895,10 @@ class RedActivaRepository(
                     "userId" to uid,
                     "authorName" to profile.fullName.trim().take(60).ifBlank { "Vecino" },
                     "barrioName" to activeBarrioName.trim().take(60).ifBlank { "Barrio" },
-                    "municipality" to activeMunicipality.trim().take(60).ifBlank { profile.municipality.take(60) },
+                    "municipality" to BuenosAiresCatalog.canonicalMunicipalityLabel(activeMunicipality)
+                        .ifBlank { activeMunicipality }
+                        .take(60)
+                        .ifBlank { profile.municipality.take(60) },
                     "muniId" to muniId,
                     "text" to cleanText,
                     "createdAt" to FieldValue.serverTimestamp()
@@ -1877,7 +1944,10 @@ class RedActivaRepository(
                 "userId" to uid,
                 "displayName" to profile.fullName.trim().take(60).ifBlank { "Familiar" },
                 "barrioName" to profile.barrioName.trim().take(60).ifBlank { "Barrio" },
-                "municipality" to profile.municipality.trim().take(60).ifBlank { "Buenos Aires" },
+                "municipality" to BuenosAiresCatalog.canonicalMunicipalityLabel(profile.municipality)
+                    .ifBlank { profile.municipality.trim() }
+                    .take(60)
+                    .ifBlank { "Buenos Aires" },
                 "updatedAt" to FieldValue.serverTimestamp()
             )
             val cleanPhone = profile.phone.trim().take(25)

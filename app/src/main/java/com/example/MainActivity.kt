@@ -453,6 +453,7 @@ private fun AuthenticatedShell(
     val adminUsersState by viewModel.adminUsersState.collectAsStateWithLifecycle()
     val adminActivationCodesState by viewModel.adminActivationCodesState.collectAsStateWithLifecycle()
     val adminAllSponsorsState by viewModel.adminAllSponsorsState.collectAsStateWithLifecycle()
+    val adminCameraInquiriesState by viewModel.adminCameraInquiriesState.collectAsStateWithLifecycle()
     val activeStartIoAppId by MonetizationManager.activeStartIoAppId.collectAsStateWithLifecycle()
     val alertMessagesState by viewModel.alertMessagesState.collectAsStateWithLifecycle()
     val reportCommentsState by viewModel.reportCommentsState.collectAsStateWithLifecycle()
@@ -571,6 +572,7 @@ private fun AuthenticatedShell(
                     adminUsers = (adminUsersState as? UiState.Success)?.data.orEmpty(),
                     adminActivationCodes = (adminActivationCodesState as? UiState.Success)?.data.orEmpty(),
                     adminAllSponsors = (adminAllSponsorsState as? UiState.Success)?.data.orEmpty(),
+                    adminCameraInquiries = (adminCameraInquiriesState as? UiState.Success)?.data.orEmpty(),
                     alertMessages = (alertMessagesState as? UiState.Success)?.data.orEmpty(),
                     reportComments = (reportCommentsState as? UiState.Success)?.data.orEmpty(),
                     selectedAlertId = selectedAlertId,
@@ -692,6 +694,7 @@ private fun RedActivaMainContent(
     adminUsers: List<UserProfile>,
     adminActivationCodes: List<ActivationCodeEntry>,
     adminAllSponsors: List<NeighborhoodSponsor>,
+    adminCameraInquiries: List<CameraInquiry> = emptyList(),
     alertMessages: List<com.example.data.AlertMessage>,
     reportComments: List<ReportComment>,
     selectedAlertId: String?,
@@ -845,7 +848,7 @@ private fun RedActivaMainContent(
             }
         }
 
-        val relativeExits = FamilySafetyPrefs.evaluateRelativeZoneExits(
+        val relativeTransitions = FamilySafetyPrefs.evaluateRelativeZoneTransitions(
             context = context,
             userId = profile.userId,
             zones = relativeHabitualZones,
@@ -853,8 +856,8 @@ private fun RedActivaMainContent(
             longitude = fix.longitude,
             accuracyMeters = fix.accuracyMeters
         )
-        relativeExits.forEach { exitedZone ->
-            viewModel.publishRelativeZoneExitEvent(exitedZone)
+        relativeTransitions.forEach { tr ->
+            viewModel.publishRelativeZoneEvent(tr.zone, tr.isArrival)
         }
     }
 
@@ -1260,6 +1263,7 @@ private fun RedActivaMainContent(
             link = habitualZonesLink,
             relativeLocation = relLoc,
             zonesForLink = zonesForLink,
+            ownHabitualZones = habitualZones,
             liveGpsFix = liveGpsFix,
             isBusy = isBusy,
             onSaveZone = { targetUid, targetName, name, addressLabel, lat, lng, radius, onSaved ->
@@ -1274,6 +1278,18 @@ private fun RedActivaMainContent(
                     longitude = lng,
                     radiusMeters = radius,
                     onSaved = onSaved
+                )
+            },
+            onSaveOwnHabitualZone = { name, addr, lat, lng, radius ->
+                habitualZones = FamilySafetyPrefs.addOrUpdateZone(
+                    context = context,
+                    userId = profile.userId,
+                    profile = profile,
+                    name = name,
+                    addressLabel = addr,
+                    latitude = lat,
+                    longitude = lng,
+                    radiusMeters = radius
                 )
             },
             onToggleZone = { zoneId, enabled ->
@@ -1517,9 +1533,9 @@ private fun RedActivaMainContent(
                                 )
                             }
                         }
-                        if (startIoAppId.isNotBlank()) {
+                        if (startIoAppId.isNotBlank() && (showAccountScreen || activeTab != MainTab.MUNICIPALITY)) {
                             HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.28f))
-                            StartIoCompactBottomBanner(appId = startIoAppId)
+                            StartIoCompactBottomBanner(appId = startIoAppId, adTag = "bottom_bar")
                         }
                         Text(
                             text = stringResource(R.string.footer_rights),
@@ -1603,6 +1619,7 @@ private fun RedActivaMainContent(
                     adminUsers = adminUsers,
                     adminActivationCodes = adminActivationCodes,
                     adminAllSponsors = adminAllSponsors,
+                    adminCameraInquiries = adminCameraInquiries,
                     isBusy = isBusy,
                     onSubmitPlusPayment = { ref -> viewModel.submitPlusPayment(profile, ref) },
                     onRedeemActivationCode = { code, onDone -> viewModel.redeemActivationCode(code, onDone) },
@@ -1617,6 +1634,12 @@ private fun RedActivaMainContent(
                     },
                     onSaveMonetizationConfigAdmin = { appId, alias, verifyUrl, sponsorArs, plusArs ->
                         viewModel.saveMonetizationConfigAdmin(appId, alias, verifyUrl, sponsorArs, plusArs)
+                    },
+                    onUpdateCameraInquiryStatusAdmin = { id, status ->
+                        viewModel.updateCameraInquiryStatusAdmin(id, status)
+                    },
+                    onDeleteCameraInquiryAdmin = { id ->
+                        viewModel.deleteCameraInquiryAdmin(id)
                     },
                     onNotifyMessage = { msg -> scope.launch { snackbarHostState.showSnackbar(msg) } },
                     onUpdateProfile = { name, phone, muni, bId, bName, addr, lat, lng ->

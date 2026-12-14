@@ -121,6 +121,7 @@ fun AccountNetworkScreen(
     adminUsers: List<UserProfile>,
     adminActivationCodes: List<ActivationCodeEntry>,
     adminAllSponsors: List<NeighborhoodSponsor>,
+    adminCameraInquiries: List<CameraInquiry> = emptyList(),
     isBusy: Boolean,
     onSubmitPlusPayment: (transferRef: String) -> Unit,
     onRedeemActivationCode: (code: String, onSuccess: () -> Unit) -> Unit,
@@ -132,6 +133,8 @@ fun AccountNetworkScreen(
     onUpdateSponsorStatusAdmin: (sponsorId: String, active: Boolean, status: String) -> Unit,
     onCreateSponsorAdmin: (businessName: String, category: String, desc: String, phone: String, muni: String, onCreated: () -> Unit) -> Unit,
     onSaveMonetizationConfigAdmin: (startIoAppId: String, mpAlias: String, verifyUrl: String, sponsorArs: Long, plusArs: Long) -> Unit,
+    onUpdateCameraInquiryStatusAdmin: (inquiryId: String, status: String) -> Unit = { _, _ -> },
+    onDeleteCameraInquiryAdmin: (inquiryId: String) -> Unit = {},
     onNotifyMessage: (String) -> Unit,
     onUpdateProfile: (
         fullName: String,
@@ -535,16 +538,17 @@ fun AccountNetworkScreen(
             }
         }
 
-        // 4b. Panel Administrador exclusivo del dueño (solo si inició sesión con jugoccp@gmail.com verificado)
+        // 4b. Panel Administrador exclusivo del dueño (solo si inició sesión con larejacam@gmail.com verificado)
         if (isOwnerAdmin) {
             item {
                 val pendingCount = adminPlusRequests.count { it.status == "PENDING" } +
-                    adminAllSponsors.count { it.status == "PENDING" }
+                    adminAllSponsors.count { it.status == "PENDING" } +
+                    adminCameraInquiries.count { it.status == "PENDING" }
                 CollapsibleAccountSection(
                     icon = Icons.Filled.AdminPanelSettings,
                     accent = CautionAmber,
                     title = "Panel Administrador · RedActiva",
-                    subtitle = "Auditoría de pagos, códigos, usuarios, comercios y Start.io",
+                    subtitle = "Pagos, códigos, usuarios, comercios, consultas y Start.io",
                     statusBadge = if (pendingCount > 0) "$pendingCount pend." else "Admin",
                     statusBadgeColor = if (pendingCount > 0) PanicCrimson else CautionAmber,
                     expanded = adminExpanded,
@@ -556,6 +560,7 @@ fun AccountNetworkScreen(
                         adminUsers = adminUsers,
                         adminActivationCodes = adminActivationCodes,
                         adminAllSponsors = adminAllSponsors,
+                        adminCameraInquiries = adminCameraInquiries,
                         isBusy = isBusy,
                         onApprovePlusRequest = onApprovePlusRequestAdmin,
                         onRejectPlusRequest = onRejectPlusRequestAdmin,
@@ -564,6 +569,8 @@ fun AccountNetworkScreen(
                         onUpdateSponsorStatus = onUpdateSponsorStatusAdmin,
                         onCreateSponsorAdmin = onCreateSponsorAdmin,
                         onSaveMonetizationConfig = onSaveMonetizationConfigAdmin,
+                        onUpdateCameraInquiryStatus = onUpdateCameraInquiryStatusAdmin,
+                        onDeleteCameraInquiry = onDeleteCameraInquiryAdmin,
                         onNotifyMessage = onNotifyMessage
                     )
                 }
@@ -683,17 +690,6 @@ fun AccountNetworkScreen(
                     Icon(Icons.Filled.Email, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(modifier = Modifier.width(8.dp))
                     Text("Enviar consulta a larejacam@gmail.com")
-                }
-                if (cameraInquiries.isNotEmpty()) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Filled.CheckCircle, contentDescription = null, tint = SafeEmerald, modifier = Modifier.size(16.dp))
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = "Tenés ${cameraInquiries.size} consulta(s) registrada(s).",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = SafeEmerald
-                        )
-                    }
                 }
             }
         }

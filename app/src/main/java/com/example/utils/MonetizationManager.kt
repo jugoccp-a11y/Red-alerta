@@ -1,6 +1,7 @@
 package com.example.utils
 
 import android.content.Context
+import android.util.Log
 import com.example.BuildConfig
 import com.example.data.AppMonetizationConfig
 import com.startapp.sdk.adsbase.StartAppAd
@@ -10,10 +11,12 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
 object MonetizationManager {
+    private const val TAG = "MonetizationManager"
+
     @Volatile
     private var initializedAppId: String? = null
 
-    private fun sanitizeAppId(raw: String): String {
+    fun sanitizeAppId(raw: String): String {
         val trimmed = raw.trim()
         if (trimmed.isEmpty()) return ""
         if (trimmed.startsWith("YOUR_", ignoreCase = true) ||
@@ -58,12 +61,16 @@ object MonetizationManager {
         synchronized(this) {
             if (initializedAppId == appId) return
             runCatching {
-                StartAppSDK.initParams(context.applicationContext, appId)
+                val appCtx = context.applicationContext
+                StartAppSDK.initParams(appCtx, appId)
                     .setReturnAdsEnabled(false)
                     .init()
                 StartAppAd.disableSplash()
                 StartAppSDK.enableReturnAds(false)
                 initializedAppId = appId
+                Log.i(TAG, "Start.io SDK initialized")
+            }.onFailure { err ->
+                Log.w(TAG, "Start.io SDK init failed: ${err.message}")
             }
         }
     }
