@@ -27,6 +27,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Logout
+import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.Edit
@@ -34,9 +35,11 @@ import androidx.compose.material.icons.filled.Email
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.GroupAdd
+import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.MedicalServices
 import androidx.compose.material.icons.filled.NotificationsActive
+import androidx.compose.material.icons.filled.Payments
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Policy
 import androidx.compose.material.icons.filled.Share
@@ -73,11 +76,18 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.data.ActivationCodeEntry
+import com.example.data.AppMonetizationConfig
 import com.example.data.BarrioStats
 import com.example.data.CameraInquiry
+import com.example.data.DEFAULT_MP_ALIAS
+import com.example.data.DEFAULT_PLUS_ARS
+import com.example.data.NeighborhoodSponsor
 import com.example.data.PlanTier
+import com.example.data.PlusRequest
 import com.example.data.UserProfile
 import com.example.service.RedActivaAlertMonitorService
+import com.example.ui.components.OwnerAdminPanelContent
 import com.example.ui.components.ShieldSectionCard
 import com.example.ui.theme.CautionAmber
 import com.example.ui.theme.CivicSky
@@ -104,9 +114,25 @@ fun AccountNetworkScreen(
     profile: UserProfile,
     barrioStats: BarrioStats?,
     cameraInquiries: List<CameraInquiry>,
+    myPlusRequests: List<PlusRequest>,
+    monetizationConfig: AppMonetizationConfig?,
+    isOwnerAdmin: Boolean,
+    adminPlusRequests: List<PlusRequest>,
+    adminUsers: List<UserProfile>,
+    adminActivationCodes: List<ActivationCodeEntry>,
+    adminAllSponsors: List<NeighborhoodSponsor>,
     isBusy: Boolean,
-    onActivatePlusTrial: (transferRef: String, activateTrialNow: Boolean) -> Unit,
-    onSwitchPlanPreview: (PlanTier) -> Unit,
+    onSubmitPlusPayment: (transferRef: String) -> Unit,
+    onRedeemActivationCode: (code: String, onSuccess: () -> Unit) -> Unit,
+    onDowngradeToFree: () -> Unit,
+    onApprovePlusRequestAdmin: (PlusRequest) -> Unit,
+    onRejectPlusRequestAdmin: (String) -> Unit,
+    onSetUserPlanAdmin: (uid: String, name: String, tier: PlanTier) -> Unit,
+    onGenerateActivationCodeAdmin: (note: String, onCreated: (String) -> Unit) -> Unit,
+    onUpdateSponsorStatusAdmin: (sponsorId: String, active: Boolean, status: String) -> Unit,
+    onCreateSponsorAdmin: (businessName: String, category: String, desc: String, phone: String, muni: String, onCreated: () -> Unit) -> Unit,
+    onSaveMonetizationConfigAdmin: (startIoAppId: String, mpAlias: String, verifyUrl: String, sponsorArs: Long, plusArs: Long) -> Unit,
+    onNotifyMessage: (String) -> Unit,
     onUpdateProfile: (
         fullName: String,
         phone: String,
@@ -135,6 +161,7 @@ fun AccountNetworkScreen(
     var showEditProfileDialog by remember { mutableStateOf(false) }
     var backgroundGuardEnabled by remember { mutableStateOf(AlertMonitorPrefs.isEnabled(context)) }
     var transferRef by remember { mutableStateOf("") }
+    var activationCodeInput by remember { mutableStateOf("") }
     var medicalConditions by remember(profile.medicalConditions) { mutableStateOf(profile.medicalConditions) }
     var medications by remember(profile.medications) { mutableStateOf(profile.medications) }
     var medicalNotes by remember(profile.medicalNotes) { mutableStateOf(profile.medicalNotes) }
@@ -150,8 +177,12 @@ fun AccountNetworkScreen(
     var guardExpanded by remember { mutableStateOf(false) }
     var medicalExpanded by remember { mutableStateOf(false) }
     var planExpanded by remember { mutableStateOf(false) }
+    var adminExpanded by remember { mutableStateOf(false) }
     var inviteExpanded by remember { mutableStateOf(false) }
     var cameraExpanded by remember { mutableStateOf(false) }
+
+    val mpAlias = monetizationConfig?.mpAlias?.takeIf { it.isNotBlank() } ?: DEFAULT_MP_ALIAS
+    val plusMonthlyArs = monetizationConfig?.plusMonthlyArs?.takeIf { it > 0L } ?: DEFAULT_PLUS_ARS
 
     Box(modifier = Modifier.fillMaxSize()) {
         LazyColumn(
@@ -354,38 +385,27 @@ fun AccountNetworkScreen(
             }
         }
 
-        // 4. Plan Vecino vs Plan Familia Plus (plegable)
+        // 4. Plan Vecino vs Plan Familia Plus (validado y anti-estafa)
         item {
             val isPlus = profile.hasPlusAccess
+            val latestRequest = myPlusRequests.firstOrNull()
             CollapsibleAccountSection(
                 icon = Icons.Filled.Star,
                 accent = if (isPlus) SafeEmerald else CautionAmber,
                 title = profile.tierEnum.label,
-                subtitle = if (isPlus) "Familiares ilimitados y monitoreo prioritario" else "Plan gratuito activo · Tocá para ver Familia Plus",
+                subtitle = if (isPlus) "Familiares ilimitados y monitoreo prioritario" else "Activación verificada vía Mercado Pago o código único",
                 statusBadge = if (isPlus) "Plus ✔" else "Gratis",
                 statusBadgeColor = if (isPlus) SafeEmerald else CivicSky,
                 expanded = planExpanded,
                 onToggle = { planExpanded = !planExpanded }
             ) {
                 Text(
-                    text = "• Plan Vecino ($0 GRATIS): Botón de Pánico, Mapa Semáforo en vivo (500m donde vayas), Reportes, Chat Municipal, Regreso Seguro y hasta 2 familiares vinculados.\n• Plan Familia Plus ($1.900 ARS/mes): Familiares ilimitados enlazados y monitoreo prioritario.",
+                    text = "• Plan Vecino ($0 GRATIS): Botón de Pánico, Mapa Semáforo en vivo (500m donde vayas), Reportes, Chat Municipal, Regreso Seguro y hasta 2 familiares vinculados.\n• Plan Familia Plus ($$plusMonthlyArs ARS/mes): Familiares ilimitados enlazados y monitoreo prioritario.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
 
                 if (!isPlus) {
-                    Button(
-                        onClick = { onActivatePlusTrial("PRUEBA-7-DIAS", true) },
-                        enabled = !isBusy,
-                        colors = ButtonDefaults.buttonColors(containerColor = SafeEmerald, contentColor = NightCanvas),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(48.dp)
-                            .testTag("activate_plus_trial_button")
-                    ) {
-                        Text("Probar Plan Familia Plus gratis (7 días)")
-                    }
-
                     Surface(
                         color = MaterialTheme.colorScheme.surfaceVariant,
                         shape = RoundedCornerShape(12.dp),
@@ -396,38 +416,156 @@ fun AccountNetworkScreen(
                             verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             Text(
-                                text = "Suscripción mensual: $1.900 ARS · Alias: redactiva.vecinal.mp",
-                                style = MaterialTheme.typography.labelMedium,
+                                text = "1) Transferí $$plusMonthlyArs ARS por Mercado Pago · Alias: $mpAlias",
+                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
                                 color = CivicSky
                             )
+                            Button(
+                                onClick = {
+                                    EmergencyActions.openMercadoPagoTransfer(context, mpAlias)
+                                    onNotifyMessage("Alias '$mpAlias' copiado. Transferí $$plusMonthlyArs ARS y pegá el N° de operación.")
+                                },
+                                colors = ButtonDefaults.buttonColors(containerColor = CivicSky, contentColor = NightCanvas),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(48.dp)
+                                    .testTag("plus_open_mp_button")
+                            ) {
+                                Icon(Icons.Filled.Payments, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text("Pagar con Mercado Pago ($mpAlias)", fontWeight = FontWeight.Bold)
+                            }
                             OutlinedTextField(
                                 value = transferRef,
-                                onValueChange = { transferRef = it },
-                                label = { Text("N° de comprobante / referencia") },
+                                onValueChange = { if (it.length <= 80) transferRef = it },
+                                label = { Text("2) N° de operación de Mercado Pago (mín. 6 dígitos)") },
                                 singleLine = true,
-                                modifier = Modifier.fillMaxWidth()
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("plus_operation_ref_input")
+                            )
+                            Button(
+                                onClick = {
+                                    onSubmitPlusPayment(transferRef)
+                                    transferRef = ""
+                                },
+                                enabled = transferRef.trim().length >= 6 && transferRef.any { it.isDigit() } && !isBusy,
+                                colors = ButtonDefaults.buttonColors(containerColor = SafeEmerald, contentColor = NightCanvas),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(48.dp)
+                                    .testTag("plus_submit_payment_button")
+                            ) {
+                                Text("Corroborar pago $$plusMonthlyArs ARS", fontWeight = FontWeight.Bold)
+                            }
+                            if (latestRequest != null) {
+                                val statusText = when (latestRequest.status) {
+                                    "APPROVED" -> "✔ Pago #${latestRequest.transferReference} aprobado."
+                                    "REJECTED" -> "✕ Comprobante #${latestRequest.transferReference} rechazado. Verificá el número."
+                                    else -> "⏳ Pago #${latestRequest.transferReference} en verificación rápida."
+                                }
+                                Text(
+                                    text = statusText,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = when (latestRequest.status) {
+                                        "APPROVED" -> SafeEmerald
+                                        "REJECTED" -> PanicCrimson
+                                        else -> CautionAmber
+                                    }
+                                )
+                            }
+                        }
+                    }
+
+                    Surface(
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = "¿Tenés un código de activación único?",
+                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                color = SafeEmerald
+                            )
+                            OutlinedTextField(
+                                value = activationCodeInput,
+                                onValueChange = { if (it.length <= 40) activationCodeInput = it.uppercase() },
+                                label = { Text("Código Plus (ej. RA-PLUS-XXXXXX)") },
+                                singleLine = true,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("plus_redeem_code_input")
                             )
                             OutlinedButton(
                                 onClick = {
-                                    if (transferRef.trim().length >= 2) {
-                                        onActivatePlusTrial(transferRef, false)
-                                        transferRef = ""
+                                    onRedeemActivationCode(activationCodeInput) {
+                                        activationCodeInput = ""
                                     }
                                 },
-                                enabled = transferRef.trim().length >= 2 && !isBusy,
-                                modifier = Modifier.fillMaxWidth().height(48.dp)
+                                enabled = activationCodeInput.trim().length >= 6 && !isBusy,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(48.dp)
+                                    .testTag("plus_redeem_code_button")
                             ) {
-                                Text("Informar pago $1.900 ARS")
+                                Icon(Icons.Filled.Key, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text("Canjear código al instante")
                             }
                         }
                     }
                 } else {
+                    Text(
+                        text = "Tu suscripción Plan Familia Plus está verificada y activa.",
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                        color = SafeEmerald
+                    )
                     OutlinedButton(
-                        onClick = { onSwitchPlanPreview(PlanTier.FREE) },
+                        onClick = onDowngradeToFree,
+                        enabled = !isBusy,
                         modifier = Modifier.fillMaxWidth().height(48.dp)
                     ) {
                         Text("Volver a Plan Vecino ($0)")
                     }
+                }
+            }
+        }
+
+        // 4b. Panel Administrador exclusivo del dueño (solo si inició sesión con jugoccp@gmail.com verificado)
+        if (isOwnerAdmin) {
+            item {
+                val pendingCount = adminPlusRequests.count { it.status == "PENDING" } +
+                    adminAllSponsors.count { it.status == "PENDING" }
+                CollapsibleAccountSection(
+                    icon = Icons.Filled.AdminPanelSettings,
+                    accent = CautionAmber,
+                    title = "Panel Administrador · RedActiva",
+                    subtitle = "Auditoría de pagos, códigos, usuarios, comercios y Start.io",
+                    statusBadge = if (pendingCount > 0) "$pendingCount pend." else "Admin",
+                    statusBadgeColor = if (pendingCount > 0) PanicCrimson else CautionAmber,
+                    expanded = adminExpanded,
+                    onToggle = { adminExpanded = !adminExpanded }
+                ) {
+                    OwnerAdminPanelContent(
+                        monetizationConfig = monetizationConfig,
+                        adminPlusRequests = adminPlusRequests,
+                        adminUsers = adminUsers,
+                        adminActivationCodes = adminActivationCodes,
+                        adminAllSponsors = adminAllSponsors,
+                        isBusy = isBusy,
+                        onApprovePlusRequest = onApprovePlusRequestAdmin,
+                        onRejectPlusRequest = onRejectPlusRequestAdmin,
+                        onSetUserPlan = onSetUserPlanAdmin,
+                        onGenerateActivationCode = onGenerateActivationCodeAdmin,
+                        onUpdateSponsorStatus = onUpdateSponsorStatusAdmin,
+                        onCreateSponsorAdmin = onCreateSponsorAdmin,
+                        onSaveMonetizationConfig = onSaveMonetizationConfigAdmin,
+                        onNotifyMessage = onNotifyMessage
+                    )
                 }
             }
         }

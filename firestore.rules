@@ -10,6 +10,12 @@ service cloud.firestore {
       return request.auth != null;
     }
 
+    function isAdmin() {
+      return isSignedIn() &&
+             request.auth.token.email == 'jugoccp@gmail.com' &&
+             request.auth.token.email_verified == true;
+    }
+
     function incoming() {
       return request.resource.data;
     }
@@ -37,6 +43,7 @@ service cloud.firestore {
              data.latitude is number && data.latitude >= -90 && data.latitude <= 90 &&
              data.longitude is number && data.longitude >= -180 && data.longitude <= 180 &&
              data.planTier in ['FREE', 'PLUS'] &&
+             (!('redeemedCode' in data) || (data.redeemedCode is string && data.redeemedCode.size() <= 40)) &&
              data.inviteCode is string && data.inviteCode.size() >= 4 && data.inviteCode.size() <= 16 &&
              (!('invitedByCode' in data) || (data.invitedByCode is string && data.invitedByCode.size() <= 16)) &&
              data.invitedNeighborsCount is int && data.invitedNeighborsCount >= 0 && data.invitedNeighborsCount <= 500 &&
@@ -169,11 +176,49 @@ service cloud.firestore {
     function isValidPlusRequest(data) {
       return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
              data.fullName is string && data.fullName.size() >= 2 && data.fullName.size() <= 60 &&
+             (!('userEmail' in data) || (data.userEmail is string && data.userEmail.size() <= 120)) &&
              isValidId(data.barrioId) && data.barrioId.size() >= 2 && data.barrioId.size() <= 64 &&
-             data.transferReference is string && data.transferReference.size() >= 2 && data.transferReference.size() <= 80 &&
+             data.transferReference is string && data.transferReference.size() >= 6 && data.transferReference.size() <= 80 &&
              data.amountArs is int && data.amountArs in [1900, 5000] &&
-             data.status in ['PENDING', 'TRIAL_ACTIVE'] &&
-             isValidTimestamp(data.createdAt);
+             data.status in ['PENDING', 'APPROVED', 'REJECTED'] &&
+             isValidTimestamp(data.createdAt) &&
+             (!('updatedAt' in data) || isValidTimestamp(data.updatedAt));
+    }
+
+    function isValidActivationCode(data) {
+      return isValidId(data.code) && data.code.size() >= 6 && data.code.size() <= 40 &&
+             data.createdByUid is string && data.createdByUid.size() >= 1 && data.createdByUid.size() <= 128 &&
+             data.planTier in ['PLUS'] &&
+             data.used is bool &&
+             (!('usedByUid' in data) || (data.usedByUid is string && data.usedByUid.size() <= 128)) &&
+             (!('note' in data) || (data.note is string && data.note.size() <= 80)) &&
+             isValidTimestamp(data.createdAt) &&
+             (!('usedAt' in data) || isValidTimestamp(data.usedAt));
+    }
+
+    function isValidNeighborhoodSponsor(data) {
+      return isValidId(data.sponsorId) && data.sponsorId.size() >= 3 && data.sponsorId.size() <= 128 &&
+             data.ownerUid is string && data.ownerUid.size() >= 1 && data.ownerUid.size() <= 128 &&
+             data.businessName is string && data.businessName.size() >= 2 && data.businessName.size() <= 60 &&
+             data.categoryLabel is string && data.categoryLabel.size() >= 2 && data.categoryLabel.size() <= 50 &&
+             (!('description' in data) || (data.description is string && data.description.size() <= 140)) &&
+             data.phone is string && data.phone.size() >= 6 && data.phone.size() <= 25 &&
+             (!('municipality' in data) || (data.municipality is string && data.municipality.size() <= 60)) &&
+             data.paymentMethod in ['MERCADO_PAGO', 'ADMIN'] &&
+             (!('mpOperationId' in data) || (data.mpOperationId is string && data.mpOperationId.size() <= 60)) &&
+             data.active is bool &&
+             data.status in ['PENDING', 'ACTIVE', 'PAUSED', 'REJECTED'] &&
+             isValidTimestamp(data.createdAt) &&
+             isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidAppMonetizationConfig(data) {
+      return (!('startIoAppId' in data) || (data.startIoAppId is string && data.startIoAppId.size() <= 40)) &&
+             (!('mpAlias' in data) || (data.mpAlias is string && data.mpAlias.size() >= 3 && data.mpAlias.size() <= 40)) &&
+             (!('paymentVerifyUrl' in data) || (data.paymentVerifyUrl is string && data.paymentVerifyUrl.size() <= 200)) &&
+             (!('sponsorMonthlyArs' in data) || (data.sponsorMonthlyArs is int && data.sponsorMonthlyArs >= 0 && data.sponsorMonthlyArs <= 1000000)) &&
+             (!('plusMonthlyArs' in data) || (data.plusMonthlyArs is int && data.plusMonthlyArs >= 0 && data.plusMonthlyArs <= 1000000)) &&
+             isValidTimestamp(data.updatedAt);
     }
 
     function isValidFamilyCode(data) {
@@ -284,12 +329,14 @@ service cloud.firestore {
     }
 
     match /users/{userId} {
-      allow get, list: if isSignedIn() && request.auth.uid == userId;
+      allow get: if isSignedIn() && (request.auth.uid == userId || isAdmin());
+      allow list: if isAdmin();
 
       allow create: if isSignedIn() &&
                        request.auth.uid == userId &&
                        isValidId(userId) &&
                        incoming().userId == request.auth.uid &&
+                       (incoming().planTier == 'FREE' || isAdmin()) &&
                        incoming().keys().hasAll([
                          'userId', 'fullName', 'phone', 'municipality', 'barrioId',
                          'barrioName', 'address', 'latitude', 'longitude', 'planTier',
@@ -297,7 +344,7 @@ service cloud.firestore {
                        ]) &&
                        incoming().keys().hasOnly([
                          'userId', 'fullName', 'phone', 'municipality', 'barrioId',
-                         'barrioName', 'address', 'latitude', 'longitude', 'planTier',
+                         'barrioName', 'address', 'latitude', 'longitude', 'planTier', 'redeemedCode',
                          'inviteCode', 'invitedByCode', 'invitedNeighborsCount',
                          'trustedContactName', 'trustedContactPhone',
                          'medicalConditions', 'medications', 'medicalNotes',
@@ -305,7 +352,15 @@ service cloud.firestore {
                        ]) &&
                        isValidUserProfile(incoming());
 
-      allow update: if isSignedIn() &&
+      allow update: if (
+                       isAdmin() &&
+                       isValidId(userId) &&
+                       isValidUserProfile(incoming()) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['planTier', 'updatedAt'])
+                     ) || (
+                       isSignedIn() &&
                        request.auth.uid == userId &&
                        isValidId(userId) &&
                        isValidUserProfile(incoming()) &&
@@ -313,13 +368,28 @@ service cloud.firestore {
                        incoming().createdAt == existing().createdAt &&
                        incoming().diff(existing()).affectedKeys().hasOnly([
                          'fullName', 'phone', 'municipality', 'barrioId', 'barrioName',
-                         'address', 'latitude', 'longitude', 'planTier',
+                         'address', 'latitude', 'longitude', 'planTier', 'redeemedCode',
                          'invitedNeighborsCount', 'trustedContactName', 'trustedContactPhone',
                          'medicalConditions', 'medications', 'medicalNotes',
                          'updatedAt'
-                       ]);
+                       ]) &&
+                       (
+                         (incoming().planTier == existing().planTier &&
+                          !('redeemedCode' in incoming().diff(existing()).affectedKeys())) ||
+                         (existing().planTier == 'PLUS' &&
+                          incoming().planTier == 'FREE' &&
+                          !('redeemedCode' in incoming().diff(existing()).affectedKeys())) ||
+                         (incoming().planTier == 'PLUS' &&
+                          incoming().redeemedCode is string &&
+                          isValidId(incoming().redeemedCode) &&
+                          exists(/databases/$(database)/documents/activation_codes/$(incoming().redeemedCode)) &&
+                          get(/databases/$(database)/documents/activation_codes/$(incoming().redeemedCode)).data.used == false &&
+                          getAfter(/databases/$(database)/documents/activation_codes/$(incoming().redeemedCode)).data.used == true &&
+                          getAfter(/databases/$(database)/documents/activation_codes/$(incoming().redeemedCode)).data.usedByUid == request.auth.uid)
+                       )
+                     );
 
-      allow delete: if isSignedIn() && request.auth.uid == userId;
+      allow delete: if isSignedIn() && (request.auth.uid == userId || isAdmin());
 
       match /walk_sessions/{sessionId} {
         allow get, list: if isSignedIn() && request.auth.uid == userId;
@@ -577,22 +647,104 @@ service cloud.firestore {
     }
 
     match /plus_requests/{requestId} {
-      allow get, list: if isSignedIn() && resource.data.userId == request.auth.uid;
+      allow get, list: if isSignedIn() && (resource.data.userId == request.auth.uid || isAdmin());
 
       allow create: if isSignedIn() &&
                        isValidId(requestId) &&
                        incoming().userId == request.auth.uid &&
+                       incoming().status == 'PENDING' &&
                        incoming().keys().hasAll([
                          'userId', 'fullName', 'barrioId', 'transferReference',
                          'amountArs', 'status', 'createdAt'
                        ]) &&
                        incoming().keys().hasOnly([
-                         'userId', 'fullName', 'barrioId', 'transferReference',
-                         'amountArs', 'status', 'createdAt'
+                         'userId', 'fullName', 'userEmail', 'barrioId', 'transferReference',
+                         'amountArs', 'status', 'createdAt', 'updatedAt'
                        ]) &&
                        isValidPlusRequest(incoming());
 
-      allow update, delete: if isSignedIn() && resource.data.userId == request.auth.uid;
+      allow update: if isAdmin() &&
+                       isValidId(requestId) &&
+                       isValidPlusRequest(incoming()) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']);
+
+      allow delete: if isSignedIn() && (resource.data.userId == request.auth.uid || isAdmin());
+    }
+
+    match /activation_codes/{code} {
+      allow get: if isSignedIn() && isValidId(code);
+      allow list: if isAdmin();
+
+      allow create: if isAdmin() &&
+                       isValidId(code) &&
+                       incoming().code == code &&
+                       incoming().createdByUid == request.auth.uid &&
+                       incoming().used == false &&
+                       incoming().keys().hasAll(['code', 'createdByUid', 'planTier', 'used', 'createdAt']) &&
+                       incoming().keys().hasOnly(['code', 'createdByUid', 'planTier', 'used', 'usedByUid', 'note', 'createdAt', 'usedAt']) &&
+                       isValidActivationCode(incoming());
+
+      allow update: if isAdmin() || (
+                       isSignedIn() &&
+                       isValidId(code) &&
+                       existing().used == false &&
+                       incoming().used == true &&
+                       incoming().usedByUid == request.auth.uid &&
+                       incoming().code == existing().code &&
+                       incoming().createdByUid == existing().createdByUid &&
+                       incoming().planTier == existing().planTier &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['used', 'usedByUid', 'usedAt']) &&
+                       isValidActivationCode(incoming())
+                     );
+
+      allow delete: if isAdmin();
+    }
+
+    match /neighborhood_sponsors/{sponsorId} {
+      allow get, list: if isSignedIn() &&
+                          (resource.data.active == true || resource.data.ownerUid == request.auth.uid || isAdmin());
+
+      allow create: if isSignedIn() &&
+                       isValidId(sponsorId) &&
+                       incoming().sponsorId == sponsorId &&
+                       incoming().keys().hasAll([
+                         'sponsorId', 'ownerUid', 'businessName', 'categoryLabel',
+                         'phone', 'paymentMethod', 'active', 'status', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'sponsorId', 'ownerUid', 'businessName', 'categoryLabel',
+                         'description', 'phone', 'municipality', 'paymentMethod',
+                         'mpOperationId', 'active', 'status', 'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidNeighborhoodSponsor(incoming()) &&
+                       (
+                         isAdmin() ||
+                         (incoming().ownerUid == request.auth.uid &&
+                          incoming().active == false &&
+                          incoming().status == 'PENDING' &&
+                          incoming().paymentMethod == 'MERCADO_PAGO' &&
+                          incoming().mpOperationId is string &&
+                          incoming().mpOperationId.size() >= 4)
+                       );
+
+      allow update: if isAdmin() &&
+                       isValidId(sponsorId) &&
+                       isValidNeighborhoodSponsor(incoming()) &&
+                       incoming().sponsorId == existing().sponsorId &&
+                       incoming().ownerUid == existing().ownerUid &&
+                       incoming().createdAt == existing().createdAt;
+
+      allow delete: if isAdmin() || (isSignedIn() && resource.data.ownerUid == request.auth.uid);
+    }
+
+    match /app_config/{docId} {
+      allow get: if isSignedIn();
+      allow list: if isAdmin();
+      allow create, update: if isAdmin() && isValidAppMonetizationConfig(incoming());
+      allow delete: if isAdmin();
     }
 
     match /municipality_chats/{muniId}/chat_messages/{messageId} {

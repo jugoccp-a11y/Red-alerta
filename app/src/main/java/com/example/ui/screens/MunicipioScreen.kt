@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -17,7 +18,9 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccountBalance
 import androidx.compose.material.icons.filled.Air
@@ -25,12 +28,17 @@ import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.LocalHospital
 import androidx.compose.material.icons.filled.LocalPolice
 import androidx.compose.material.icons.filled.OpenInNew
+import androidx.compose.material.icons.filled.Payments
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Shield
+import androidx.compose.material.icons.filled.Storefront
 import androidx.compose.material.icons.filled.Thunderstorm
 import androidx.compose.material.icons.filled.Traffic
 import androidx.compose.material.icons.filled.WaterDrop
 import androidx.compose.material.icons.filled.WbSunny
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -39,8 +47,10 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -53,15 +63,20 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.data.ActiveZoneInfo
+import com.example.data.AppMonetizationConfig
 import com.example.data.BuenosAiresCatalog
+import com.example.data.DEFAULT_MP_ALIAS
+import com.example.data.DEFAULT_SPONSOR_ARS
 import com.example.data.EmergencyContactItem
 import com.example.data.MunicipalBulletinCategory
 import com.example.data.MunicipalBulletinItem
 import com.example.data.MunicipalWeatherInfo
+import com.example.data.NeighborhoodSponsor
 import com.example.data.UserProfile
 import com.example.ui.components.StrategicSponsorBanner
 import com.example.ui.theme.CautionAmber
 import com.example.ui.theme.CivicSky
+import com.example.ui.theme.NightCanvas
 import com.example.ui.theme.PanicCrimson
 import com.example.ui.theme.SafeEmerald
 import com.example.utils.EmergencyActions
@@ -74,10 +89,27 @@ fun MunicipioScreen(
     weather: MunicipalWeatherInfo?,
     bulletins: List<MunicipalBulletinItem>,
     isLoadingBulletins: Boolean,
-    onRefreshBulletins: () -> Unit
+    startIoAppId: String,
+    activeGlobalSponsors: List<NeighborhoodSponsor>,
+    monetizationConfig: AppMonetizationConfig?,
+    isBusy: Boolean,
+    onRefreshBulletins: () -> Unit,
+    onSubmitSponsor: (
+        businessName: String,
+        categoryLabel: String,
+        description: String,
+        phone: String,
+        mpOperationId: String,
+        onSuccess: () -> Unit
+    ) -> Unit,
+    onNotifyMessage: (String) -> Unit
 ) {
     val context = LocalContext.current
     var selectedCategory by remember { mutableStateOf<MunicipalBulletinCategory?>(null) }
+    var showSponsorDialog by remember { mutableStateOf(false) }
+
+    val mpAlias = monetizationConfig?.mpAlias?.takeIf { it.isNotBlank() } ?: DEFAULT_MP_ALIAS
+    val sponsorMonthlyArs = monetizationConfig?.sponsorMonthlyArs?.takeIf { it > 0L } ?: DEFAULT_SPONSOR_ARS
 
     val contacts = remember(activeZone.municipality) {
         BuenosAiresCatalog.directoryForMunicipality(activeZone.municipality)
@@ -146,9 +178,14 @@ fun MunicipioScreen(
             )
         }
 
-        // Único espacio estratégico no intrusivo (lejos del pánico y de Familia/GPS)
+        // Convivencia simultánea: Start.io + Comercios Amigos globales (sin segmentación por zona)
         item {
-            StrategicSponsorBanner(municipality = activeZone.municipality)
+            StrategicSponsorBanner(
+                municipality = activeZone.municipality,
+                startIoAppId = startIoAppId,
+                activeSponsors = activeGlobalSponsors,
+                onOpenSponsorFlow = { showSponsorDialog = true }
+            )
         }
 
         // Categorías de avisos oficiales
@@ -294,6 +331,161 @@ fun MunicipioScreen(
             )
         }
     }
+
+    if (showSponsorDialog) {
+        SponsorMercadoPagoDialog(
+            defaultPhone = profile.phone,
+            mpAlias = mpAlias,
+            sponsorMonthlyArs = sponsorMonthlyArs,
+            isBusy = isBusy,
+            onOpenMercadoPago = {
+                EmergencyActions.openMercadoPagoTransfer(context, mpAlias)
+                onNotifyMessage("Alias '$mpAlias' copiado. Realizá la transferencia en Mercado Pago y cargá el N° de operación.")
+            },
+            onDismiss = { showSponsorDialog = false },
+            onSubmit = { businessName, categoryLabel, description, phone, opId ->
+                onSubmitSponsor(businessName, categoryLabel, description, phone, opId) {
+                    showSponsorDialog = false
+                }
+            }
+        )
+    }
+}
+
+@Composable
+private fun SponsorMercadoPagoDialog(
+    defaultPhone: String,
+    mpAlias: String,
+    sponsorMonthlyArs: Long,
+    isBusy: Boolean,
+    onOpenMercadoPago: () -> Unit,
+    onDismiss: () -> Unit,
+    onSubmit: (businessName: String, categoryLabel: String, description: String, phone: String, mpOperationId: String) -> Unit
+) {
+    var businessName by remember { mutableStateOf("") }
+    var categoryLabel by remember { mutableStateOf("") }
+    var description by remember { mutableStateOf("") }
+    var phone by remember(defaultPhone) { mutableStateOf(defaultPhone) }
+    var mpOperationId by remember { mutableStateOf("") }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        icon = { Icon(Icons.Filled.Storefront, contentDescription = null, tint = SafeEmerald) },
+        title = { Text("Auspiciar comercio amigo") },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    text = "Tu comercio se mostrará en TODA la red de RedActiva sin filtro por municipio, conviviendo con los anuncios.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                OutlinedTextField(
+                    value = businessName,
+                    onValueChange = { if (it.length <= 60) businessName = it },
+                    label = { Text("Nombre del comercio *") },
+                    placeholder = { Text("Ej. Farmacia San Martín") },
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("sponsor_business_name_input")
+                )
+                OutlinedTextField(
+                    value = categoryLabel,
+                    onValueChange = { if (it.length <= 50) categoryLabel = it },
+                    label = { Text("Rubro *") },
+                    placeholder = { Text("Ej. Farmacia 24hs / Ferretería") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = description,
+                    onValueChange = { if (it.length <= 140) description = it },
+                    label = { Text("Promo o detalle breve (opcional)") },
+                    placeholder = { Text("Ej. 10% dto. a vecinos de RedActiva") },
+                    maxLines = 2,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = phone,
+                    onValueChange = { if (it.length <= 25) phone = it },
+                    label = { Text("Teléfono / WhatsApp *") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceVariant,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = "Pago por Mercado Pago · $$sponsorMonthlyArs ARS/mes",
+                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                            color = SafeEmerald
+                        )
+                        Text(
+                            text = "Alias: $mpAlias (se copia automáticamente al abrir Mercado Pago)",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = CivicSky
+                        )
+                        Button(
+                            onClick = onOpenMercadoPago,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = CivicSky,
+                                contentColor = NightCanvas
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .defaultMinSize(minHeight = 48.dp)
+                                .testTag("sponsor_open_mp_button")
+                        ) {
+                            Icon(Icons.Filled.Payments, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text("Mercado Pago (alias $mpAlias)", fontWeight = FontWeight.Bold)
+                        }
+                        OutlinedTextField(
+                            value = mpOperationId,
+                            onValueChange = { if (it.length <= 60) mpOperationId = it },
+                            label = { Text("N° de operación de Mercado Pago *") },
+                            placeholder = { Text("Pegá el número del comprobante") },
+                            singleLine = true,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("sponsor_mp_operation_input")
+                        )
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { onSubmit(businessName, categoryLabel, description, phone, mpOperationId) },
+                enabled = !isBusy &&
+                    businessName.trim().length >= 2 &&
+                    categoryLabel.trim().length >= 2 &&
+                    phone.trim().length >= 6 &&
+                    mpOperationId.trim().length >= 4,
+                colors = ButtonDefaults.buttonColors(containerColor = SafeEmerald, contentColor = NightCanvas),
+                modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+            ) {
+                Text("Publicar comercio", fontWeight = FontWeight.Bold)
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Cancelar")
+            }
+        }
+    )
 }
 
 @Composable

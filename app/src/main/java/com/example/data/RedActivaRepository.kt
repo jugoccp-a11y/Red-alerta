@@ -11,18 +11,35 @@ import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
 import com.google.firebase.firestore.snapshots
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.tasks.await
+import kotlinx.coroutines.withContext
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONObject
+import java.net.InetAddress
+import java.net.URI
 import java.util.UUID
+import java.util.concurrent.TimeUnit
 
 class RedActivaRepository(
     private val db: FirebaseFirestore,
     private val auth: FirebaseAuth = Firebase.auth
 ) {
+    private val verifyHttpClient: OkHttpClient by lazy {
+        OkHttpClient.Builder()
+            .connectTimeout(10, TimeUnit.SECONDS)
+            .readTimeout(10, TimeUnit.SECONDS)
+            .writeTimeout(10, TimeUnit.SECONDS)
+            .build()
+    }
     constructor(context: Context) : this(
         FirebaseFirestore.getInstance(
             context.applicationContext.getString(R.string.firestore_database_id)
@@ -32,6 +49,17 @@ class RedActivaRepository(
     private fun requireUserId(): String {
         return auth.currentUser?.uid
             ?: throw IllegalStateException("Debes iniciar sesión con Google para operar en Red Activa.")
+    }
+
+    fun isOwnerAdmin(): Boolean {
+        val user = auth.currentUser ?: return false
+        return user.email.equals(ADMIN_OWNER_EMAIL, ignoreCase = true) && user.isEmailVerified
+    }
+
+    private fun requireAdmin() {
+        if (!isOwnerAdmin()) {
+            throw SecurityException("Acceso restringido al administrador propietario.")
+        }
     }
 
     private fun <T> Flow<T>.logFirestoreErrors(uid: String, operationType: OperationType, path: String): Flow<T> =
@@ -328,6 +356,112 @@ class RedActivaRepository(
                 .snapshots()
                 .map { snapshot ->
                     snapshot.toObjects(CameraInquiry::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        .sortedByDescending { it.createdAt?.seconds ?: Long.MAX_VALUE }
+                }
+                .logFirestoreErrors(uid, OperationType.LIST, path)
+        )
+    }
+
+    fun observeMyPlusRequests(userId: String): Flow<List<PlusRequest>> = flow {
+        val uid = requireUserId()
+        check(uid == userId) { "Sesión cambiada; lectura bloqueada." }
+        val path = "plus_requests"
+        emitAll(
+            db.collection("plus_requests")
+                .whereEqualTo("userId", userId)
+                .snapshots()
+                .map { snapshot ->
+                    snapshot.toObjects(PlusRequest::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        .sortedByDescending { it.createdAt?.seconds ?: Long.MAX_VALUE }
+                }
+                .logFirestoreErrors(uid, OperationType.LIST, path)
+        )
+    }
+
+    fun observeActiveGlobalSponsors(): Flow<List<NeighborhoodSponsor>> = flow {
+        val uid = requireUserId()
+        val path = "neighborhood_sponsors"
+        emitAll(
+            db.collection("neighborhood_sponsors")
+                .whereEqualTo("active", true)
+                .snapshots()
+                .map { snapshot ->
+                    snapshot.toObjects(NeighborhoodSponsor::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        .sortedByDescending { it.updatedAt?.seconds ?: Long.MAX_VALUE }
+                }
+                .logFirestoreErrors(uid, OperationType.LIST, path)
+        )
+    }
+
+    fun observeMonetizationConfig(): Flow<AppMonetizationConfig?> = flow {
+        val uid = requireUserId()
+        val path = "app_config/monetization"
+        emitAll(
+            db.collection("app_config").document("monetization")
+                .snapshots()
+                .map { snapshot ->
+                    if (snapshot.exists()) {
+                        snapshot.toObject(AppMonetizationConfig::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                    } else null
+                }
+                .logFirestoreErrors(uid, OperationType.GET, path)
+        )
+    }
+
+    fun observeAllPlusRequestsForAdmin(): Flow<List<PlusRequest>> = flow {
+        val uid = requireUserId()
+        requireAdmin()
+        val path = "plus_requests"
+        emitAll(
+            db.collection("plus_requests")
+                .snapshots()
+                .map { snapshot ->
+                    snapshot.toObjects(PlusRequest::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        .sortedByDescending { it.createdAt?.seconds ?: Long.MAX_VALUE }
+                }
+                .logFirestoreErrors(uid, OperationType.LIST, path)
+        )
+    }
+
+    fun observeAllUsersForAdmin(): Flow<List<UserProfile>> = flow {
+        val uid = requireUserId()
+        requireAdmin()
+        val path = "users"
+        emitAll(
+            db.collection("users")
+                .snapshots()
+                .map { snapshot ->
+                    snapshot.toObjects(UserProfile::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        .sortedByDescending { it.updatedAt?.seconds ?: 0L }
+                }
+                .logFirestoreErrors(uid, OperationType.LIST, path)
+        )
+    }
+
+    fun observeActivationCodesAdmin(): Flow<List<ActivationCodeEntry>> = flow {
+        val uid = requireUserId()
+        requireAdmin()
+        val path = "activation_codes"
+        emitAll(
+            db.collection("activation_codes")
+                .snapshots()
+                .map { snapshot ->
+                    snapshot.toObjects(ActivationCodeEntry::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        .sortedByDescending { it.createdAt?.seconds ?: Long.MAX_VALUE }
+                }
+                .logFirestoreErrors(uid, OperationType.LIST, path)
+        )
+    }
+
+    fun observeAllSponsorsAdmin(): Flow<List<NeighborhoodSponsor>> = flow {
+        val uid = requireUserId()
+        requireAdmin()
+        val path = "neighborhood_sponsors"
+        emitAll(
+            db.collection("neighborhood_sponsors")
+                .snapshots()
+                .map { snapshot ->
+                    snapshot.toObjects(NeighborhoodSponsor::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
                         .sortedByDescending { it.createdAt?.seconds ?: Long.MAX_VALUE }
                 }
                 .logFirestoreErrors(uid, OperationType.LIST, path)
@@ -676,15 +810,14 @@ class RedActivaRepository(
         }
     }
 
-    suspend fun updatePlanTier(targetTier: PlanTier): Result<Unit> {
-        var path = "users/${auth.currentUser?.uid ?: "unauthenticated"}"
+    suspend fun downgradeToFreePlan(): Result<Unit> {
+        val uidOrPlaceholder = auth.currentUser?.uid ?: "unauthenticated"
+        val path = "users/$uidOrPlaceholder"
         return try {
             val uid = requireUserId()
-            val ref = db.collection("users").document(uid)
-            path = ref.path
-            ref.update(
+            db.collection("users").document(uid).update(
                 mapOf(
-                    "planTier" to targetTier.name,
+                    "planTier" to PlanTier.FREE.name,
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
             ).await()
@@ -697,39 +830,428 @@ class RedActivaRepository(
         }
     }
 
+    private fun isSafePublicHttpsUrl(rawUrl: String): Boolean {
+        val trimmed = rawUrl.trim()
+        if (trimmed.isEmpty()) return false
+        val uri = runCatching { URI(trimmed) }.getOrNull() ?: return false
+        if (!uri.scheme.equals("https", ignoreCase = true)) return false
+        val host = uri.host?.lowercase() ?: return false
+        if (host == "localhost" || host.endsWith(".local") || host.endsWith(".internal")) return false
+        val addr = runCatching { InetAddress.getByName(host) }.getOrNull()
+        if (addr != null) {
+            if (addr.isAnyLocalAddress || addr.isLoopbackAddress || addr.isLinkLocalAddress || addr.isSiteLocalAddress) {
+                return false
+            }
+        }
+        return true
+    }
+
+    private suspend fun callPaymentVerifyEndpoint(
+        verifyUrl: String,
+        payloadJson: JSONObject
+    ): Result<JSONObject> = withContext(Dispatchers.IO) {
+        try {
+            if (!isSafePublicHttpsUrl(verifyUrl)) {
+                return@withContext Result.failure(IllegalArgumentException("URL de verificación inválida."))
+            }
+            val idToken = auth.currentUser?.getIdToken(false)?.await()?.token
+                ?: return@withContext Result.failure(IllegalStateException("Sesión sin token válido."))
+            val body = payloadJson.toString().toRequestBody("application/json; charset=utf-8".toMediaType())
+            val req = Request.Builder()
+                .url(verifyUrl.trim())
+                .addHeader("Authorization", "Bearer $idToken")
+                .post(body)
+                .build()
+            verifyHttpClient.newCall(req).execute().use { resp ->
+                val text = resp.body?.string().orEmpty()
+                if (!resp.isSuccessful) {
+                    return@withContext Result.failure(IllegalStateException("Verificación automática HTTP ${resp.code}"))
+                }
+                val json = runCatching { JSONObject(text) }.getOrDefault(JSONObject())
+                Result.success(json)
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
     suspend fun submitPlusRequest(
         profile: UserProfile,
         transferReference: String,
-        activateTrialNow: Boolean
-    ): Result<Unit> {
+        paymentVerifyUrl: String = ""
+    ): Result<String> {
         var path = "plus_requests"
         return try {
             val uid = requireUserId()
-            val refText = transferReference.trim().take(80).ifBlank { "PRUEBA-7-DIAS" }
-            require(refText.length >= 2) { "Ingresá un comprobante o referencia." }
+            val refText = transferReference.trim().take(80)
+            require(refText.length >= 6 && refText.any { it.isDigit() }) {
+                "Ingresá el N° de operación real de Mercado Pago (mín. 6 caracteres con números)."
+            }
             val docId = "plus_${UUID.randomUUID().toString().replace("-", "").take(16)}"
             val docRef = db.collection("plus_requests").document(docId)
             path = docRef.path
+            val payload = mutableMapOf<String, Any>(
+                "userId" to uid,
+                "fullName" to profile.fullName.take(60).ifBlank { "Vecino" },
+                "barrioId" to profile.barrioId,
+                "transferReference" to refText,
+                "amountArs" to DEFAULT_PLUS_ARS,
+                "status" to "PENDING",
+                "createdAt" to FieldValue.serverTimestamp(),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            val userEmail = auth.currentUser?.email.orEmpty().trim().take(120)
+            if (userEmail.isNotBlank()) {
+                payload["userEmail"] = userEmail
+            }
+            docRef.set(payload).await()
+
+            val cleanVerifyUrl = paymentVerifyUrl.trim()
+            if (cleanVerifyUrl.isNotEmpty()) {
+                val verifyResult = callPaymentVerifyEndpoint(
+                    cleanVerifyUrl,
+                    JSONObject().apply {
+                        put("type", "PLUS")
+                        put("operationId", refText)
+                        put("requestId", docId)
+                        put("uid", uid)
+                        put("amountArs", DEFAULT_PLUS_ARS)
+                    }
+                ).getOrNull()
+                if (verifyResult != null && verifyResult.optBoolean("verified", false)) {
+                    val codeFromServer = verifyResult.optString("activationCode", "").trim()
+                    if (codeFromServer.isNotEmpty()) {
+                        redeemActivationCode(codeFromServer).getOrThrow()
+                    }
+                    return Result.success("¡Pago corroborado al instante! Plan Familia Plus activado.")
+                }
+            }
+
+            Result.success(
+                "Comprobante #$refText enviado. Si pagaste por Mercado Pago, se valida en minutos o podés usar tu código de activación."
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun redeemActivationCode(rawCode: String): Result<Unit> {
+        val cleanCode = rawCode.trim().uppercase().take(40)
+        var path = "activation_codes/$cleanCode"
+        return try {
+            val uid = requireUserId()
+            require(cleanCode.matches(Regex("^[A-Z0-9_\\-]{6,40}$"))) {
+                "Ingresá un código de activación válido (ej. RA-PLUS-XXXXXX)."
+            }
+            val codeRef = db.collection("activation_codes").document(cleanCode)
+            val snap = codeRef.get().await()
+            if (!snap.exists()) {
+                throw IllegalStateException("Código inexistente. Verificá que esté bien escrito.")
+            }
+            val used = snap.getBoolean("used") ?: true
+            if (used) {
+                throw IllegalStateException("Ese código de activación ya fue utilizado.")
+            }
+
+            val userRef = db.collection("users").document(uid)
+            val batch = db.batch()
+            batch.update(
+                codeRef,
+                mapOf(
+                    "used" to true,
+                    "usedByUid" to uid,
+                    "usedAt" to FieldValue.serverTimestamp()
+                )
+            )
+            batch.update(
+                userRef,
+                mapOf(
+                    "planTier" to PlanTier.PLUS.name,
+                    "redeemedCode" to cleanCode,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            )
+            path = "${codeRef.path}+${userRef.path}"
+            batch.commit().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun submitGlobalSponsor(
+        profile: UserProfile,
+        businessName: String,
+        categoryLabel: String,
+        description: String,
+        phone: String,
+        mpOperationId: String,
+        paymentVerifyUrl: String = ""
+    ): Result<String> {
+        var path = "neighborhood_sponsors"
+        return try {
+            val uid = requireUserId()
+            val cleanBusiness = businessName.trim().take(60)
+            val cleanCategory = categoryLabel.trim().take(50)
+            val cleanDesc = description.trim().take(140)
+            val cleanPhone = phone.trim().take(25)
+            val cleanOpId = mpOperationId.trim().take(60)
+
+            require(cleanBusiness.length >= 2) { "Ingresá el nombre del comercio (mín. 2 caracteres)." }
+            require(cleanCategory.length >= 2) { "Indicá el rubro o categoría." }
+            require(cleanPhone.length >= 6) { "Ingresá un teléfono o WhatsApp válido." }
+            require(cleanOpId.length >= 4) { "Ingresá el N° de operación de Mercado Pago (mín. 4 caracteres)." }
+
+            val sponsorId = "spon_${UUID.randomUUID().toString().replace("-", "").take(16)}"
+            val docRef = db.collection("neighborhood_sponsors").document(sponsorId)
+            path = docRef.path
             docRef.set(
                 mapOf(
-                    "userId" to uid,
-                    "fullName" to profile.fullName.take(60),
-                    "barrioId" to profile.barrioId,
-                    "transferReference" to refText,
-                    "amountArs" to 1900L,
-                    "status" to if (activateTrialNow) "TRIAL_ACTIVE" else "PENDING",
-                    "createdAt" to FieldValue.serverTimestamp()
+                    "sponsorId" to sponsorId,
+                    "ownerUid" to uid,
+                    "businessName" to cleanBusiness,
+                    "categoryLabel" to cleanCategory,
+                    "description" to cleanDesc,
+                    "phone" to cleanPhone,
+                    "municipality" to profile.municipality.trim().take(60),
+                    "paymentMethod" to "MERCADO_PAGO",
+                    "mpOperationId" to cleanOpId,
+                    "active" to false,
+                    "status" to "PENDING",
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
                 )
             ).await()
 
-            if (activateTrialNow) {
-                updatePlanTier(PlanTier.PLUS).getOrThrow()
+            val cleanVerifyUrl = paymentVerifyUrl.trim()
+            if (cleanVerifyUrl.isNotEmpty()) {
+                val verifyResult = callPaymentVerifyEndpoint(
+                    cleanVerifyUrl,
+                    JSONObject().apply {
+                        put("type", "SPONSOR")
+                        put("operationId", cleanOpId)
+                        put("sponsorId", sponsorId)
+                        put("uid", uid)
+                    }
+                ).getOrNull()
+                if (verifyResult != null && verifyResult.optBoolean("verified", false)) {
+                    return Result.success("¡Pago corroborado! Tu Comercio Amigo '$cleanBusiness' ya está publicado en toda la red.")
+                }
             }
+
+            Result.success(
+                "Solicitud de Comercio Amigo '$cleanBusiness' enviada con operación #$cleanOpId. Se publicará globalmente al corroborarse el pago."
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun approvePlusRequestAdmin(request: PlusRequest): Result<Unit> {
+        val path = "plus_requests/${request.id}"
+        return try {
+            requireUserId()
+            requireAdmin()
+            val batch = db.batch()
+            batch.update(
+                db.collection("plus_requests").document(request.id),
+                mapOf(
+                    "status" to "APPROVED",
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            )
+            batch.update(
+                db.collection("users").document(request.userId),
+                mapOf(
+                    "planTier" to PlanTier.PLUS.name,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            )
+            batch.commit().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun rejectPlusRequestAdmin(requestId: String): Result<Unit> {
+        val path = "plus_requests/$requestId"
+        return try {
+            requireUserId()
+            requireAdmin()
+            db.collection("plus_requests").document(requestId).update(
+                mapOf(
+                    "status" to "REJECTED",
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun setUserPlanByAdmin(targetUid: String, tier: PlanTier): Result<Unit> {
+        val path = "users/$targetUid"
+        return try {
+            requireUserId()
+            requireAdmin()
+            db.collection("users").document(targetUid).update(
+                mapOf(
+                    "planTier" to tier.name,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun createActivationCodeAdmin(note: String): Result<String> {
+        val suffix = UUID.randomUUID().toString().replace("-", "").uppercase().take(6)
+        val code = "RA-PLUS-$suffix"
+        val path = "activation_codes/$code"
+        return try {
+            val uid = requireUserId()
+            requireAdmin()
+            val payload = mutableMapOf<String, Any>(
+                "code" to code,
+                "createdByUid" to uid,
+                "planTier" to PlanTier.PLUS.name,
+                "used" to false,
+                "createdAt" to FieldValue.serverTimestamp()
+            )
+            val cleanNote = note.trim().take(80)
+            if (cleanNote.isNotBlank()) {
+                payload["note"] = cleanNote
+            }
+            db.collection("activation_codes").document(code).set(payload).await()
+            Result.success(code)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updateSponsorStatusAdmin(sponsorId: String, active: Boolean, status: String): Result<Unit> {
+        val path = "neighborhood_sponsors/$sponsorId"
+        return try {
+            requireUserId()
+            requireAdmin()
+            db.collection("neighborhood_sponsors").document(sponsorId).update(
+                mapOf(
+                    "active" to active,
+                    "status" to status,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun createSponsorAdmin(
+        businessName: String,
+        categoryLabel: String,
+        description: String,
+        phone: String,
+        municipality: String
+    ): Result<Unit> {
+        val sponsorId = "spon_${UUID.randomUUID().toString().replace("-", "").take(16)}"
+        val path = "neighborhood_sponsors/$sponsorId"
+        return try {
+            val uid = requireUserId()
+            requireAdmin()
+            val cleanBusiness = businessName.trim().take(60)
+            val cleanCategory = categoryLabel.trim().take(50)
+            val cleanPhone = phone.trim().take(25)
+            require(cleanBusiness.length >= 2 && cleanCategory.length >= 2 && cleanPhone.length >= 6) {
+                "Completá nombre, rubro y teléfono del comercio."
+            }
+            db.collection("neighborhood_sponsors").document(sponsorId).set(
+                mapOf(
+                    "sponsorId" to sponsorId,
+                    "ownerUid" to uid,
+                    "businessName" to cleanBusiness,
+                    "categoryLabel" to cleanCategory,
+                    "description" to description.trim().take(140),
+                    "phone" to cleanPhone,
+                    "municipality" to municipality.trim().take(60),
+                    "paymentMethod" to "ADMIN",
+                    "mpOperationId" to "ADMIN",
+                    "active" to true,
+                    "status" to "ACTIVE",
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun saveMonetizationConfigAdmin(
+        startIoAppId: String,
+        mpAlias: String,
+        paymentVerifyUrl: String,
+        sponsorMonthlyArs: Long,
+        plusMonthlyArs: Long
+    ): Result<Unit> {
+        val path = "app_config/monetization"
+        return try {
+            requireUserId()
+            requireAdmin()
+            val cleanAlias = mpAlias.trim().take(40).ifBlank { DEFAULT_MP_ALIAS }
+            val cleanUrl = paymentVerifyUrl.trim().take(200)
+            if (cleanUrl.isNotEmpty() && !isSafePublicHttpsUrl(cleanUrl)) {
+                throw IllegalArgumentException("La URL de verificación automática debe comenzar con https:// y apuntar a un servidor público.")
+            }
+            db.collection("app_config").document("monetization").set(
+                mapOf(
+                    "startIoAppId" to startIoAppId.trim().take(40),
+                    "mpAlias" to cleanAlias,
+                    "paymentVerifyUrl" to cleanUrl,
+                    "sponsorMonthlyArs" to sponsorMonthlyArs.coerceIn(0L, 1_000_000L),
+                    "plusMonthlyArs" to plusMonthlyArs.coerceIn(0L, 1_000_000L),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
             Result.failure(e)
         }
     }

@@ -18,6 +18,10 @@ const val PRESENCE_TTL_MS = 6L * 60L * 1000L // Dispositivos activos en primer o
 const val MAX_FREE_FAMILY_LINKS = 2
 const val CHAT_MAX_CHARS = 120
 const val CHAT_COOLDOWN_SECONDS = 45
+const val ADMIN_OWNER_EMAIL = "jugoccp@gmail.com"
+const val DEFAULT_MP_ALIAS = "red-activa"
+const val DEFAULT_PLUS_ARS = 1900L
+const val DEFAULT_SPONSOR_ARS = 5000L
 
 enum class PlanTier(val label: String) {
     FREE("Plan Vecino (Gratis)"),
@@ -57,6 +61,7 @@ data class UserProfile(
     val latitude: Double = -34.6037,
     val longitude: Double = -58.3816,
     val planTier: String = PlanTier.FREE.name,
+    val redeemedCode: String = "",
     val inviteCode: String = "",
     val invitedByCode: String = "",
     val invitedNeighborsCount: Long = 0L,
@@ -288,11 +293,58 @@ data class PlusRequest(
     @DocumentId val id: String = "",
     val userId: String = "",
     val fullName: String = "",
+    val userEmail: String = "",
     val barrioId: String = "",
     val transferReference: String = "",
-    val amountArs: Long = 1900L,
-    val status: String = "TRIAL_ACTIVE",
-    @ServerTimestamp val createdAt: Timestamp? = null
+    val amountArs: Long = DEFAULT_PLUS_ARS,
+    val status: String = "PENDING",
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class ActivationCodeEntry(
+    @DocumentId val id: String = "",
+    val code: String = "",
+    val createdByUid: String = "",
+    val planTier: String = PlanTier.PLUS.name,
+    val used: Boolean = false,
+    val usedByUid: String = "",
+    val note: String = "",
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val usedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class NeighborhoodSponsor(
+    @DocumentId val id: String = "",
+    val sponsorId: String = "",
+    val ownerUid: String = "",
+    val businessName: String = "",
+    val categoryLabel: String = "",
+    val description: String = "",
+    val phone: String = "",
+    val municipality: String = "",
+    val paymentMethod: String = "MERCADO_PAGO",
+    val mpOperationId: String = "",
+    val active: Boolean = false,
+    val status: String = "PENDING",
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class AppMonetizationConfig(
+    @DocumentId val id: String = "",
+    val startIoAppId: String = "",
+    val mpAlias: String = DEFAULT_MP_ALIAS,
+    val paymentVerifyUrl: String = "",
+    val sponsorMonthlyArs: Long = DEFAULT_SPONSOR_ARS,
+    val plusMonthlyArs: Long = DEFAULT_PLUS_ARS,
+    @ServerTimestamp val updatedAt: Timestamp? = null
 )
 
 @Keep

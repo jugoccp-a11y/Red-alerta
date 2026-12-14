@@ -4,7 +4,9 @@ import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.ActiveZoneInfo
+import com.example.data.ActivationCodeEntry
 import com.example.data.AlertMessage
+import com.example.data.AppMonetizationConfig
 import com.example.data.BarrioStats
 import com.example.data.BuenosAiresCatalog
 import com.example.data.CHAT_COOLDOWN_SECONDS
@@ -18,9 +20,11 @@ import com.example.data.IncidentReport
 import com.example.data.MunicipalBulletinItem
 import com.example.data.MunicipalWeatherInfo
 import com.example.data.MunicipalityChatMessage
+import com.example.data.NeighborhoodSponsor
 import com.example.data.PANIC_RADIUS_METERS
 import com.example.data.PanicAlert
 import com.example.data.PlanTier
+import com.example.data.PlusRequest
 import com.example.data.REPORT_MAP_TTL_MS
 import com.example.data.RedActivaRepository
 import com.example.data.RelativeHabitualZone
@@ -285,6 +289,37 @@ class RedActivaViewModel(
     val cameraInquiriesState: StateFlow<UiState<List<CameraInquiry>>> =
         repository.observeCameraInquiries(currentUserId)
             .toUiStateFlow("Error al observar consultas de cámaras")
+
+    val isOwnerAdmin: Boolean
+        get() = repository.isOwnerAdmin()
+
+    val myPlusRequestsState: StateFlow<UiState<List<PlusRequest>>> =
+        repository.observeMyPlusRequests(currentUserId)
+            .toUiStateFlow("Error al observar solicitudes Plus")
+
+    val activeGlobalSponsorsState: StateFlow<UiState<List<NeighborhoodSponsor>>> =
+        repository.observeActiveGlobalSponsors()
+            .toUiStateFlow("Error al cargar Comercios Amigos")
+
+    val monetizationConfigState: StateFlow<UiState<AppMonetizationConfig?>> =
+        repository.observeMonetizationConfig()
+            .toUiStateFlow("Error al cargar configuración de monetización")
+
+    val adminPlusRequestsState: StateFlow<UiState<List<PlusRequest>>> =
+        (if (isOwnerAdmin) repository.observeAllPlusRequestsForAdmin() else flowOf(emptyList()))
+            .toUiStateFlow("Error al cargar solicitudes Plus (Admin)")
+
+    val adminUsersState: StateFlow<UiState<List<UserProfile>>> =
+        (if (isOwnerAdmin) repository.observeAllUsersForAdmin() else flowOf(emptyList()))
+            .toUiStateFlow("Error al cargar usuarios (Admin)")
+
+    val adminActivationCodesState: StateFlow<UiState<List<ActivationCodeEntry>>> =
+        (if (isOwnerAdmin) repository.observeActivationCodesAdmin() else flowOf(emptyList()))
+            .toUiStateFlow("Error al cargar códigos de activación")
+
+    val adminAllSponsorsState: StateFlow<UiState<List<NeighborhoodSponsor>>> =
+        (if (isOwnerAdmin) repository.observeAllSponsorsAdmin() else flowOf(emptyList()))
+            .toUiStateFlow("Error al cargar Comercios Amigos (Admin)")
 
     private val _selectedAlertId = MutableStateFlow<String?>(null)
     val selectedAlertId: StateFlow<String?> = _selectedAlertId.asStateFlow()
@@ -1305,27 +1340,182 @@ class RedActivaViewModel(
         }
     }
 
-    fun activatePlusOrRequest(profile: UserProfile, transferRef: String, activateTrialNow: Boolean) {
+    fun submitPlusPayment(profile: UserProfile, transferRef: String) {
+        val verifyUrl = (monetizationConfigState.value as? UiState.Success)?.data?.paymentVerifyUrl.orEmpty()
         viewModelScope.launch {
             _isBusy.value = true
-            val res = repository.submitPlusRequest(profile, transferRef, activateTrialNow)
+            val res = repository.submitPlusRequest(profile, transferRef, verifyUrl)
             _isBusy.value = false
-            res.onSuccess {
-                _actionMessage.value = if (activateTrialNow) {
-                    "¡Plan Familia Plus activado! Ya podés vincular familiares ilimitados."
-                } else {
-                    "Comprobante enviado. Activación Plan Familia Plus ($1.900 ARS/mes) registrada."
-                }
+            res.onSuccess { msg ->
+                _actionMessage.value = msg
             }.onFailure {
-                _actionMessage.value = it.localizedMessage ?: "No se pudo procesar el Plan Familia Plus"
+                _actionMessage.value = it.localizedMessage ?: "No se pudo procesar el comprobante"
             }
         }
     }
 
-    fun switchPlanPreview(tier: PlanTier) {
+    fun redeemActivationCode(code: String, onSuccess: () -> Unit = {}) {
         viewModelScope.launch {
-            repository.updatePlanTier(tier)
-                .onSuccess { _actionMessage.value = "Cambiaste a ${tier.label}" }
+            _isBusy.value = true
+            val res = repository.redeemActivationCode(code)
+            _isBusy.value = false
+            res.onSuccess {
+                _actionMessage.value = "¡Código válido! Plan Familia Plus activado al instante."
+                onSuccess()
+            }.onFailure {
+                _actionMessage.value = it.localizedMessage ?: "No se pudo canjear el código"
+            }
+        }
+    }
+
+    fun downgradeToFreePlan() {
+        viewModelScope.launch {
+            repository.downgradeToFreePlan()
+                .onSuccess { _actionMessage.value = "Cambiaste a ${PlanTier.FREE.label}" }
+                .onFailure { _actionMessage.value = it.localizedMessage ?: "No se pudo cambiar de plan" }
+        }
+    }
+
+    fun submitGlobalSponsor(
+        profile: UserProfile,
+        businessName: String,
+        categoryLabel: String,
+        description: String,
+        phone: String,
+        mpOperationId: String,
+        onSuccess: () -> Unit = {}
+    ) {
+        val verifyUrl = (monetizationConfigState.value as? UiState.Success)?.data?.paymentVerifyUrl.orEmpty()
+        viewModelScope.launch {
+            _isBusy.value = true
+            val res = repository.submitGlobalSponsor(
+                profile = profile,
+                businessName = businessName,
+                categoryLabel = categoryLabel,
+                description = description,
+                phone = phone,
+                mpOperationId = mpOperationId,
+                paymentVerifyUrl = verifyUrl
+            )
+            _isBusy.value = false
+            res.onSuccess { msg ->
+                _actionMessage.value = msg
+                onSuccess()
+            }.onFailure {
+                _actionMessage.value = it.localizedMessage ?: "No se pudo registrar el comercio"
+            }
+        }
+    }
+
+    fun approvePlusRequestAdmin(request: PlusRequest) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            val res = repository.approvePlusRequestAdmin(request)
+            _isBusy.value = false
+            res.onSuccess {
+                _actionMessage.value = "Plan Plus aprobado y activado para ${request.fullName}."
+            }.onFailure {
+                _actionMessage.value = it.localizedMessage ?: "No se pudo aprobar la solicitud"
+            }
+        }
+    }
+
+    fun rejectPlusRequestAdmin(requestId: String) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            val res = repository.rejectPlusRequestAdmin(requestId)
+            _isBusy.value = false
+            res.onSuccess {
+                _actionMessage.value = "Solicitud rechazada."
+            }.onFailure {
+                _actionMessage.value = it.localizedMessage ?: "No se pudo rechazar"
+            }
+        }
+    }
+
+    fun setUserPlanAdmin(targetUid: String, targetName: String, tier: PlanTier) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            val res = repository.setUserPlanByAdmin(targetUid, tier)
+            _isBusy.value = false
+            res.onSuccess {
+                _actionMessage.value = "Plan de $targetName actualizado a ${tier.label}."
+            }.onFailure {
+                _actionMessage.value = it.localizedMessage ?: "No se pudo actualizar el plan"
+            }
+        }
+    }
+
+    fun generateActivationCodeAdmin(note: String, onCreated: (String) -> Unit = {}) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            val res = repository.createActivationCodeAdmin(note)
+            _isBusy.value = false
+            res.onSuccess { code ->
+                _actionMessage.value = "Código único creado: $code"
+                onCreated(code)
+            }.onFailure {
+                _actionMessage.value = it.localizedMessage ?: "No se pudo generar el código"
+            }
+        }
+    }
+
+    fun updateSponsorStatusAdmin(sponsorId: String, active: Boolean, status: String) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            val res = repository.updateSponsorStatusAdmin(sponsorId, active, status)
+            _isBusy.value = false
+            res.onSuccess {
+                _actionMessage.value = if (active) "Comercio Amigo activado en toda la red." else "Comercio actualizado ($status)."
+            }.onFailure {
+                _actionMessage.value = it.localizedMessage ?: "No se pudo actualizar el comercio"
+            }
+        }
+    }
+
+    fun createSponsorAdmin(
+        businessName: String,
+        categoryLabel: String,
+        description: String,
+        phone: String,
+        municipality: String,
+        onCreated: () -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            val res = repository.createSponsorAdmin(businessName, categoryLabel, description, phone, municipality)
+            _isBusy.value = false
+            res.onSuccess {
+                _actionMessage.value = "Comercio Amigo '$businessName' publicado globalmente."
+                onCreated()
+            }.onFailure {
+                _actionMessage.value = it.localizedMessage ?: "No se pudo publicar el comercio"
+            }
+        }
+    }
+
+    fun saveMonetizationConfigAdmin(
+        startIoAppId: String,
+        mpAlias: String,
+        paymentVerifyUrl: String,
+        sponsorMonthlyArs: Long,
+        plusMonthlyArs: Long
+    ) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            val res = repository.saveMonetizationConfigAdmin(
+                startIoAppId = startIoAppId,
+                mpAlias = mpAlias,
+                paymentVerifyUrl = paymentVerifyUrl,
+                sponsorMonthlyArs = sponsorMonthlyArs,
+                plusMonthlyArs = plusMonthlyArs
+            )
+            _isBusy.value = false
+            res.onSuccess {
+                _actionMessage.value = "Configuración global de Start.io y Mercado Pago guardada."
+            }.onFailure {
+                _actionMessage.value = it.localizedMessage ?: "No se pudo guardar la configuración"
+            }
         }
     }
 

@@ -79,10 +79,17 @@ test("User profile PII is isolated to owner and validates schema", async () => {
     bobDb.collection("users").doc(ALICE_UID).update({ planTier: "PLUS" })
   );
 
-  // Owner partial update to PLUS and medical profile succeeds; immutable createdAt tampering fails
-  await assertSucceeds(
+  // Owner CANNOT self-upgrade planTier to PLUS directly (anti-scam protection)
+  await assertFails(
     aliceDb.collection("users").doc(ALICE_UID).update({
       planTier: "PLUS",
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+
+  // Owner partial update to medical profile succeeds; immutable createdAt tampering fails
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).update({
       medicalConditions: "Hipertensión, Diabetes",
       medications: "Enalapril 10mg, Metformina",
       medicalNotes: "Grupo 0+",
@@ -479,7 +486,7 @@ test("Reports, Walk sessions, Camera inquiries, and Plus requests enforce owners
       barrioId: BARRIO_ID,
       transferReference: "MP-998877",
       amountArs: 1900,
-      status: "TRIAL_ACTIVE",
+      status: "PENDING",
       createdAt: now,
     })
   );
@@ -946,4 +953,239 @@ test("Live device presence, targeted family location sharing/request, and quick 
       .delete()
   );
 });
+
+test("Anti-scam subscriptions, admin approval, one-time codes, global sponsors, and config", async () => {
+  const adminUid = "admin_jugoccp";
+  const adminDb = testEnv.authenticatedContext(adminUid, {
+    email: "jugoccp@gmail.com",
+    email_verified: true,
+  }).firestore();
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID, {
+    email: "alice@example.com",
+    email_verified: true,
+  }).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID, {
+    email: "bob@example.com",
+    email_verified: true,
+  }).firestore();
+
+  const t1 = new Date(Date.now() - 5000);
+  // Creating profile directly as PLUS fails for regular user
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).set({
+      userId: ALICE_UID,
+      fullName: "Alice Vecina",
+      phone: "1155551111",
+      municipality: "Moreno",
+      barrioId: BARRIO_ID,
+      barrioName: "La Reja",
+      address: "Mitre 100",
+      latitude: -34.63,
+      longitude: -58.82,
+      planTier: "PLUS",
+      inviteCode: "RA-ALICE1",
+      invitedNeighborsCount: 0,
+      createdAt: t1,
+      updatedAt: t1,
+    })
+  );
+
+  // Creating FREE profiles succeeds
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).set({
+      userId: ALICE_UID,
+      fullName: "Alice Vecina",
+      phone: "1155551111",
+      municipality: "Moreno",
+      barrioId: BARRIO_ID,
+      barrioName: "La Reja",
+      address: "Mitre 100",
+      latitude: -34.63,
+      longitude: -58.82,
+      planTier: "FREE",
+      inviteCode: "RA-ALICE1",
+      invitedNeighborsCount: 0,
+      createdAt: t1,
+      updatedAt: t1,
+    })
+  );
+  await assertSucceeds(
+    bobDb.collection("users").doc(BOB_UID).set({
+      userId: BOB_UID,
+      fullName: "Bob Vecino",
+      phone: "1155552222",
+      municipality: "Morón",
+      barrioId: "moron_centro",
+      barrioName: "Morón Centro",
+      address: "Belgrano 200",
+      latitude: -34.65,
+      longitude: -58.62,
+      planTier: "FREE",
+      inviteCode: "RA-BOB001",
+      invitedNeighborsCount: 0,
+      createdAt: t1,
+      updatedAt: t1,
+    })
+  );
+
+  // Regular user cannot create APPROVED plus_request
+  await assertFails(
+    aliceDb.collection("plus_requests").doc("req_bad").set({
+      userId: ALICE_UID,
+      fullName: "Alice Vecina",
+      barrioId: BARRIO_ID,
+      transferReference: "MP-12345678",
+      amountArs: 1900,
+      status: "APPROVED",
+      createdAt: t1,
+    })
+  );
+
+  // Regular user submits PENDING request, Admin approves & activates PLUS
+  await assertSucceeds(
+    aliceDb.collection("plus_requests").doc("req_ok_1").set({
+      userId: ALICE_UID,
+      fullName: "Alice Vecina",
+      userEmail: "alice@example.com",
+      barrioId: BARRIO_ID,
+      transferReference: "9876543210",
+      amountArs: 1900,
+      status: "PENDING",
+      createdAt: t1,
+    })
+  );
+  await assertFails(
+    aliceDb.collection("plus_requests").doc("req_ok_1").update({
+      status: "APPROVED",
+      updatedAt: new Date(Date.now() - 2000),
+    })
+  );
+  await assertSucceeds(
+    adminDb.collection("plus_requests").doc("req_ok_1").update({
+      status: "APPROVED",
+      updatedAt: new Date(Date.now() - 2000),
+    })
+  );
+  await assertSucceeds(
+    adminDb.collection("users").doc(ALICE_UID).update({
+      planTier: "PLUS",
+      updatedAt: new Date(Date.now() - 1500),
+    })
+  );
+
+  // Admin creates single-use activation code; Bob redeems it atomically; second use fails
+  await assertFails(
+    bobDb.collection("activation_codes").doc("RA-PLUS-HACK01").set({
+      code: "RA-PLUS-HACK01",
+      createdByUid: BOB_UID,
+      planTier: "PLUS",
+      used: false,
+      createdAt: t1,
+    })
+  );
+  await assertSucceeds(
+    adminDb.collection("activation_codes").doc("RA-PLUS-998877").set({
+      code: "RA-PLUS-998877",
+      createdByUid: adminUid,
+      planTier: "PLUS",
+      used: false,
+      note: "Pago MP #551122",
+      createdAt: t1,
+    })
+  );
+
+  const batch = bobDb.batch();
+  batch.update(bobDb.collection("activation_codes").doc("RA-PLUS-998877"), {
+    used: true,
+    usedByUid: BOB_UID,
+    usedAt: new Date(Date.now() - 1000),
+  });
+  batch.update(bobDb.collection("users").doc(BOB_UID), {
+    planTier: "PLUS",
+    redeemedCode: "RA-PLUS-998877",
+    updatedAt: new Date(Date.now() - 1000),
+  });
+  await assertSucceeds(batch.commit());
+
+  // Reusing same code fails for Alice
+  const reuseBatch = aliceDb.batch();
+  reuseBatch.update(aliceDb.collection("activation_codes").doc("RA-PLUS-998877"), {
+    used: true,
+    usedByUid: ALICE_UID,
+    usedAt: new Date(Date.now() - 500),
+  });
+  reuseBatch.update(aliceDb.collection("users").doc(ALICE_UID), {
+    planTier: "PLUS",
+    redeemedCode: "RA-PLUS-998877",
+    updatedAt: new Date(Date.now() - 500),
+  });
+  await assertFails(reuseBatch.commit());
+
+  // Global Comercios Amigos: non-admin cannot create active:true; pending succeeds; admin activates; Bob reads globally
+  await assertFails(
+    aliceDb.collection("neighborhood_sponsors").doc("spon_hack").set({
+      sponsorId: "spon_hack",
+      ownerUid: ALICE_UID,
+      businessName: "Kiosco Fake",
+      categoryLabel: "Kiosco",
+      phone: "1144445555",
+      paymentMethod: "MERCADO_PAGO",
+      mpOperationId: "99887766",
+      active: true,
+      status: "ACTIVE",
+      createdAt: t1,
+      updatedAt: t1,
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("neighborhood_sponsors").doc("spon_1").set({
+      sponsorId: "spon_1",
+      ownerUid: ALICE_UID,
+      businessName: "Farmacia La Reja",
+      categoryLabel: "Farmacia 24hs",
+      description: "Envíos sin cargo",
+      phone: "1144445555",
+      municipality: "Moreno",
+      paymentMethod: "MERCADO_PAGO",
+      mpOperationId: "99887766",
+      active: false,
+      status: "PENDING",
+      createdAt: t1,
+      updatedAt: t1,
+    })
+  );
+  await assertSucceeds(
+    adminDb.collection("neighborhood_sponsors").doc("spon_1").update({
+      active: true,
+      status: "ACTIVE",
+      updatedAt: new Date(Date.now() - 400),
+    })
+  );
+  await assertSucceeds(
+    bobDb.collection("neighborhood_sponsors").where("active", "==", true).get()
+  );
+
+  // app_config/monetization: admin writes, users can read
+  await assertFails(
+    aliceDb.collection("app_config").doc("monetization").set({
+      startIoAppId: "123456",
+      mpAlias: "red-activa",
+      updatedAt: t1,
+    })
+  );
+  await assertSucceeds(
+    adminDb.collection("app_config").doc("monetization").set({
+      startIoAppId: "20999888",
+      mpAlias: "red-activa",
+      paymentVerifyUrl: "",
+      sponsorMonthlyArs: 5000,
+      plusMonthlyArs: 1900,
+      updatedAt: t1,
+    })
+  );
+  await assertSucceeds(
+    bobDb.collection("app_config").doc("monetization").get()
+  );
+});
+
 

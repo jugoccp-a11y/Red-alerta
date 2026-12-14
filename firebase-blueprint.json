@@ -441,7 +441,16 @@
     },
     "/plus_requests/{requestId}": {
       "schema": { "$ref": "#/entities/PlusRequest" },
-      "description": "Solicitudes de activacion Plan Familia Plus."
+      "description": "Solicitudes de activacion Plan Familia Plus pendientes de verificacion."
+    },
+    "/activation_codes/{code}": {
+      "description": "Codigos de un solo uso emitidos por el administrador para activar Plan Plus sin fraude."
+    },
+    "/neighborhood_sponsors/{sponsorId}": {
+      "description": "Comercios amigos globales (sin segmentacion por localidad) con pago por Mercado Pago alias red-activa."
+    },
+    "/app_config/{docId}": {
+      "description": "Configuracion global de monetizacion (Start.io App ID, alias Mercado Pago y endpoint de verificacion)."
     }
   }
 }

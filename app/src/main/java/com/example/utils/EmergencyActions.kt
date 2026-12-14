@@ -1,5 +1,7 @@
 package com.example.utils
 
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
@@ -224,6 +226,40 @@ object EmergencyActions {
             }
             runCatching { context.startActivity(chooser) }
         }
+    }
+
+    fun copyTextToClipboard(context: Context, label: String, text: String): Boolean {
+        return runCatching {
+            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return false
+            cm.setPrimaryClip(ClipData.newPlainText(label, text))
+            true
+        }.getOrDefault(false)
+    }
+
+    fun openMercadoPagoTransfer(
+        context: Context,
+        alias: String = com.example.data.DEFAULT_MP_ALIAS
+    ): Boolean {
+        val cleanAlias = alias.trim().ifBlank { com.example.data.DEFAULT_MP_ALIAS }
+        copyTextToClipboard(context, "Alias Mercado Pago RedActiva", cleanAlias)
+
+        val candidates = listOfNotNull(
+            context.packageManager.getLaunchIntentForPackage("com.mercadopago.wallet")?.apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            },
+            Intent(Intent.ACTION_VIEW, Uri.parse("mercadopago://home")).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            },
+            Intent(Intent.ACTION_VIEW, Uri.parse("https://www.mercadopago.com.ar/")).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+        )
+        for (intent in candidates) {
+            if (runCatching { context.startActivity(intent); true }.getOrDefault(false)) {
+                return true
+            }
+        }
+        return false
     }
 
     fun shareWalkLiveLocation(context: Context, userName: String, session: WalkSession) {

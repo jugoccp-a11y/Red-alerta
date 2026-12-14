@@ -112,6 +112,8 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import com.example.auth.attemptAutoSignIn
 import com.example.auth.signOut
 import com.example.data.ActiveZoneInfo
+import com.example.data.ActivationCodeEntry
+import com.example.data.AppMonetizationConfig
 import com.example.data.BarrioStats
 import com.example.data.CameraInquiry
 import com.example.data.EmergencyType
@@ -123,7 +125,10 @@ import com.example.data.IncidentReport
 import com.example.data.MunicipalBulletinItem
 import com.example.data.MunicipalWeatherInfo
 import com.example.data.MunicipalityChatMessage
+import com.example.data.NeighborhoodSponsor
 import com.example.data.PanicAlert
+import com.example.data.PlanTier
+import com.example.data.PlusRequest
 import com.example.data.RedActivaRepository
 import com.example.data.RelativeHabitualZone
 import com.example.data.ReportComment
@@ -132,6 +137,7 @@ import com.example.data.UserProfile
 import com.example.data.WalkSession
 import com.example.service.RedActivaAlertMonitorService
 import com.example.ui.components.RedActivaAtmosphericBackground
+import com.example.ui.components.StartIoCompactBottomBanner
 import com.example.ui.screens.AccountNetworkScreen
 import com.example.ui.screens.ActiveAlertScreen
 import com.example.ui.screens.AuthScreen
@@ -440,6 +446,14 @@ private fun AuthenticatedShell(
     val isLoadingBulletins by viewModel.isLoadingBulletins.collectAsStateWithLifecycle()
     val walkSessionsState by viewModel.walkSessionsState.collectAsStateWithLifecycle()
     val cameraInquiriesState by viewModel.cameraInquiriesState.collectAsStateWithLifecycle()
+    val myPlusRequestsState by viewModel.myPlusRequestsState.collectAsStateWithLifecycle()
+    val activeGlobalSponsorsState by viewModel.activeGlobalSponsorsState.collectAsStateWithLifecycle()
+    val monetizationConfigState by viewModel.monetizationConfigState.collectAsStateWithLifecycle()
+    val adminPlusRequestsState by viewModel.adminPlusRequestsState.collectAsStateWithLifecycle()
+    val adminUsersState by viewModel.adminUsersState.collectAsStateWithLifecycle()
+    val adminActivationCodesState by viewModel.adminActivationCodesState.collectAsStateWithLifecycle()
+    val adminAllSponsorsState by viewModel.adminAllSponsorsState.collectAsStateWithLifecycle()
+    val activeStartIoAppId by MonetizationManager.activeStartIoAppId.collectAsStateWithLifecycle()
     val alertMessagesState by viewModel.alertMessagesState.collectAsStateWithLifecycle()
     val reportCommentsState by viewModel.reportCommentsState.collectAsStateWithLifecycle()
     val trafficLightStatus by viewModel.trafficLightStatus.collectAsStateWithLifecycle()
@@ -451,6 +465,11 @@ private fun AuthenticatedShell(
     val walkPreWarningSeconds by viewModel.walkPreWarningSeconds.collectAsStateWithLifecycle()
     val actionMessage by viewModel.actionMessage.collectAsStateWithLifecycle()
     val isBusy by viewModel.isBusy.collectAsStateWithLifecycle()
+
+    val monetizationConfig = (monetizationConfigState as? UiState.Success)?.data
+    LaunchedEffect(monetizationConfig) {
+        MonetizationManager.updateRemoteConfig(context, monetizationConfig)
+    }
 
     val snackbarHostState = remember { SnackbarHostState() }
     LaunchedEffect(actionMessage) {
@@ -543,6 +562,15 @@ private fun AuthenticatedShell(
                     isLoadingBulletins = isLoadingBulletins,
                     walkSessions = (walkSessionsState as? UiState.Success)?.data.orEmpty(),
                     cameraInquiries = (cameraInquiriesState as? UiState.Success)?.data.orEmpty(),
+                    myPlusRequests = (myPlusRequestsState as? UiState.Success)?.data.orEmpty(),
+                    activeGlobalSponsors = (activeGlobalSponsorsState as? UiState.Success)?.data.orEmpty(),
+                    monetizationConfig = monetizationConfig,
+                    startIoAppId = activeStartIoAppId,
+                    isOwnerAdmin = viewModel.isOwnerAdmin,
+                    adminPlusRequests = (adminPlusRequestsState as? UiState.Success)?.data.orEmpty(),
+                    adminUsers = (adminUsersState as? UiState.Success)?.data.orEmpty(),
+                    adminActivationCodes = (adminActivationCodesState as? UiState.Success)?.data.orEmpty(),
+                    adminAllSponsors = (adminAllSponsorsState as? UiState.Success)?.data.orEmpty(),
                     alertMessages = (alertMessagesState as? UiState.Success)?.data.orEmpty(),
                     reportComments = (reportCommentsState as? UiState.Success)?.data.orEmpty(),
                     selectedAlertId = selectedAlertId,
@@ -655,6 +683,15 @@ private fun RedActivaMainContent(
     isLoadingBulletins: Boolean,
     walkSessions: List<WalkSession>,
     cameraInquiries: List<CameraInquiry>,
+    myPlusRequests: List<PlusRequest>,
+    activeGlobalSponsors: List<NeighborhoodSponsor>,
+    monetizationConfig: AppMonetizationConfig?,
+    startIoAppId: String,
+    isOwnerAdmin: Boolean,
+    adminPlusRequests: List<PlusRequest>,
+    adminUsers: List<UserProfile>,
+    adminActivationCodes: List<ActivationCodeEntry>,
+    adminAllSponsors: List<NeighborhoodSponsor>,
     alertMessages: List<com.example.data.AlertMessage>,
     reportComments: List<ReportComment>,
     selectedAlertId: String?,
@@ -1269,7 +1306,8 @@ private fun RedActivaMainContent(
                 contentWindowInsets = WindowInsets(0, 0, 0, 0),
                 topBar = {
                     Surface(
-                        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
+                        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
+                        contentColor = MaterialTheme.colorScheme.onSurface,
                         tonalElevation = 3.dp,
                         modifier = Modifier.fillMaxWidth()
                     ) {
@@ -1293,13 +1331,15 @@ private fun RedActivaMainContent(
                                         ) {
                                             Icon(
                                                 imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                                                contentDescription = "Volver"
+                                                contentDescription = "Volver",
+                                                tint = MaterialTheme.colorScheme.onSurface
                                             )
                                         }
                                         Column(modifier = Modifier.weight(1f)) {
                                             Text(
                                                 text = "Mi Red y Perfil",
                                                 style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                                color = MaterialTheme.colorScheme.onSurface,
                                                 maxLines = 1,
                                                 overflow = TextOverflow.Ellipsis
                                             )
@@ -1335,6 +1375,7 @@ private fun RedActivaMainContent(
                                             Text(
                                                 text = stringResource(R.string.app_name),
                                                 style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                                color = MaterialTheme.colorScheme.onSurface,
                                                 maxLines = 1,
                                                 overflow = TextOverflow.Ellipsis
                                             )
@@ -1349,7 +1390,7 @@ private fun RedActivaMainContent(
                                                         modifier = Modifier
                                                             .size(7.dp)
                                                             .clip(CircleShape)
-                                                            .background(SafeEmerald)
+                                                            .background(MaterialTheme.colorScheme.secondary)
                                                     )
                                                     Spacer(modifier = Modifier.width(5.dp))
                                                 }
@@ -1359,8 +1400,12 @@ private fun RedActivaMainContent(
                                                     } else {
                                                         topZoneLabel
                                                     },
-                                                    style = MaterialTheme.typography.labelSmall,
-                                                    color = if (activeZone.awayFromHome) SafeEmerald else MaterialTheme.colorScheme.primary,
+                                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                                    color = if (activeZone.awayFromHome) {
+                                                        MaterialTheme.colorScheme.secondary
+                                                    } else {
+                                                        MaterialTheme.colorScheme.primary
+                                                    },
                                                     maxLines = 2,
                                                     overflow = TextOverflow.Ellipsis
                                                 )
@@ -1369,6 +1414,7 @@ private fun RedActivaMainContent(
                                     }
                                     Surface(
                                         color = MaterialTheme.colorScheme.surfaceVariant,
+                                        contentColor = MaterialTheme.colorScheme.onSurface,
                                         shape = RoundedCornerShape(999.dp),
                                         modifier = Modifier
                                             .defaultMinSize(minHeight = 44.dp)
@@ -1394,6 +1440,7 @@ private fun RedActivaMainContent(
                                             Text(
                                                 text = stringResource(R.string.nav_account),
                                                 style = MaterialTheme.typography.labelMedium,
+                                                color = MaterialTheme.colorScheme.onSurface,
                                                 maxLines = 1,
                                                 softWrap = false
                                             )
@@ -1470,6 +1517,10 @@ private fun RedActivaMainContent(
                                 )
                             }
                         }
+                        if (startIoAppId.isNotBlank()) {
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.28f))
+                            StartIoCompactBottomBanner(appId = startIoAppId)
+                        }
                         Text(
                             text = stringResource(R.string.footer_rights),
                             style = MaterialTheme.typography.labelSmall,
@@ -1545,11 +1596,29 @@ private fun RedActivaMainContent(
                     profile = profile,
                     barrioStats = barrioStats,
                     cameraInquiries = cameraInquiries,
+                    myPlusRequests = myPlusRequests,
+                    monetizationConfig = monetizationConfig,
+                    isOwnerAdmin = isOwnerAdmin,
+                    adminPlusRequests = adminPlusRequests,
+                    adminUsers = adminUsers,
+                    adminActivationCodes = adminActivationCodes,
+                    adminAllSponsors = adminAllSponsors,
                     isBusy = isBusy,
-                    onActivatePlusTrial = { ref, trial ->
-                        viewModel.activatePlusOrRequest(profile, ref, trial)
+                    onSubmitPlusPayment = { ref -> viewModel.submitPlusPayment(profile, ref) },
+                    onRedeemActivationCode = { code, onDone -> viewModel.redeemActivationCode(code, onDone) },
+                    onDowngradeToFree = { viewModel.downgradeToFreePlan() },
+                    onApprovePlusRequestAdmin = { req -> viewModel.approvePlusRequestAdmin(req) },
+                    onRejectPlusRequestAdmin = { id -> viewModel.rejectPlusRequestAdmin(id) },
+                    onSetUserPlanAdmin = { uid, name, tier -> viewModel.setUserPlanAdmin(uid, name, tier) },
+                    onGenerateActivationCodeAdmin = { note, onCreated -> viewModel.generateActivationCodeAdmin(note, onCreated) },
+                    onUpdateSponsorStatusAdmin = { id, active, status -> viewModel.updateSponsorStatusAdmin(id, active, status) },
+                    onCreateSponsorAdmin = { bName, cat, desc, phone, muni, onDone ->
+                        viewModel.createSponsorAdmin(bName, cat, desc, phone, muni, onDone)
                     },
-                    onSwitchPlanPreview = { tier -> viewModel.switchPlanPreview(tier) },
+                    onSaveMonetizationConfigAdmin = { appId, alias, verifyUrl, sponsorArs, plusArs ->
+                        viewModel.saveMonetizationConfigAdmin(appId, alias, verifyUrl, sponsorArs, plusArs)
+                    },
+                    onNotifyMessage = { msg -> scope.launch { snackbarHostState.showSnackbar(msg) } },
                     onUpdateProfile = { name, phone, muni, bId, bName, addr, lat, lng ->
                         viewModel.updateProfile(name, phone, muni, bId, bName, addr, lat, lng)
                     },
@@ -1794,6 +1863,10 @@ private fun RedActivaMainContent(
                         weather = municipalWeather,
                         bulletins = municipalBulletins,
                         isLoadingBulletins = isLoadingBulletins,
+                        startIoAppId = startIoAppId,
+                        activeGlobalSponsors = activeGlobalSponsors,
+                        monetizationConfig = monetizationConfig,
+                        isBusy = isBusy,
                         onRefreshBulletins = {
                             viewModel.refreshMunicipalBulletins(
                                 municipalityOverride = activeZone.municipality,
@@ -1801,7 +1874,11 @@ private fun RedActivaMainContent(
                                 lngOverride = activeZone.centerLng,
                                 localityOverride = activeZone.barrioName
                             )
-                        }
+                        },
+                        onSubmitSponsor = { bName, cat, desc, phone, opId, onDone ->
+                            viewModel.submitGlobalSponsor(profile, bName, cat, desc, phone, opId, onDone)
+                        },
+                        onNotifyMessage = { msg -> scope.launch { snackbarHostState.showSnackbar(msg) } }
                     )
 
                     MainTab.REPORTS -> ReportsFeedScreen(
