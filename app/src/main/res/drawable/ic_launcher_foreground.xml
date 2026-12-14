@@ -3,6 +3,6 @@
     <item
         android:width="66dp"
         android:height="66dp"
-        android:drawable="@drawable/ic_red_activa_emblem"
+        android:drawable="@drawable/ic_launcher_emblem_fg"
         android:gravity="center" />
 </layer-list>

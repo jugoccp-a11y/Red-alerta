@@ -1,17 +1,21 @@
 package com.example.ui.screens
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
@@ -23,10 +27,13 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.FamilyRestroom
 import androidx.compose.material.icons.filled.LocationOn
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Policy
-import androidx.compose.material.icons.filled.Security
+import androidx.compose.material.icons.filled.Public
+import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
@@ -50,15 +57,19 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.auth.GoogleSignInButton
 import com.example.ui.components.RedActivaAtmosphericBackground
-import com.example.ui.components.ShieldSectionCard
 import com.example.ui.theme.CautionAmber
+import com.example.ui.theme.CivicSky
 import com.example.ui.theme.PanicCrimson
 import com.example.ui.theme.SafeEmerald
 
+private val EmblemNavy = Color(0xFF0D1424)
+
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun AuthScreen(
     onOpenPrivacyPolicy: () -> Unit = {},
@@ -75,99 +86,153 @@ fun AuthScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp, vertical = 16.dp)
+                .padding(horizontal = 20.dp, vertical = 14.dp)
                 .widthIn(max = 560.dp)
                 .align(Alignment.TopCenter),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
+            verticalArrangement = Arrangement.spacedBy(16.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(220.dp)
-                    .clip(RoundedCornerShape(24.dp))
-                    .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(24.dp))
+            // Hero Showcase con el logo oficial de RedActiva
+            Surface(
+                color = EmblemNavy,
+                shape = RoundedCornerShape(28.dp),
+                border = BorderStroke(
+                    width = 1.dp,
+                    brush = Brush.linearGradient(
+                        colors = listOf(
+                            CivicSky.copy(alpha = 0.55f),
+                            CautionAmber.copy(alpha = 0.45f),
+                            PanicCrimson.copy(alpha = 0.55f)
+                        )
+                    )
+                ),
+                shadowElevation = 6.dp,
+                modifier = Modifier.fillMaxWidth()
             ) {
-                Image(
-                    painter = painterResource(id = R.drawable.img_auth_hero),
-                    contentDescription = "Ilustración de barrio protegido en Argentina",
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize()
-                )
                 Box(
                     modifier = Modifier
-                        .fillMaxSize()
+                        .fillMaxWidth()
                         .background(
-                            Brush.verticalGradient(
+                            Brush.radialGradient(
                                 colors = listOf(
-                                    Color.Transparent,
-                                    MaterialTheme.colorScheme.background.copy(alpha = 0.88f)
+                                    CivicSky.copy(alpha = 0.14f),
+                                    EmblemNavy
                                 )
                             )
                         )
-                )
-                Row(
-                    modifier = Modifier
-                        .align(Alignment.BottomStart)
-                        .padding(16.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                        .padding(horizontal = 18.dp, vertical = 20.dp)
                 ) {
-                    Surface(
-                        shape = CircleShape,
-                        color = PanicCrimson,
-                        modifier = Modifier.size(12.dp)
-                    ) {}
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        text = "ARGENTINA · RED VECINAL",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onBackground
-                    )
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Box(
+                            contentAlignment = Alignment.BottomCenter
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(164.dp)
+                                    .clip(CircleShape)
+                                    .background(EmblemNavy)
+                                    .border(
+                                        width = 1.5.dp,
+                                        brush = Brush.sweepGradient(
+                                            colors = listOf(
+                                                CivicSky.copy(alpha = 0.6f),
+                                                CautionAmber.copy(alpha = 0.7f),
+                                                PanicCrimson.copy(alpha = 0.65f),
+                                                CivicSky.copy(alpha = 0.6f)
+                                            )
+                                        ),
+                                        shape = CircleShape
+                                    ),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Image(
+                                    painter = painterResource(id = R.drawable.ic_red_activa_emblem),
+                                    contentDescription = "Emblema oficial de RedActiva",
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                            }
+
+                            Surface(
+                                color = Color(0xFF15223B),
+                                shape = RoundedCornerShape(999.dp),
+                                border = BorderStroke(1.dp, CivicSky.copy(alpha = 0.5f)),
+                                modifier = Modifier.offset(y = 8.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(8.dp)
+                                            .clip(CircleShape)
+                                            .background(SafeEmerald)
+                                    )
+                                    Text(
+                                        text = "ARGENTINA · GUARDIA 24/7",
+                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                        color = Color(0xFFF8FAFC),
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                }
+                            }
+                        }
+
+                        Spacer(modifier = Modifier.height(6.dp))
+
+                        Text(
+                            text = stringResource(R.string.auth_title),
+                            style = MaterialTheme.typography.displaySmall.copy(fontWeight = FontWeight.ExtraBold),
+                            color = Color(0xFFF8FAFC),
+                            textAlign = TextAlign.Center
+                        )
+                        Text(
+                            text = "Tu cuadra protegida en segundos y tu familia acompañada en tiempo real.",
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = Color(0xFFCBD5E1),
+                            textAlign = TextAlign.Center
+                        )
+                    }
                 }
             }
 
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text(
-                    text = stringResource(R.string.auth_title),
-                    style = MaterialTheme.typography.displaySmall,
-                    color = MaterialTheme.colorScheme.onBackground
-                )
-                Text(
-                    text = stringResource(R.string.auth_subtitle),
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-
-            Card(
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                shape = RoundedCornerShape(20.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(20.dp))
+            // Dos pilares claros desde el primer segundo: Barrio + Familia
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(14.dp)
-                ) {
-                    FeatureRow(
-                        icon = Icons.Filled.NotificationsActive,
-                        tint = PanicCrimson,
-                        title = "Alerta de pánico a 5 cuadras",
-                        subtitle = "Avisa al instante con tu nombre y dirección exacta a los vecinos cercanos."
-                    )
-                    FeatureRow(
-                        icon = Icons.Filled.LocationOn,
-                        tint = SafeEmerald,
-                        title = "Mapa semáforo del barrio",
-                        subtitle = "Visualizá zonas tranquilas (verde), precaución (naranja) o alerta (rojo)."
-                    )
-                    FeatureRow(
-                        icon = Icons.Filled.Security,
-                        tint = CautionAmber,
-                        title = "Chat operativo vecinal",
-                        subtitle = "Mensajes breves, respuestas en 1 toque y acceso rápido a 911, 100 y 107."
-                    )
-                }
+                PillarHighlightCard(
+                    icon = Icons.Filled.NotificationsActive,
+                    accent = PanicCrimson,
+                    title = "Alerta Vecinal",
+                    description = "Pánico a 5 cuadras, mapa semáforo en vivo y llamado 911 / 100 / 107.",
+                    modifier = Modifier.weight(1f)
+                )
+                PillarHighlightCard(
+                    icon = Icons.Filled.FamilyRestroom,
+                    accent = SafeEmerald,
+                    title = "Red Familiar",
+                    description = "GPS en vivo, 'Ya llegué a casa', chat rápido y zonas seguras.",
+                    modifier = Modifier.weight(1f)
+                )
+            }
+
+            // Beneficios clave en píldoras compactas
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                TrustChipPill(icon = Icons.Filled.Public, accent = CivicSky, text = "Toda Argentina")
+                TrustChipPill(icon = Icons.Filled.Shield, accent = CautionAmber, text = "Suena con pantalla bloqueada")
+                TrustChipPill(icon = Icons.Filled.Lock, accent = SafeEmerald, text = "Domicilio resguardado")
             }
 
             if (errorMessage != null) {
@@ -185,20 +250,52 @@ fun AuthScreen(
                 }
             }
 
-            GoogleSignInButton(
-                onAuthSuccess = {
-                    errorMessage = null
-                    onAuthSuccess()
-                },
-                onAuthError = { msg ->
-                    errorMessage = msg
+            // CTA principal destacado
+            Surface(
+                color = MaterialTheme.colorScheme.surface,
+                shape = RoundedCornerShape(22.dp),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)),
+                shadowElevation = 3.dp,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    GoogleSignInButton(
+                        onAuthSuccess = {
+                            errorMessage = null
+                            onAuthSuccess()
+                        },
+                        onAuthError = { msg ->
+                            errorMessage = msg
+                        }
+                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.LocationOn,
+                            contentDescription = null,
+                            tint = SafeEmerald,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text(
+                            text = "Detecta tu barrio automáticamente al ingresar",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                 }
-            )
+            }
 
             Text(
                 text = stringResource(R.string.auth_privacy_note),
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center
             )
 
             OutlinedButton(
@@ -213,46 +310,92 @@ fun AuthScreen(
                 Text("Leer Políticas de Privacidad")
             }
 
+            Text(
+                text = stringResource(R.string.footer_rights),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f),
+                textAlign = TextAlign.Center
+            )
+
             Spacer(modifier = Modifier.height(8.dp))
         }
     }
 }
 
 @Composable
-private fun FeatureRow(
+private fun PillarHighlightCard(
     icon: ImageVector,
-    tint: Color,
+    accent: Color,
     title: String,
-    subtitle: String
+    description: String,
+    modifier: Modifier = Modifier
 ) {
-    Row(
-        verticalAlignment = Alignment.Top,
-        horizontalArrangement = Arrangement.spacedBy(12.dp)
+    Card(
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        shape = RoundedCornerShape(18.dp),
+        border = BorderStroke(1.dp, accent.copy(alpha = 0.42f)),
+        modifier = modifier
     ) {
-        Surface(
-            color = tint.copy(alpha = 0.16f),
-            shape = RoundedCornerShape(12.dp),
-            modifier = Modifier.size(40.dp)
+        Column(
+            modifier = Modifier.padding(13.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Box(contentAlignment = Alignment.Center) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = null,
-                    tint = tint,
-                    modifier = Modifier.size(22.dp)
-                )
+            Surface(
+                color = accent.copy(alpha = 0.16f),
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier.size(38.dp)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = null,
+                        tint = accent,
+                        modifier = Modifier.size(21.dp)
+                    )
+                }
             }
-        }
-        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(
                 text = title,
-                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
                 color = MaterialTheme.colorScheme.onSurface
             )
             Text(
-                text = subtitle,
-                style = MaterialTheme.typography.bodyMedium,
+                text = description,
+                style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    }
+}
+
+@Composable
+private fun TrustChipPill(
+    icon: ImageVector,
+    accent: Color,
+    text: String
+) {
+    Surface(
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.75f),
+        shape = RoundedCornerShape(999.dp),
+        border = BorderStroke(1.dp, accent.copy(alpha = 0.35f))
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp)
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = accent,
+                modifier = Modifier.size(14.dp)
+            )
+            Text(
+                text = text,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                softWrap = false
             )
         }
     }

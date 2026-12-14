@@ -101,7 +101,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.credentials.CredentialManager
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
@@ -834,7 +837,16 @@ private fun RedActivaMainContent(
     }
 
     // Sincronizar Servicio 24/7 en segundo plano / pantalla bloqueada con la zona activa
-    LaunchedEffect(profile.userId, activeZone.barrioId, activeZone.municipality, activeZone.centerLat, activeZone.centerLng) {
+    LaunchedEffect(
+        profile.userId,
+        activeZone.barrioId,
+        activeZone.municipality,
+        activeZone.centerLat,
+        activeZone.centerLng,
+        followCurrentGps,
+        profile.barrioId,
+        profile.municipality
+    ) {
         AlertMonitorPrefs.saveTarget(
             context = context,
             userId = profile.userId,
@@ -842,10 +854,32 @@ private fun RedActivaMainContent(
             barrioName = activeZone.barrioName,
             municipality = activeZone.municipality,
             lat = activeZone.centerLat,
-            lng = activeZone.centerLng
+            lng = activeZone.centerLng,
+            followGps = followCurrentGps,
+            homeBarrioId = profile.barrioId,
+            homeBarrioName = profile.barrioName,
+            homeMunicipality = profile.municipality,
+            homeLat = profile.latitude,
+            homeLng = profile.longitude
         )
         if (AlertMonitorPrefs.isEnabled(context)) {
             RedActivaAlertMonitorService.startOrUpdate(context)
+        }
+    }
+
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner, activeZone.barrioId, activeZone.municipality) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                viewModel.refreshPresenceNow()
+                if (AlertMonitorPrefs.isEnabled(context)) {
+                    RedActivaAlertMonitorService.startOrUpdate(context)
+                }
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
         }
     }
 

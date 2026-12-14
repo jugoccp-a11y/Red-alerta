@@ -1,0 +1,118 @@
+====================================================================
+PROMPT COMPLETO DE LA APLICACIÓN — REDACTIVA (ANDROID / KOTLIN / COMPOSE)
+====================================================================
+
+Construí una aplicación Android nativa completa en Kotlin, Jetpack Compose y Material Design 3 llamada exactamente "RedActiva" (nombre de app en launcher, strings.xml, settings.gradle.kts, metadata y notificaciones: "RedActiva"), orientada a seguridad vecinal colaborativa en tiempo real y cuidado familiar continuo en toda la República Argentina.
+
+--------------------------------------------------------------------
+1. IDENTIDAD VISUAL, ÍCONO Y TIPOGRAFÍA
+--------------------------------------------------------------------
+- Nombre oficial: RedActiva.
+- Paleta principal: estética oscura de alto contraste ("Cuidado Activo Nocturno") con soporte opcional de modo claro configurable desde Mi Red.
+  - Fondo principal: Azul noche profundo (#0D1424) y superficies elevadas (#151F35 / #1C2944).
+  - Primario cívico / seguridad: Sky Cyan (#38BDF8 / #0284C7).
+  - Alerta / Pánico: Carmesí intenso (#EF4444 / #DC2626).
+  - Estado seguro / Familia protegida: Esmeralda (#10B981 / #059669).
+  - Precaución / Atención: Ámbar (#F59E0B).
+- Ícono oficial de la app (Adaptive Icon + Legacy mipmaps sin bordes blancos):
+  - Emblema de escudo protector azul/turquesa protegiendo a adulto y niño en trazo limpio, rodeado de una órbita dorada con casitas vecinales asimétricas y un pin rojo coral de alerta, centrado sobre fondo sólido azul noche (#0D1424) sin marcos ni bordes blancos.
+- Tipografía y accesibilidad:
+  - Fuente clara, de alto contraste y lectura cómoda pensada especialmente para personas adultas (pesos SemiBold/Bold en encabezados y cuerpo legible).
+  - Textos adaptables sin cortes (`TextOverflow.Ellipsis` controlado o saltos de línea fluidos), botones táctiles mínimo 48.dp, soporte real de `enableEdgeToEdge()`, `WindowInsets` / `safeDrawing` y diseño 100% responsive para orientación vertical, horizontal y tablets (`NavigationBar` en pantallas compactas, `NavigationRail` en pantallas anchas).
+
+--------------------------------------------------------------------
+2. ARQUITECTURA, BACKEND Y SERVICIOS NATIVOS
+--------------------------------------------------------------------
+- Patrón MVVM con `RedActivaViewModel`, `RedActivaRepository` y flujos reactivos (`StateFlow`, `Flow`, `collectAsStateWithLifecycle`).
+- Firebase Authentication con Google Sign-In mediante Jetpack `CredentialManager` (`GetSignInWithGoogleOption`).
+- Cloud Firestore como base de datos en tiempo real con reglas de seguridad estrictas por usuario, barrio, municipio y vínculo familiar aceptado.
+- Servicio en primer plano 24/7 (`RedActivaAlertMonitorService`, `FOREGROUND_SERVICE_TYPE_DATA_SYNC`, `START_STICKY`):
+  - Escucha alertas vecinales activas de la zona, ubicaciones/atrasos de familiares, solicitudes y mensajes rápidos entre familiares aunque la app esté en segundo plano o el teléfono bloqueado.
+  - Emite notificaciones de alta prioridad y alarma sonora continua con vibración que despierta la pantalla bloqueada (`setShowWhenLocked(true)`, `setTurnScreenOn(true)`).
+  - Al presionar cualquier botón físico de volumen o el botón lateral de bloqueo/encendido (o abrir la notificación), silencia inmediatamente el audio de la alarma sin cerrar ni ocultar la tarjeta visual de alerta en pantalla.
+- Conteo en vivo real de vecinos activos (primer y segundo plano):
+  - Latido de presencia (`barrio_members/{uid}`) enviado periódicamente tanto desde el `ViewModel` en primer plano (cada 45s y al volver a `ON_RESUME`) como desde el `RedActivaAlertMonitorService` en segundo plano (cada 45s, con detección GPS dinámica en segundo plano si está habilitado el seguimiento por GPS).
+  - Ventana de vigencia de presencia (`PRESENCE_TTL_MS = 6 minutos`) con expiración automática y deduplicación por `userId`, reflejando en tiempo real cuántos dispositivos activos hay actualmente en ese barrio y partido (sin usar datos estáticos de registro).
+
+--------------------------------------------------------------------
+3. PANTALLA INICIAL DE BIENVENIDA Y AUTENTICACIÓN
+--------------------------------------------------------------------
+- Diseño visual de alto impacto sobre fondo azul noche (#0D1424) con degradados sutiles:
+  - Emblema oficial de RedActiva dentro de un halo circular luminoso con insignia superior "ARGENTINA · GUARDIA 24/7".
+  - Título "RedActiva" y bajada clara que transmite en un segundo el propósito doble: alerta vecinal inmediata + seguimiento y cuidado familiar continuo.
+  - Dos tarjetas lado a lado explicando los pilares ("Alerta Vecinal" y "Red Familiar").
+  - Etiquetas de confianza: cobertura en toda Argentina, alarma activa incluso con pantalla bloqueada y domicilio resguardado.
+  - Tarjeta destacada con botón oficial "Continuar con Google", acceso directo a "Política de privacidad y uso" dentro de la app y pie de página institucional.
+
+--------------------------------------------------------------------
+4. REGISTRO CON GEOLOCALIZACIÓN AUTOMÁTICA EN TODA ARGENTINA
+--------------------------------------------------------------------
+- Onboarding claro en 3 pasos simples, sin pedirle al usuario que elija su partido manualmente:
+  1. Identidad y contacto: nombre completo y teléfono celular (normalizado para búsquedas y vínculos familiares).
+  2. Domicilio geolocalizado automáticamente: botón de GPS que detecta en tiempo real provincia, municipio/partido, localidad/barrio y calle/dirección exacta en cualquier punto de Argentina usando Geocoder + catálogo geográfico + selección manual precisa en mapa si el usuario desea ajustar la puerta de su casa.
+  3. Ficha médica opcional y código familiar: condiciones médicas, medicación, notas de emergencia y aceptación transparente de privacidad.
+- Regla de privacidad estricta del domicilio: la dirección exacta se resguarda y solo se muestra ante una alerta de pánico real hacia la comunidad cercana; nunca se publica en el mapa cotidiano.
+
+--------------------------------------------------------------------
+5. PANTALLA PRINCIPAL (INICIO / RADAR VECINAL) — DISEÑO COMPACTO SIN SCROLL INICIAL
+--------------------------------------------------------------------
+Distribución optimizada para que la barra de estado, el semáforo, el botón de pánico integrado y el mapa vecinal completo se vean de inmediato al abrir la app sin necesidad de deslizar hacia abajo:
+1. Barra superior compacta:
+   - Izquierda: indicador en vivo con punto verde pulsante mostrando la cantidad real de vecinos con RedActiva activa en el barrio/localidad actual y total en el partido/municipio (detectados en primer y segundo plano).
+   - Derecha: botón rápido de guía "¿Cómo funciona?" (`FeatureGuideBottomSheet`) explicando cada función de la pestaña Inicio.
+2. Semáforo del barrio compacto (fila única horizontal):
+   - Verde (Sin alertas activas), Ámbar (Reportes vecinales recientes) o Rojo (Emergencia activa en curso), junto a la localidad/municipio actual y botón para alternar entre "Siguiendo GPS en vivo" o "Fijo en mi casa" (al desplazarse por Argentina actualiza automáticamente localidad, partido, alertas y contador).
+3. Bloque unificado de Botón de Pánico con tipo de emergencia integrado:
+   - Dentro de la misma tarjeta carmesí de emergencia se integran:
+     - Selector horizontal de 3 botones rápidos para elegir el tipo de emergencia sin salir ni ocupar alto adicional: Seguridad, Fuego y Médica.
+     - Toggle compacto de "Sonido / Silencioso" para alertas discretas.
+     - Botón principal "MANTENÉ 2s PARA ALERTA" con barra de progreso animada y vibración al disparo.
+4. Mapa interactivo del barrio visible sin deslizar:
+   - Mapa con grilla/calles, radio de alcance de 550m, marcadores de alertas activas, reportes recientes y ubicación actual/casa.
+   - Permite centrar en GPS/casa, tocar reportes/alertas para ver detalles y deslizar hacia abajo para acceder a acciones secundarias: Botón de simulacro/prueba de alarma, Reportar incidente (Robo, Fuego, Riesgo, Ayuda vecinal), Regreso Seguro con cronómetro y accesos directos de llamada rápida a 911 Policía, 100 Bomberos y 107 SAME/Emergencias médicas adaptados al ancho de pantalla.
+
+--------------------------------------------------------------------
+6. PANTALLA DE ALERTA ACTIVA EN CURSO
+--------------------------------------------------------------------
+- Cuando hay una emergencia en el barrio (propia o de un vecino dentro del radio), permite abrir la ficha operativa:
+  - Tipo de emergencia (Seguridad, Fuego, Médica), nombre del vecino, distancia en metros, tiempo transcurrido y dirección exacta (revelada únicamente durante la alerta activa).
+  - Ficha médica de emergencia si corresponde (condiciones, medicación, notas).
+  - Botón para silenciar la sirena local sin cerrar la alerta visual.
+  - Botones de respuesta comunitaria ("Voy en camino", "Llamando al 911", cierre de alerta si sos el emisor o confirmación).
+  - Chat operativo en tiempo real entre vecinos durante la emergencia.
+
+--------------------------------------------------------------------
+7. SECCIÓN FAMILIA, GEOLOCALIZACIÓN EN TIEMPO REAL Y ZONAS HABITUALES
+--------------------------------------------------------------------
+- Vista limpia enfocada únicamente en:
+  - Tarjeta superior compacta con tu código/enlace para agregar un familiar por teléfono o código, solicitudes pendientes y un botón de guía explicando cada función de Familia.
+  - Lista persistente de familiares agregados (agenda guardada permanente).
+  - Al agregar o enviar una solicitud de vínculo, se filtran estrictamente alertas viejas o cerradas anteriores para evitar sonidos residuales; solo suenan alertas y eventos nuevos generados desde ese momento.
+- Mini menú desplegable compacto al tocar cualquier familiar con exactamente las acciones clave:
+  1. Enviar geolocalización en tiempo real: transmite ubicación continua en vivo con nivel de batería e historial de movimiento hacia un mapa en tiempo real (`LiveFamilyMapScreen`).
+  2. Solicitar geolocalización en tiempo real: envía solicitud con notificación sonora obligatoria al familiar.
+  3. Chat rápido (`QuickChatScreen`): pantalla limpia con safe area inferior verificada para que todos los botones (especialmente el botón verde inferior "Ya llegué a casa" y accesos rápidos como "Saliendo del colegio", "Tomando el colectivo", "Estoy bien") queden siempre visibles en cualquier celular en vertical y horizontal. Incluye tono tranquilizador obligatorio en el receptor para "Estoy bien" y cierre coordinado cuando el familiar confirma OK.
+  4. Zonas habituales por familiar (`RelativeHabitualZonesScreen`): permite marcar en el mapa zonas habituales del familiar (por ejemplo, Colegio, Trabajo, Club, Casa) con radio configurable y recibir avisos sonoros automáticos al ingresar o salir.
+  5. Eliminar de la lista de familiares (con confirmación segura).
+- Todas las notificaciones entre familiares (mensajes rápidos, "Estoy bien", solicitud o envío de ubicación en tiempo real, avisos de zonas habituales, atraso en Regreso Seguro) emiten sonido obligatorio en el teléfono receptor.
+
+--------------------------------------------------------------------
+8. RESTO DE PESTAÑAS DE NAVEGACIÓN PRINCIPAL
+--------------------------------------------------------------------
+- Inicio (Radar): mapa, semáforo, pánico integrado, reportes rápidos y Regreso Seguro.
+- Familia: agenda persistente, ubicación continua en mapa en vivo, chat rápido y zonas habituales.
+- Chats:
+  - Chat del barrio actual y chat general del partido/municipio, con cooldown anti-spam configurable, mensajes en tiempo real y guía contextual.
+- Municipio:
+  - Clima actual de la localidad/municipio en tiempo real y boletines/novedades locales por partido, además de acceso al feed de reportes vecinales y consultas históricas.
+  - Nota: el módulo "La Reja Cam" permanece únicamente como consulta informativa por tratarse de un proyecto en pausa.
+- Mi Red (Cuenta y Ajustes):
+  - Perfil del usuario, edición de teléfono/domicilio/ficha médica, selector de modo oscuro/claro, estado del servicio 24/7 en segundo plano, botón de simulacro, acceso a "Política de privacidad y términos" integrada dentro de la app y cierre de sesión (que marca presencia `isOnline = false` antes de salir).
+
+--------------------------------------------------------------------
+9. CALIDAD, SEGURIDAD Y EXPERIENCIA DE USUARIO
+--------------------------------------------------------------------
+- Sin datos ficticios ni cuentas simuladas: toda presencia, alerta, reporte, chat y ubicación familiar opera contra Firestore en tiempo real.
+- Botón físico Atrás soportado en todas las subpantallas y modales (`BackHandler`).
+- Manejo elegante de permisos en Compose (`POST_NOTIFICATIONS`, `ACCESS_FINE_LOCATION`, `ACCESS_COARSE_LOCATION`).
+====================================================================

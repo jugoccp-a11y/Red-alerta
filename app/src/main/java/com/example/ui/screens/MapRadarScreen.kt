@@ -1,6 +1,7 @@
 package com.example.ui.screens
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -9,7 +10,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -43,19 +43,17 @@ import androidx.compose.material.icons.filled.MyLocation
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.ReportProblem
 import androidx.compose.material.icons.filled.Security
-import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Traffic
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -78,6 +76,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -287,12 +286,24 @@ fun MapRadarScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp, vertical = 12.dp)
+                .padding(horizontal = 14.dp, vertical = 8.dp)
                 .widthIn(max = 760.dp)
                 .align(Alignment.TopCenter),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            // Fila superior: estado rápido + botón ? Ayuda
+            // Fila superior compacta: vecinos conectados (primer + segundo plano) + ? Ayuda
+            val isSameZoneAsMuni = activeZone.barrioName.equals(activeZone.municipality, ignoreCase = true) ||
+                activeZone.barrioName.contains(activeZone.municipality, ignoreCase = true)
+            val zoneDisplayLabel = if (isSameZoneAsMuni) {
+                activeZone.barrioName
+            } else {
+                "${activeZone.barrioName} (${activeZone.municipality})"
+            }
+            val neighborsBadgeText = if (!isSameZoneAsMuni && liveMuniCount > liveBarrioCount) {
+                "En ${activeZone.barrioName}: $liveBarrioCount activos · ${activeZone.municipality}: $liveMuniCount"
+            } else {
+                "En ${activeZone.barrioName}: $liveBarrioCount activos"
+            }
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -300,23 +311,29 @@ fun MapRadarScreen(
             ) {
                 Surface(
                     color = MaterialTheme.colorScheme.surfaceVariant,
-                    shape = RoundedCornerShape(999.dp)
+                    shape = RoundedCornerShape(999.dp),
+                    modifier = Modifier
+                        .weight(1f, fill = false)
+                        .padding(end = 8.dp)
+                        .testTag("live_neighbors_badge")
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp),
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Icon(
                             imageVector = Icons.Filled.Group,
                             contentDescription = "Vecinos activos en la zona",
                             tint = CivicSky,
-                            modifier = Modifier.size(16.dp)
+                            modifier = Modifier.size(15.dp)
                         )
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(
-                            text = "En ${activeZone.barrioName}: $liveBarrioCount activos",
+                            text = neighborsBadgeText,
                             style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurface
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 }
@@ -326,7 +343,7 @@ fun MapRadarScreen(
                 )
             }
 
-            // 1. Semáforo del sector actual
+            // 1. Semáforo compacto del sector actual (misma información en menos altura)
             ShieldSectionCard(
                 accentBorder = trafficColor.copy(alpha = 0.65f),
                 modifier = Modifier.testTag("traffic_light_banner")
@@ -336,312 +353,349 @@ fun MapRadarScreen(
                         .background(
                             Brush.horizontalGradient(
                                 colors = listOf(
-                                    trafficColor.copy(alpha = 0.12f),
+                                    trafficColor.copy(alpha = 0.14f),
                                     Color.Transparent
                                 )
                             )
                         )
-                        .padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.weight(1f)
+                        ) {
                             Box(
                                 modifier = Modifier
-                                    .size(22.dp)
+                                    .size(16.dp)
                                     .clip(CircleShape)
-                                    .background(trafficColor.copy(alpha = 0.22f)),
+                                    .background(trafficColor.copy(alpha = 0.24f)),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Box(
                                     modifier = Modifier
-                                        .size(12.dp)
+                                        .size(9.dp)
                                         .clip(CircleShape)
                                         .background(trafficColor)
                                 )
                             }
-                            Spacer(modifier = Modifier.width(8.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
                             Text(
                                 text = trafficLightStatus.title.uppercase(),
                                 style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                                color = trafficColor
+                                color = trafficColor,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
+                        Text(
+                            text = zoneDisplayLabel,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(start = 8.dp)
+                        )
                     }
-                    val isSameZoneAsMuni = activeZone.barrioName.equals(activeZone.municipality, ignoreCase = true) ||
-                        activeZone.barrioName.contains(activeZone.municipality, ignoreCase = true)
-                    val zoneDisplayLabel = if (isSameZoneAsMuni) {
-                        activeZone.barrioName
-                    } else {
-                        "${activeZone.barrioName} (${activeZone.municipality})"
-                    }
-                    Text(
-                        text = if (activeZone.awayFromHome) {
-                            "GPS en vivo en $zoneDisplayLabel · Radio 550m"
-                        } else {
-                            "$zoneDisplayLabel · ${trafficLightStatus.subtitle}"
-                        },
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
                     val muniPrefix = if (isSameZoneAsMuni) "Total zona" else "Zona ${activeZone.municipality}"
+                    val liveSuffix = if (activeZone.awayFromHome) " · GPS vivo 550m" else ""
                     Text(
-                        text = "$muniPrefix: $liveMuniCount activos · $muniActiveAlertsCount alert. · $muniOpenReportsCount rep. (24h)",
+                        text = "$muniPrefix: $liveMuniCount activos · $muniActiveAlertsCount alert. · $muniOpenReportsCount rep. (24h)$liveSuffix",
                         style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.primary
+                        color = MaterialTheme.colorScheme.primary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
             }
 
-        // Banner si hay alerta activa vigente en la zona actual
-        if (activeBarrioAlerts.isNotEmpty()) {
-            val topAlert = activeBarrioAlerts.first()
-            val dist = GeoUtils.distanceMeters(activeZone.centerLat, activeZone.centerLng, topAlert.latitude, topAlert.longitude)
-            val activatedMs = topAlert.createdAt?.toDate()?.time
-                ?: alertFirstSeenMs[topAlert.id]
-                ?: nowMs
-            Surface(
-                color = PanicCrimsonDark,
-                shape = RoundedCornerShape(18.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable { onOpenAlert(topAlert) }
-                    .testTag("active_alert_banner")
-            ) {
-                Row(
-                    modifier = Modifier.padding(14.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
+            // Banner si hay alerta activa vigente en la zona actual
+            if (activeBarrioAlerts.isNotEmpty()) {
+                val topAlert = activeBarrioAlerts.first()
+                val dist = GeoUtils.distanceMeters(activeZone.centerLat, activeZone.centerLng, topAlert.latitude, topAlert.longitude)
+                val activatedMs = topAlert.createdAt?.toDate()?.time
+                    ?: alertFirstSeenMs[topAlert.id]
+                    ?: nowMs
+                Surface(
+                    color = PanicCrimsonDark,
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { onOpenAlert(topAlert) }
+                        .testTag("active_alert_banner")
                 ) {
-                    Column(modifier = Modifier.weight(1f)) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "\u2757 ALERTA EN ${topAlert.barrioName.uppercase()} · Hace ${GeoUtils.formatElapsedSince(activatedMs, nowMs)}",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = CautionAmber,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = "${topAlert.senderName} (a ${GeoUtils.formatBlocksOnly(dist)}) · ${topAlert.senderAddress}",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = Color.White,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Button(
+                            onClick = { onOpenAlert(topAlert) },
+                            colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = PanicCrimsonDark),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                            modifier = Modifier.height(38.dp)
+                        ) {
+                            Text("ASISTIR", style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold))
+                        }
+                    }
+                }
+            }
+
+            AnimatedVisibility(visible = cancelWindowSeconds > 0) {
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = PanicCrimsonDark),
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
                         Text(
-                            text = "\u2757 ALERTA EN ${topAlert.barrioName.uppercase()} · Hace ${GeoUtils.formatElapsedSince(activatedMs, nowMs)}",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = CautionAmber
-                        )
-                        Text(
-                            text = "${topAlert.senderName} (a ${GeoUtils.formatBlocksOnly(dist)}) · ${topAlert.senderAddress}",
-                            style = MaterialTheme.typography.titleMedium,
+                            text = "Enviando alerta a vecinos en ${cancelWindowSeconds}s...",
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                             color = Color.White
                         )
-                    }
-                    Button(
-                        onClick = { onOpenAlert(topAlert) },
-                        colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = PanicCrimsonDark),
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
-                    ) {
-                        Text("ASISTIR")
-                    }
-                }
-            }
-        }
-
-        // 2. Selección limpia de tipo + Modo silencioso agrupados antes del Botón de Pánico
-        Surface(
-            color = MaterialTheme.colorScheme.surface,
-            shape = RoundedCornerShape(16.dp),
-            modifier = Modifier
-                .fillMaxWidth()
-                .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(16.dp))
-        ) {
-            Column(
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = "Tipo de emergencia",
-                        style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    FilterChip(
-                        selected = silentMode,
-                        onClick = { silentMode = !silentMode },
-                        leadingIcon = {
-                            Icon(
-                                imageVector = if (silentMode) Icons.AutoMirrored.Filled.VolumeOff else Icons.AutoMirrored.Filled.VolumeUp,
-                                contentDescription = null,
-                                modifier = Modifier.size(16.dp)
-                            )
-                        },
-                        label = {
-                            Text(
-                                text = if (silentMode) "Silencioso ✔" else "Con sonido",
-                                style = MaterialTheme.typography.labelSmall,
-                                maxLines = 1,
-                                softWrap = false
-                            )
-                        }
-                    )
-                }
-                FlowRow(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    EmergencyType.entries.forEach { type ->
-                        val icon = when (type) {
-                            EmergencyType.SECURITY -> Icons.Filled.Security
-                            EmergencyType.FIRE -> Icons.Filled.LocalFireDepartment
-                            EmergencyType.MEDICAL -> Icons.Filled.MedicalServices
-                        }
-                        FilterChip(
-                            selected = selectedEmergencyType == type,
-                            onClick = { selectedEmergencyType = type },
-                            label = { Text(type.shortLabel, style = MaterialTheme.typography.labelMedium, maxLines = 1, softWrap = false) },
-                            leadingIcon = { Icon(icon, contentDescription = null, modifier = Modifier.size(16.dp)) }
+                        LinearProgressIndicator(
+                            progress = { (6 - cancelWindowSeconds) / 5f },
+                            modifier = Modifier.fillMaxWidth(),
+                            color = Color.White,
+                            trackColor = Color.White.copy(alpha = 0.25f)
                         )
+                        OutlinedButton(
+                            onClick = {
+                                cancelWindowSeconds = 0
+                                pendingPanicType = null
+                            },
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White),
+                            modifier = Modifier.fillMaxWidth().height(44.dp)
+                        ) {
+                            Text("CANCELAR ENVÍO")
+                        }
                     }
                 }
             }
-        }
 
-        AnimatedVisibility(visible = cancelWindowSeconds > 0) {
-            Card(
-                colors = CardDefaults.cardColors(containerColor = PanicCrimsonDark),
-                shape = RoundedCornerShape(18.dp),
+            // 2. Bloque unificado y compacto de Pánico con los 3 tipos de emergencia integrados adentro
+            val panicZoneLabel = if (activeZone.barrioName.equals(activeZone.municipality, ignoreCase = true)) {
+                activeZone.municipality
+            } else {
+                "${activeZone.barrioName} (${activeZone.municipality})"
+            }
+            Surface(
+                shape = RoundedCornerShape(22.dp),
+                border = BorderStroke(
+                    width = 1.5.dp,
+                    color = Color.White.copy(alpha = if (isHoldingPanic) 0.95f else 0.32f)
+                ),
+                shadowElevation = 4.dp,
+                color = Color.Transparent,
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .background(
+                            Brush.verticalGradient(
+                                colors = listOf(PanicCrimsonDeep, PanicCrimsonDark)
+                            )
+                        )
                 ) {
-                    Text(
-                        text = "Enviando alerta a vecinos en ${cancelWindowSeconds}s...",
-                        style = MaterialTheme.typography.titleLarge,
-                        color = Color.White
-                    )
-                    LinearProgressIndicator(
-                        progress = { (6 - cancelWindowSeconds) / 5f },
-                        modifier = Modifier.fillMaxWidth(),
-                        color = Color.White,
-                        trackColor = Color.White.copy(alpha = 0.25f)
-                    )
-                    OutlinedButton(
-                        onClick = {
-                            cancelWindowSeconds = 0
-                            pendingPanicType = null
-                        },
-                        colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White),
-                        modifier = Modifier.fillMaxWidth().height(48.dp)
+                    // Tira superior integrada dentro del bloque de pánico: Seguridad · Fuego · Médica + Silencioso
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 8.dp, vertical = 6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text("CANCELAR ENVÍO")
-                    }
-                }
-            }
-        }
-
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .defaultMinSize(minHeight = 84.dp)
-                .clip(RoundedCornerShape(24.dp))
-                .background(
-                    Brush.horizontalGradient(
-                        colors = listOf(PanicCrimson, PanicCrimsonDeep, PanicCrimsonDark)
-                    )
-                )
-                .border(
-                    width = 2.dp,
-                    color = Color.White.copy(alpha = if (isHoldingPanic) 0.95f else 0.35f),
-                    shape = RoundedCornerShape(24.dp)
-                )
-                .pointerInput(selectedEmergencyType) {
-                    detectTapGestures(
-                        onPress = {
-                            isHoldingPanic = true
-                            holdProgress = 0f
-                            val job = scope.launch {
-                                val steps = 20
-                                for (i in 1..steps) {
-                                    delay(100L)
-                                    holdProgress = i / steps.toFloat()
-                                }
-                                isHoldingPanic = false
-                                holdProgress = 0f
-                                pendingPanicType = selectedEmergencyType
-                                cancelWindowSeconds = 5
+                        EmergencyType.entries.forEach { type ->
+                            val selected = selectedEmergencyType == type
+                            val icon = when (type) {
+                                EmergencyType.SECURITY -> Icons.Filled.Security
+                                EmergencyType.FIRE -> Icons.Filled.LocalFireDepartment
+                                EmergencyType.MEDICAL -> Icons.Filled.MedicalServices
                             }
-                            tryAwaitRelease()
-                            if (job.isActive) {
-                                job.cancel()
-                                isHoldingPanic = false
-                                holdProgress = 0f
+                            Surface(
+                                color = if (selected) Color.White else Color.Black.copy(alpha = 0.24f),
+                                shape = RoundedCornerShape(12.dp),
+                                border = if (!selected) {
+                                    BorderStroke(1.dp, Color.White.copy(alpha = 0.22f))
+                                } else null,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .defaultMinSize(minHeight = 40.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .clickable { selectedEmergencyType = type }
+                                    .testTag("panic_type_${type.name.lowercase()}")
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 8.dp),
+                                    horizontalArrangement = Arrangement.Center,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(
+                                        imageVector = icon,
+                                        contentDescription = type.label,
+                                        tint = if (selected) PanicCrimsonDark else Color.White,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text(
+                                        text = type.shortLabel,
+                                        style = MaterialTheme.typography.labelMedium.copy(
+                                            fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.SemiBold
+                                        ),
+                                        color = if (selected) PanicCrimsonDark else Color.White,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                }
                             }
                         }
-                    )
-                }
-                .testTag("panic_hold_button"),
-            contentAlignment = Alignment.Center
-        ) {
-            if (isHoldingPanic && holdProgress > 0f) {
-                LinearProgressIndicator(
-                    progress = { holdProgress },
-                    modifier = Modifier
-                        .matchParentSize()
-                        .clip(RoundedCornerShape(24.dp)),
-                    color = Color.White.copy(alpha = 0.28f),
-                    trackColor = Color.Transparent
-                )
-            }
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.Center,
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp)
-            ) {
-                Surface(
-                    color = Color.White.copy(alpha = 0.18f),
-                    shape = CircleShape,
-                    modifier = Modifier.size(46.dp)
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = Icons.Filled.NotificationsActive,
-                            contentDescription = "Botón de pánico",
-                            tint = Color.White,
-                            modifier = Modifier.size(26.dp)
-                        )
-                    }
-                }
-                Spacer(modifier = Modifier.width(12.dp))
-                Column(modifier = Modifier.weight(1f, fill = false)) {
-                    Text(
-                        text = if (isHoldingPanic) "SEGUÍ MANTENIENDO..." else stringResource(R.string.panic_hold_label),
-                        style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
-                        color = Color.White
-                    )
-                    val panicZoneLabel = if (activeZone.barrioName.equals(activeZone.municipality, ignoreCase = true)) {
-                        activeZone.municipality
-                    } else {
-                        "${activeZone.barrioName} (${activeZone.municipality})"
-                    }
-                    Text(
-                        text = "Notifica en $panicZoneLabel · ${selectedEmergencyType.label}",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = Color.White.copy(alpha = 0.92f)
-                    )
-                }
-            }
-        }
 
-        // 3. Mapa Semáforo Navegable (centrado en tu zona actual o tu domicilio con radio 550m)
-        Card(
-            colors = CardDefaults.cardColors(containerColor = NightSurface),
-            shape = RoundedCornerShape(22.dp),
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(330.dp)
-                .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(22.dp))
-                .testTag("barrio_traffic_map")
-        ) {
+                        Surface(
+                            color = if (silentMode) Color.White else Color.Black.copy(alpha = 0.24f),
+                            shape = RoundedCornerShape(12.dp),
+                            border = if (!silentMode) BorderStroke(1.dp, Color.White.copy(alpha = 0.22f)) else null,
+                            modifier = Modifier
+                                .size(40.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable { silentMode = !silentMode }
+                                .testTag("panic_silent_toggle")
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = if (silentMode) {
+                                        Icons.AutoMirrored.Filled.VolumeOff
+                                    } else {
+                                        Icons.AutoMirrored.Filled.VolumeUp
+                                    },
+                                    contentDescription = if (silentMode) "Modo silencioso activo" else "Modo con sonido activo",
+                                    tint = if (silentMode) PanicCrimsonDark else Color.White,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+                    }
+
+                    HorizontalDivider(color = Color.White.copy(alpha = 0.16f))
+
+                    // Área principal de pulsación (mantener 2s)
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .defaultMinSize(minHeight = 64.dp)
+                            .pointerInput(selectedEmergencyType) {
+                                detectTapGestures(
+                                    onPress = {
+                                        isHoldingPanic = true
+                                        holdProgress = 0f
+                                        val job = scope.launch {
+                                            val steps = 20
+                                            for (i in 1..steps) {
+                                                delay(100L)
+                                                holdProgress = i / steps.toFloat()
+                                            }
+                                            isHoldingPanic = false
+                                            holdProgress = 0f
+                                            pendingPanicType = selectedEmergencyType
+                                            cancelWindowSeconds = 5
+                                        }
+                                        tryAwaitRelease()
+                                        if (job.isActive) {
+                                            job.cancel()
+                                            isHoldingPanic = false
+                                            holdProgress = 0f
+                                        }
+                                    }
+                                )
+                            }
+                            .testTag("panic_hold_button"),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        if (isHoldingPanic && holdProgress > 0f) {
+                            LinearProgressIndicator(
+                                progress = { holdProgress },
+                                modifier = Modifier.matchParentSize(),
+                                color = Color.White.copy(alpha = 0.30f),
+                                trackColor = Color.Transparent
+                            )
+                        }
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.Center,
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
+                        ) {
+                            Surface(
+                                color = Color.White.copy(alpha = 0.20f),
+                                shape = CircleShape,
+                                modifier = Modifier.size(38.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = Icons.Filled.NotificationsActive,
+                                        contentDescription = "Botón de pánico",
+                                        tint = Color.White,
+                                        modifier = Modifier.size(22.dp)
+                                    )
+                                }
+                            }
+                            Spacer(modifier = Modifier.width(10.dp))
+                            Column(modifier = Modifier.weight(1f, fill = false)) {
+                                Text(
+                                    text = if (isHoldingPanic) "SEGUÍ MANTENIENDO..." else stringResource(R.string.panic_hold_label),
+                                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold),
+                                    color = Color.White,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                val silentTag = if (silentMode) " · Silencioso" else ""
+                                Text(
+                                    text = "${selectedEmergencyType.label}$silentTag · $panicZoneLabel",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = Color.White.copy(alpha = 0.92f),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 3. Mapa Semáforo Navegable (visible directamente sin necesidad de hacer scroll)
+            Card(
+                colors = CardDefaults.cardColors(containerColor = NightSurface),
+                shape = RoundedCornerShape(20.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(280.dp)
+                    .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(20.dp))
+                    .testTag("barrio_traffic_map")
+            ) {
             BarrioStreetMap(
                 homeLat = activeZone.centerLat,
                 homeLng = activeZone.centerLng,

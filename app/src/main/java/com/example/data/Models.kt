@@ -14,7 +14,7 @@ import kotlin.math.sqrt
 const val PANIC_RADIUS_METERS = 550.0 // ~5 cuadras a la redonda en Buenos Aires
 const val ALERT_TTL_MS = 6L * 60L * 60L * 1000L // Las alertas vencen del radar luego de 6 horas
 const val REPORT_MAP_TTL_MS = 24L * 60L * 60L * 1000L // Reportes de más de 24 hs caducan y se eliminan automáticamente
-const val PRESENCE_TTL_MS = 3L * 60L * 1000L // Dispositivos activos en vivo en los últimos 3 minutos
+const val PRESENCE_TTL_MS = 6L * 60L * 1000L // Dispositivos activos en primer o segundo plano en los últimos 6 minutos
 const val MAX_FREE_FAMILY_LINKS = 2
 const val CHAT_MAX_CHARS = 120
 const val CHAT_COOLDOWN_SECONDS = 45

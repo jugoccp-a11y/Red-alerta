@@ -190,9 +190,14 @@ class RedActivaViewModel(
             activeBarrioIdFlow.flatMapLatest { barrioId ->
                 if (barrioId == null) flowOf(emptyList()) else repository.observeBarrioMembers(barrioId)
             },
+            activeBarrioIdFlow,
             _tickerNowMs
-        ) { members, nowMs ->
-            members.count { it.isCurrentlyLive(nowMs) }.toLong()
+        ) { members, activeBarrioId, nowMs ->
+            val liveIds = members.filter { it.isCurrentlyLive(nowMs) }.map { it.userId }.toMutableSet()
+            if (!activeBarrioId.isNullOrBlank()) {
+                liveIds.add(currentUserId)
+            }
+            liveIds.size.toLong()
         }.toUiStateFlow("Error al contar dispositivos activos del barrio")
 
     val municipalityMembersCountState: StateFlow<UiState<Long>> =
@@ -200,9 +205,14 @@ class RedActivaViewModel(
             activeMunicipalityFlow.flatMapLatest { municipality ->
                 if (municipality == null) flowOf(emptyList()) else repository.observeMunicipalityMembers(municipality)
             },
+            activeMunicipalityFlow,
             _tickerNowMs
-        ) { members, nowMs ->
-            members.count { it.isCurrentlyLive(nowMs) }.toLong()
+        ) { members, activeMuni, nowMs ->
+            val liveIds = members.filter { it.isCurrentlyLive(nowMs) }.map { it.userId }.toMutableSet()
+            if (!activeMuni.isNullOrBlank()) {
+                liveIds.add(currentUserId)
+            }
+            liveIds.size.toLong()
         }.toUiStateFlow("Error al contar dispositivos activos del municipio")
 
     val municipalityChatMessagesState: StateFlow<UiState<List<MunicipalityChatMessage>>> =
@@ -357,14 +367,14 @@ class RedActivaViewModel(
     init {
         viewModelScope.launch {
             while (true) {
-                delay(30_000L)
+                delay(15_000L)
                 _tickerNowMs.value = System.currentTimeMillis()
             }
         }
-        // Latido periódico de presencia activa en vivo (cada 60s mientras la app está abierta)
+        // Latido periódico de presencia activa en vivo (cada 45s mientras la app está abierta)
         viewModelScope.launch {
             while (true) {
-                delay(60_000L)
+                delay(45_000L)
                 val profile = (profileState.value as? UiState.Success)?.data
                 val zone = activeZoneState.value
                 if (profile != null) {
@@ -590,6 +600,19 @@ class RedActivaViewModel(
         val municipality = zone?.municipality ?: profile?.municipality ?: ""
         if (barrioId.isNotBlank() && municipality.isNotBlank()) {
             repository.sendPresenceHeartbeat(barrioId, municipality, isOnline = false)
+        }
+    }
+
+    fun refreshPresenceNow() {
+        val profile = (profileState.value as? UiState.Success)?.data ?: return
+        val zone = activeZoneState.value
+        val targetBarrioId = zone?.barrioId ?: profile.barrioId
+        val targetMuni = zone?.municipality ?: profile.municipality
+        if (targetBarrioId.isNotBlank() && targetMuni.isNotBlank()) {
+            viewModelScope.launch {
+                _tickerNowMs.value = System.currentTimeMillis()
+                repository.sendPresenceHeartbeat(targetBarrioId, targetMuni, isOnline = true)
+            }
         }
     }
 

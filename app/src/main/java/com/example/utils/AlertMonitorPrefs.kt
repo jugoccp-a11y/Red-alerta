@@ -9,7 +9,13 @@ data class MonitorTarget(
     val barrioName: String,
     val municipality: String,
     val centerLat: Double,
-    val centerLng: Double
+    val centerLng: Double,
+    val followGps: Boolean = true,
+    val homeBarrioId: String = "",
+    val homeBarrioName: String = "",
+    val homeMunicipality: String = "",
+    val homeLat: Double = -34.6037,
+    val homeLng: Double = -58.3816
 )
 
 object AlertMonitorPrefs {
@@ -21,6 +27,12 @@ object AlertMonitorPrefs {
     private const val KEY_MUNICIPALITY = "monitor_municipality"
     private const val KEY_LAT = "monitor_lat"
     private const val KEY_LNG = "monitor_lng"
+    private const val KEY_FOLLOW_GPS = "monitor_follow_gps"
+    private const val KEY_HOME_BARRIO_ID = "monitor_home_barrio_id"
+    private const val KEY_HOME_BARRIO_NAME = "monitor_home_barrio_name"
+    private const val KEY_HOME_MUNICIPALITY = "monitor_home_municipality"
+    private const val KEY_HOME_LAT = "monitor_home_lat"
+    private const val KEY_HOME_LNG = "monitor_home_lng"
     private const val KEY_SEEN_ALERTS = "monitor_seen_alerts"
     private const val KEY_SEEN_FAMILY_OVERDUE = "monitor_seen_family_overdue"
 
@@ -47,7 +59,13 @@ object AlertMonitorPrefs {
         barrioName: String,
         municipality: String,
         lat: Double,
-        lng: Double
+        lng: Double,
+        followGps: Boolean = true,
+        homeBarrioId: String = barrioId,
+        homeBarrioName: String = barrioName,
+        homeMunicipality: String = municipality,
+        homeLat: Double = lat,
+        homeLng: Double = lng
     ) {
         context.applicationContext
             .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -58,19 +76,36 @@ object AlertMonitorPrefs {
             .putString(KEY_MUNICIPALITY, municipality)
             .putFloat(KEY_LAT, lat.toFloat())
             .putFloat(KEY_LNG, lng.toFloat())
+            .putBoolean(KEY_FOLLOW_GPS, followGps)
+            .putString(KEY_HOME_BARRIO_ID, homeBarrioId)
+            .putString(KEY_HOME_BARRIO_NAME, homeBarrioName)
+            .putString(KEY_HOME_MUNICIPALITY, homeMunicipality)
+            .putFloat(KEY_HOME_LAT, homeLat.toFloat())
+            .putFloat(KEY_HOME_LNG, homeLng.toFloat())
             .apply()
     }
 
     fun getTarget(context: Context): MonitorTarget {
         val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val barrioId = prefs.getString(KEY_BARRIO_ID, "").orEmpty()
+        val barrioName = prefs.getString(KEY_BARRIO_NAME, "").orEmpty()
+        val municipality = prefs.getString(KEY_MUNICIPALITY, "").orEmpty()
+        val lat = prefs.getFloat(KEY_LAT, -34.6037f).toDouble()
+        val lng = prefs.getFloat(KEY_LNG, -58.3816f).toDouble()
         return MonitorTarget(
             enabled = prefs.getBoolean(KEY_ENABLED, true),
             userId = prefs.getString(KEY_UID, "").orEmpty(),
-            barrioId = prefs.getString(KEY_BARRIO_ID, "").orEmpty(),
-            barrioName = prefs.getString(KEY_BARRIO_NAME, "").orEmpty(),
-            municipality = prefs.getString(KEY_MUNICIPALITY, "").orEmpty(),
-            centerLat = prefs.getFloat(KEY_LAT, -34.6037f).toDouble(),
-            centerLng = prefs.getFloat(KEY_LNG, -58.3816f).toDouble()
+            barrioId = barrioId,
+            barrioName = barrioName,
+            municipality = municipality,
+            centerLat = lat,
+            centerLng = lng,
+            followGps = prefs.getBoolean(KEY_FOLLOW_GPS, true),
+            homeBarrioId = prefs.getString(KEY_HOME_BARRIO_ID, barrioId).orEmpty().ifBlank { barrioId },
+            homeBarrioName = prefs.getString(KEY_HOME_BARRIO_NAME, barrioName).orEmpty().ifBlank { barrioName },
+            homeMunicipality = prefs.getString(KEY_HOME_MUNICIPALITY, municipality).orEmpty().ifBlank { municipality },
+            homeLat = prefs.getFloat(KEY_HOME_LAT, lat.toFloat()).toDouble(),
+            homeLng = prefs.getFloat(KEY_HOME_LNG, lng.toFloat()).toDouble()
         )
     }
 

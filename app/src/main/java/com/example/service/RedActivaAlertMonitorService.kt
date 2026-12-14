@@ -15,14 +15,17 @@ import android.os.SystemClock
 import android.util.Log
 import androidx.core.content.ContextCompat
 import com.example.R
+import com.example.data.BuenosAiresCatalog
 import com.example.data.FamilyLink
 import com.example.data.FamilyLiveLocation
 import com.example.data.FamilyQuickMessage
 import com.example.data.GeoUtils
 import com.example.data.PanicAlert
+import com.example.data.UserProfile
 import com.example.utils.AlertMonitorPrefs
 import com.example.utils.AlertNotificationHelper
 import com.example.utils.EmergencyAudioController
+import com.example.utils.LocationAccuracyHelper
 import com.example.utils.LocalAlertPlayer
 import com.google.firebase.Firebase
 import com.google.firebase.auth.auth
@@ -38,6 +41,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.tasks.await
 
 class RedActivaAlertMonitorService : Service() {
 
@@ -161,21 +165,83 @@ class RedActivaAlertMonitorService : Service() {
 
         if (municipality.length >= 2 && barrioId.length >= 2) {
             presenceJob = serviceScope.launch {
+                var activeBarrioId = barrioId
+                var activeMuni = municipality
+                var activeBarrioName = AlertMonitorPrefs.getTarget(this@RedActivaAlertMonitorService).barrioName
+                var activeLat = centerLat
+                var activeLng = centerLng
+
                 while (isActive) {
+                    val savedTarget = AlertMonitorPrefs.getTarget(this@RedActivaAlertMonitorService)
+                    if (savedTarget.followGps && LocationAccuracyHelper.hasFineOrCoarsePermission(this@RedActivaAlertMonitorService)) {
+                        runCatching {
+                            val fix = LocationAccuracyHelper.fetchBestGpsFix(
+                                context = this@RedActivaAlertMonitorService,
+                                maxWaitMillis = 3_500L,
+                                desiredAccuracyMeters = 80f
+                            )
+                            if (fix != null) {
+                                val syntheticHome = UserProfile(
+                                    userId = uid,
+                                    municipality = savedTarget.homeMunicipality.ifBlank { savedTarget.municipality },
+                                    barrioId = savedTarget.homeBarrioId.ifBlank { savedTarget.barrioId },
+                                    barrioName = savedTarget.homeBarrioName.ifBlank { savedTarget.barrioName },
+                                    latitude = savedTarget.homeLat,
+                                    longitude = savedTarget.homeLng
+                                )
+                                val resolved = BuenosAiresCatalog.resolveActiveZone(
+                                    profile = syntheticHome,
+                                    gpsLat = fix.latitude,
+                                    gpsLng = fix.longitude,
+                                    gpsMunicipalityHint = fix.municipalityHint,
+                                    gpsLocalityHint = fix.localityHint,
+                                    followCurrentGps = true
+                                )
+                                activeLat = resolved.centerLat
+                                activeLng = resolved.centerLng
+                                if (resolved.barrioId.isNotBlank() &&
+                                    (resolved.barrioId != activeBarrioId || resolved.municipality != activeMuni)
+                                ) {
+                                    activeBarrioId = resolved.barrioId
+                                    activeMuni = resolved.municipality
+                                    activeBarrioName = resolved.barrioName
+                                    AlertMonitorPrefs.saveTarget(
+                                        context = this@RedActivaAlertMonitorService,
+                                        userId = uid,
+                                        barrioId = activeBarrioId,
+                                        barrioName = activeBarrioName,
+                                        municipality = activeMuni,
+                                        lat = activeLat,
+                                        lng = activeLng,
+                                        followGps = savedTarget.followGps,
+                                        homeBarrioId = syntheticHome.barrioId,
+                                        homeBarrioName = syntheticHome.barrioName,
+                                        homeMunicipality = syntheticHome.municipality,
+                                        homeLat = syntheticHome.latitude,
+                                        homeLng = syntheticHome.longitude
+                                    )
+                                    launch(Dispatchers.Main) {
+                                        startOrUpdate(this@RedActivaAlertMonitorService)
+                                    }
+                                }
+                            }
+                        }
+                    }
+
                     if (Firebase.auth.currentUser?.uid == uid) {
                         runCatching {
                             db.collection("barrio_members").document(uid).set(
                                 mapOf(
                                     "userId" to uid,
-                                    "barrioId" to barrioId.take(64),
-                                    "municipality" to municipality.take(60),
+                                    "barrioId" to activeBarrioId.take(64),
+                                    "municipality" to activeMuni.take(60),
                                     "isOnline" to true,
                                     "updatedAt" to FieldValue.serverTimestamp()
                                 )
-                            )
+                            ).await()
                         }
                     }
-                    delay(60_000L)
+                    delay(45_000L)
                 }
             }
         }

@@ -22,7 +22,7 @@ import com.example.service.RedActivaAlertMonitorService
 
 object AlertNotificationHelper {
     private const val CHANNEL_ID = "red_activa_emergency_alerts"
-    private const val CHANNEL_NAME = "Alertas vecinales Red Activa"
+    private const val CHANNEL_NAME = "Alertas vecinales RedActiva"
     private const val MONITOR_CHANNEL_ID = "red_activa_monitor_service"
     private const val MONITOR_CHANNEL_NAME = "Escucha vecinal 24/7"
     private const val FAMILY_CHANNEL_ID = "red_activa_family_alerts_v2"
@@ -127,7 +127,7 @@ object AlertNotificationHelper {
         }
         return NotificationCompat.Builder(context, MONITOR_CHANNEL_ID)
             .setSmallIcon(R.mipmap.ic_launcher)
-            .setContentTitle("Red Activa · Guardia activa")
+            .setContentTitle("RedActiva · Guardia activa")
             .setContentText("Escuchando alertas de pánico en $label aun con pantalla bloqueada")
             .setOngoing(true)
             .setSilent(true)

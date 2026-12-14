@@ -22,6 +22,6 @@ dependencyResolutionManagement {
   }
 }
 
-rootProject.name = "Red Activa"
+rootProject.name = "RedActiva"
 
 include(":app")
