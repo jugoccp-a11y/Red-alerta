@@ -29,21 +29,16 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.DirectionsWalk
 import androidx.compose.material.icons.automirrored.filled.VolumeOff
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
-import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.EditLocationAlt
 import androidx.compose.material.icons.filled.Group
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.LocalFireDepartment
-import androidx.compose.material.icons.filled.Map
 import androidx.compose.material.icons.filled.MedicalServices
 import androidx.compose.material.icons.filled.MyLocation
 import androidx.compose.material.icons.filled.NotificationsActive
-import androidx.compose.material.icons.filled.ReportProblem
 import androidx.compose.material.icons.filled.Security
-import androidx.compose.material.icons.filled.Traffic
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -55,7 +50,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -78,6 +72,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.example.R
@@ -91,9 +86,6 @@ import com.example.data.TrafficLightStatus
 import com.example.data.UserProfile
 import com.example.data.WalkSession
 import com.example.ui.components.BarrioStreetMap
-import com.example.ui.components.FeatureGuideBottomSheet
-import com.example.ui.components.FeatureGuideEntry
-import com.example.ui.components.HelpPillButton
 import com.example.ui.components.MapPinItem
 import com.example.ui.components.ShieldSectionCard
 import com.example.ui.theme.CautionAmber
@@ -126,7 +118,6 @@ fun MapRadarScreen(
     reports: List<IncidentReport>,
     municipalityReports: List<IncidentReport>,
     activeWalkSession: WalkSession?,
-    walkRemainingSeconds: Long,
     liveGpsLat: Double?,
     liveGpsLng: Double?,
     liveGpsAccuracyMeters: Float?,
@@ -135,11 +126,7 @@ fun MapRadarScreen(
     onRequestLiveGps: () -> Unit,
     onTriggerPanic: (EmergencyType, Boolean) -> Unit,
     onUpdateHomeLocation: (Double, Double) -> Unit,
-    onOpenAlert: (PanicAlert) -> Unit,
-    onOpenReportDialog: () -> Unit,
-    onStartLocalSimulacro: () -> Unit,
-    onMarkWalkArrived: (String) -> Unit,
-    onGoToFamilyTab: () -> Unit
+    onOpenAlert: (PanicAlert) -> Unit
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -153,48 +140,6 @@ fun MapRadarScreen(
     var selectedPin by remember { mutableStateOf<MapPinItem?>(null) }
     var isMapFullscreen by remember { mutableStateOf(false) }
     var pickHomeTrigger by remember { mutableIntStateOf(0) }
-    var showHomeGuideSheet by remember { mutableStateOf(false) }
-
-    val homeGuideEntries = remember {
-        listOf(
-            FeatureGuideEntry(
-                icon = Icons.Filled.Traffic,
-                accent = SafeEmerald,
-                title = "Semáforo de tu zona",
-                description = "Verde indica tranquilidad, Naranja marca reportes barriales en las últimas 24 hs y Rojo alerta pánico activo en tu radio."
-            ),
-            FeatureGuideEntry(
-                icon = Icons.Filled.NotificationsActive,
-                accent = PanicCrimson,
-                title = "Botón de Pánico (2 segundos)",
-                description = "Elegí Seguridad, Bomberos o Médica y mantené 2s. Suena en los vecinos de tu barrio (con 5s para cancelar antes del envío)."
-            ),
-            FeatureGuideEntry(
-                icon = Icons.Filled.Map,
-                accent = CivicSky,
-                title = "Mapa y Anillo de 5 cuadras",
-                description = "Mostrá alertas activas y reportes recientes (24 hs). Podés tocar cada marcador, ampliar el mapa o mover el pin de tu casa."
-            ),
-            FeatureGuideEntry(
-                icon = Icons.Filled.MyLocation,
-                accent = SafeEmerald,
-                title = "Seguir donde estoy / Mi casa fija",
-                description = "En 'Seguir donde estoy' el mapa y las alertas viajan con vos; en 'Mi casa fija' seguís protegido alrededor de tu domicilio."
-            ),
-            FeatureGuideEntry(
-                icon = Icons.Filled.ReportProblem,
-                accent = CautionAmber,
-                title = "Reportar y Simulacro Local",
-                description = "Reportar publica hechos del barrio con foto (caducan en 24 hs). Simulacro prueba la sirena solo en tu teléfono sin molestar a nadie."
-            ),
-            FeatureGuideEntry(
-                icon = Icons.AutoMirrored.Filled.DirectionsWalk,
-                accent = CivicSky,
-                title = "Acceso rápido a Familia",
-                description = "Desde la tarjeta inferior controlás un Regreso Seguro activo o saltás directo a tu agenda de familiares."
-            )
-        )
-    }
 
     LaunchedEffect(cancelWindowSeconds) {
         if (cancelWindowSeconds > 0) {
@@ -291,7 +236,7 @@ fun MapRadarScreen(
                 .align(Alignment.TopCenter),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            // Fila superior compacta: vecinos conectados (primer + segundo plano) + ? Ayuda
+            // Fila superior compacta: vecinos conectados (primer + segundo plano)
             val isSameZoneAsMuni = activeZone.barrioName.equals(activeZone.municipality, ignoreCase = true) ||
                 activeZone.barrioName.contains(activeZone.municipality, ignoreCase = true)
             val zoneDisplayLabel = if (isSameZoneAsMuni) {
@@ -307,16 +252,13 @@ fun MapRadarScreen(
             }
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.Start,
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Surface(
                     color = MaterialTheme.colorScheme.surfaceVariant,
                     shape = RoundedCornerShape(999.dp),
-                    modifier = Modifier
-                        .weight(1f, fill = false)
-                        .padding(end = 8.dp)
-                        .testTag("live_neighbors_badge")
+                    modifier = Modifier.testTag("live_neighbors_badge")
                 ) {
                     Row(
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
@@ -338,10 +280,6 @@ fun MapRadarScreen(
                         )
                     }
                 }
-                HelpPillButton(
-                    onClick = { showHomeGuideSheet = true },
-                    testTag = "home_guide_toggle"
-                )
             }
 
             // 1. Semáforo compacto del sector actual (misma información en menos altura)
@@ -529,7 +467,7 @@ fun MapRadarScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(horizontal = 8.dp, vertical = 6.dp),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         EmergencyType.entries.forEach { type ->
@@ -539,6 +477,11 @@ fun MapRadarScreen(
                                 EmergencyType.FIRE -> Icons.Filled.LocalFireDepartment
                                 EmergencyType.MEDICAL -> Icons.Filled.MedicalServices
                             }
+                            val chipWeight = when (type) {
+                                EmergencyType.SECURITY -> 1.24f
+                                EmergencyType.FIRE -> 0.88f
+                                EmergencyType.MEDICAL -> 0.94f
+                            }
                             Surface(
                                 color = if (selected) Color.White else Color.Black.copy(alpha = 0.24f),
                                 shape = RoundedCornerShape(12.dp),
@@ -546,14 +489,14 @@ fun MapRadarScreen(
                                     BorderStroke(1.dp, Color.White.copy(alpha = 0.22f))
                                 } else null,
                                 modifier = Modifier
-                                    .weight(1f)
+                                    .weight(chipWeight)
                                     .defaultMinSize(minHeight = 40.dp)
                                     .clip(RoundedCornerShape(12.dp))
                                     .clickable { selectedEmergencyType = type }
                                     .testTag("panic_type_${type.name.lowercase()}")
                             ) {
                                 Row(
-                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 8.dp),
+                                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 8.dp),
                                     horizontalArrangement = Arrangement.Center,
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
@@ -561,12 +504,13 @@ fun MapRadarScreen(
                                         imageVector = icon,
                                         contentDescription = type.label,
                                         tint = if (selected) PanicCrimsonDark else Color.White,
-                                        modifier = Modifier.size(16.dp)
+                                        modifier = Modifier.size(14.dp)
                                     )
-                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Spacer(modifier = Modifier.width(3.dp))
                                     Text(
                                         text = type.shortLabel,
                                         style = MaterialTheme.typography.labelMedium.copy(
+                                            fontSize = 11.5.sp,
                                             fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.SemiBold
                                         ),
                                         color = if (selected) PanicCrimsonDark else Color.White,
@@ -582,7 +526,7 @@ fun MapRadarScreen(
                             shape = RoundedCornerShape(12.dp),
                             border = if (!silentMode) BorderStroke(1.dp, Color.White.copy(alpha = 0.22f)) else null,
                             modifier = Modifier
-                                .size(40.dp)
+                                .size(38.dp)
                                 .clip(RoundedCornerShape(12.dp))
                                 .clickable { silentMode = !silentMode }
                                 .testTag("panic_silent_toggle")
@@ -596,7 +540,7 @@ fun MapRadarScreen(
                                     },
                                     contentDescription = if (silentMode) "Modo silencioso activo" else "Modo con sonido activo",
                                     tint = if (silentMode) PanicCrimsonDark else Color.White,
-                                    modifier = Modifier.size(18.dp)
+                                    modifier = Modifier.size(17.dp)
                                 )
                             }
                         }
@@ -882,110 +826,8 @@ fun MapRadarScreen(
             }
         }
 
-        // 4. Reportar incidente + Simulacro Local
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            OutlinedButton(
-                onClick = onOpenReportDialog,
-                modifier = Modifier
-                    .weight(1f)
-                    .height(50.dp)
-                    .testTag("open_report_button")
-            ) {
-                Icon(Icons.Filled.ReportProblem, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(modifier = Modifier.width(6.dp))
-                Text("Reportar", maxLines = 1)
-            }
-            OutlinedButton(
-                onClick = onStartLocalSimulacro,
-                modifier = Modifier
-                    .weight(1f)
-                    .height(50.dp)
-                    .testTag("simulacro_button")
-            ) {
-                Icon(Icons.Filled.NotificationsActive, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(modifier = Modifier.width(6.dp))
-                Text("Simulacro", maxLines = 1)
-            }
-        }
-
-        // 5. Acceso directo a Familia / Volviendo a Casa
-        ShieldSectionCard(
-            accentBorder = if (activeWalkSession != null) SafeEmerald.copy(alpha = 0.65f) else null,
-            modifier = Modifier.clickable { onGoToFamilyTab() }
-        ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(14.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.weight(1f)
-                ) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Filled.DirectionsWalk,
-                        contentDescription = null,
-                        tint = if (activeWalkSession != null) SafeEmerald else MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(26.dp)
-                    )
-                    Spacer(modifier = Modifier.width(10.dp))
-                    Column {
-                        Text(
-                            text = if (activeWalkSession != null) "Volviendo a Casa activo" else "Familia y Regreso Seguro",
-                            style = MaterialTheme.typography.titleMedium
-                        )
-                        val mins = walkRemainingSeconds / 60
-                        val secs = walkRemainingSeconds % 60
-                        Text(
-                            text = if (activeWalkSession != null) {
-                                "${activeWalkSession.transportLabel} · ${activeWalkSession.destinationLabel} · ${String.format("%02d:%02d", mins, secs)}"
-                            } else {
-                                "Avisá y compartí ubicación en vivo con tus familiares en la app"
-                            },
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
-                if (activeWalkSession != null) {
-                    Button(
-                        onClick = { onMarkWalkArrived(activeWalkSession.id) },
-                        colors = ButtonDefaults.buttonColors(containerColor = SafeEmerald, contentColor = NightCanvas),
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-                        modifier = Modifier.testTag("walk_arrived_button")
-                    ) {
-                        Icon(Icons.Filled.CheckCircle, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text("Llegué ✔")
-                    }
-                } else {
-                    TextButton(
-                        onClick = onGoToFamilyTab,
-                        modifier = Modifier.testTag("walk_start_shortcut")
-                    ) {
-                        Text("Ir a Familia")
-                    }
-                }
-            }
-        }
-
         Spacer(modifier = Modifier.height(6.dp))
     }
-    }
-
-    if (showHomeGuideSheet) {
-        FeatureGuideBottomSheet(
-            title = "¿Cómo funciona la página principal?",
-            subtitle = "Explicación clara de cada herramienta del Mapa y Pánico",
-            entries = homeGuideEntries,
-            onDismiss = { showHomeGuideSheet = false },
-            testTagPrefix = "home"
-        )
     }
 
     if (isMapFullscreen) {

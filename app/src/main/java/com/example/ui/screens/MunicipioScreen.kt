@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -25,6 +26,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccountBalance
 import androidx.compose.material.icons.filled.Air
 import androidx.compose.material.icons.filled.Call
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.LocalHospital
 import androidx.compose.material.icons.filled.LocalPolice
 import androidx.compose.material.icons.filled.OpenInNew
@@ -107,6 +110,7 @@ fun MunicipioScreen(
     val context = LocalContext.current
     var selectedCategory by remember { mutableStateOf<MunicipalBulletinCategory?>(null) }
     var showSponsorDialog by remember { mutableStateOf(false) }
+    var emergencyPhonesExpanded by remember { mutableStateOf(false) }
 
     val mpAlias = monetizationConfig?.mpAlias?.takeIf { it.isNotBlank() } ?: DEFAULT_MP_ALIAS
     val sponsorMonthlyArs = monetizationConfig?.sponsorMonthlyArs?.takeIf { it > 0L } ?: DEFAULT_SPONSOR_ARS
@@ -292,43 +296,111 @@ fun MunicipioScreen(
             }
         }
 
-        // Dirección lista para dictar + Teléfonos dinámicos del municipio activo
+        // Dirección lista para dictar + Teléfonos desplegables del municipio activo
         item {
             Spacer(modifier = Modifier.height(6.dp))
-            Text(
-                text = "Teléfonos de Emergencia · ${activeZone.municipality}",
-                style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold)
-            )
-            Spacer(modifier = Modifier.height(6.dp))
-            Surface(
-                color = MaterialTheme.colorScheme.surfaceVariant,
-                shape = RoundedCornerShape(14.dp),
-                modifier = Modifier.fillMaxWidth()
+            Card(
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                shape = RoundedCornerShape(18.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .border(1.dp, CivicSky.copy(alpha = 0.45f), RoundedCornerShape(18.dp))
+                    .testTag("municipio_emergency_phones_collapsible")
             ) {
-                Column(modifier = Modifier.padding(12.dp)) {
-                    Text(
-                        text = "TU UBICACIÓN PARA DICTAR AL OPERADOR",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = CivicSky
-                    )
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Text(
-                        text = if (activeZone.awayFromHome) {
-                            "${activeZone.barrioName} (${activeZone.municipality}) · GPS actual: ${String.format("%.4f", activeZone.centerLat)}, ${String.format("%.4f", activeZone.centerLng)}"
-                        } else {
-                            "${profile.address} · Barrio ${profile.barrioName} (${profile.municipality})"
-                        },
-                        style = MaterialTheme.typography.titleMedium
-                    )
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .defaultMinSize(minHeight = 56.dp)
+                            .clickable { emergencyPhonesExpanded = !emergencyPhonesExpanded }
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(end = 8.dp)
+                        ) {
+                            Surface(
+                                color = PanicCrimson.copy(alpha = 0.16f),
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.size(40.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Call,
+                                        contentDescription = null,
+                                        tint = PanicCrimson,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
+                            }
+                            Spacer(modifier = Modifier.width(10.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Teléfonos de Emergencia · ${activeZone.municipality}",
+                                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    text = if (emergencyPhonesExpanded) {
+                                        "Tocá para ocultar la lista (${contacts.size} números)"
+                                    } else {
+                                        "911 · 100 · 107 · Comisaría y más (${contacts.size}) · Tocá para desplegar"
+                                    },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = CivicSky
+                                )
+                            }
+                        }
+                        Icon(
+                            imageVector = if (emergencyPhonesExpanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
+                            contentDescription = if (emergencyPhonesExpanded) "Ocultar teléfonos" else "Ver teléfonos",
+                            tint = CivicSky
+                        )
+                    }
+
+                    AnimatedVisibility(visible = emergencyPhonesExpanded) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(start = 12.dp, end = 12.dp, bottom = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Surface(
+                                color = MaterialTheme.colorScheme.surfaceVariant,
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(modifier = Modifier.padding(12.dp)) {
+                                    Text(
+                                        text = "TU UBICACIÓN PARA DICTAR AL OPERADOR",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = CivicSky
+                                    )
+                                    Spacer(modifier = Modifier.height(4.dp))
+                                    Text(
+                                        text = if (activeZone.awayFromHome) {
+                                            "${activeZone.barrioName} (${activeZone.municipality}) · GPS actual: ${String.format("%.4f", activeZone.centerLat)}, ${String.format("%.4f", activeZone.centerLng)}"
+                                        } else {
+                                            "${profile.address} · Barrio ${profile.barrioName} (${profile.municipality})"
+                                        },
+                                        style = MaterialTheme.typography.titleSmall
+                                    )
+                                }
+                            }
+                            contacts.forEach { contact ->
+                                MunicipalityEmergencyContactCard(
+                                    contact = contact,
+                                    onCall = { EmergencyActions.dialPhoneNumber(context, contact.phone) }
+                                )
+                            }
+                        }
+                    }
                 }
             }
-        }
-
-        items(contacts, key = { "${it.title}_${it.phone}" }) { contact ->
-            MunicipalityEmergencyContactCard(
-                contact = contact,
-                onCall = { EmergencyActions.dialPhoneNumber(context, contact.phone) }
-            )
         }
     }
 

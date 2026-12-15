@@ -280,7 +280,8 @@ fun HelpPillButton(
     onClick: () -> Unit,
     testTag: String,
     modifier: Modifier = Modifier,
-    label: String = "Ayuda"
+    label: String = "Ayuda",
+    compact: Boolean = false
 ) {
     val accent = MaterialTheme.colorScheme.primary
     Surface(
@@ -288,25 +289,32 @@ fun HelpPillButton(
         shape = RoundedCornerShape(999.dp),
         border = BorderStroke(1.dp, accent.copy(alpha = 0.45f)),
         modifier = modifier
-            .defaultMinSize(minHeight = 40.dp)
+            .defaultMinSize(minHeight = if (compact) 36.dp else 40.dp)
             .clip(RoundedCornerShape(999.dp))
             .clickable(onClick = onClick)
             .testTag(testTag)
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+            modifier = Modifier.padding(
+                horizontal = if (compact) 10.dp else 12.dp,
+                vertical = if (compact) 5.dp else 7.dp
+            ),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Icon(
                 imageVector = Icons.Filled.HelpOutline,
                 contentDescription = "Ver guía de ayuda",
                 tint = accent,
-                modifier = Modifier.size(17.dp)
+                modifier = Modifier.size(if (compact) 15.dp else 17.dp)
             )
-            Spacer(modifier = Modifier.width(5.dp))
+            Spacer(modifier = Modifier.width(if (compact) 4.dp else 5.dp))
             Text(
                 text = label,
-                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                style = if (compact) {
+                    MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold)
+                } else {
+                    MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold)
+                },
                 color = accent,
                 maxLines = 1,
                 softWrap = false
@@ -322,7 +330,8 @@ fun FeatureGuideBottomSheet(
     subtitle: String,
     entries: List<FeatureGuideEntry>,
     onDismiss: () -> Unit,
-    testTagPrefix: String
+    testTagPrefix: String,
+    extraAction: (@Composable () -> Unit)? = null
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     ModalBottomSheet(
@@ -409,6 +418,9 @@ fun FeatureGuideBottomSheet(
                         }
                     }
                 }
+            }
+            if (extraAction != null) {
+                extraAction()
             }
             Button(
                 onClick = onDismiss,

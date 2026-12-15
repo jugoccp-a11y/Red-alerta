@@ -8,7 +8,10 @@ import android.view.View
 import android.view.ViewGroup
 import android.webkit.WebView
 import android.widget.FrameLayout
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -28,6 +31,7 @@ import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.Campaign
 import androidx.compose.material.icons.filled.Chat
 import androidx.compose.material.icons.filled.Storefront
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -35,6 +39,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -46,6 +51,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -59,6 +67,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.NeighborhoodSponsor
+import com.example.ui.theme.CautionAmber
 import com.example.ui.theme.CivicSky
 import com.example.ui.theme.NightCanvas
 import com.example.ui.theme.SafeEmerald
@@ -88,10 +97,56 @@ private fun enforceUtf8WebView(view: View?) {
     }
 }
 
+private fun findFirstWebView(view: View?): WebView? = when (view) {
+    is WebView -> view
+    is ViewGroup -> {
+        var found: WebView? = null
+        for (i in 0 until view.childCount) {
+            found = findFirstWebView(view.getChildAt(i))
+            if (found != null) break
+        }
+        found
+    }
+    else -> null
+}
+
+private fun inspectBannerContentHealth(
+    bannerView: View?,
+    onResult: (healthy: Boolean) -> Unit
+) {
+    val webView = (bannerView as? Banner)?.webView ?: findFirstWebView(bannerView)
+    if (webView == null) {
+        onResult(true)
+        return
+    }
+    runCatching {
+        webView.evaluateJavascript(
+            """
+            (function() {
+              try {
+                var txt = (document.body && document.body.innerText) ? document.body.innerText : '';
+                var media = document.querySelectorAll('img,svg,canvas,video,iframe').length;
+                var hasReplacement = txt.indexOf('\uFFFD') !== -1;
+                if (hasReplacement && media === 0) return 'CORRUPT';
+                return 'OK';
+              } catch (e) {
+                return 'OK';
+              }
+            })();
+            """.trimIndent()
+        ) { raw ->
+            val cleaned = raw?.trim('"', ' ') ?: "OK"
+            onResult(cleaned != "CORRUPT")
+        }
+    }.onFailure {
+        onResult(true)
+    }
+}
+
 /**
  * Banner compacto de Start.io (56dp de alto x >=320dp de ancho para que BannerStandard.isEnoughSize()
- * apruebe en pantallas desde 360dp con márgenes). Espera a que el SDK termine de inicializar su App ID
- * antes de crear el Banner y recrea la vista en reintentos para evitar el bloqueo callbackSent.
+ * apruebe en pantallas desde 360dp con márgenes). Verifica que el HTML recibido no sea un placeholder
+ * corrupto (♦ / \uFFFD) antes de mostrarlo para que el usuario nunca vea símbolos rotos.
  */
 @Composable
 fun StartIoCompactBottomBanner(
@@ -116,18 +171,19 @@ fun StartIoCompactBottomBanner(
     }
 
     var adLoaded by remember(cleanAppId, adTag, testAdsEnabled) { mutableStateOf(false) }
+    var adHealthy by remember(cleanAppId, adTag, testAdsEnabled) { mutableStateOf(false) }
     var retryCount by remember(cleanAppId, adTag, testAdsEnabled) { mutableIntStateOf(0) }
     var retryAttempt by remember(cleanAppId, adTag, testAdsEnabled) { mutableIntStateOf(0) }
 
-    LaunchedEffect(cleanAppId, adLoaded, retryCount, testAdsEnabled) {
-        if (!adLoaded && retryCount in 1..4) {
+    LaunchedEffect(cleanAppId, adLoaded, adHealthy, retryCount, testAdsEnabled) {
+        if ((!adLoaded || !adHealthy) && retryCount in 1..4) {
             val backoffMs = when (retryCount) {
-                1 -> 4_000L
-                2 -> 10_000L
-                else -> 20_000L
+                1 -> 5_000L
+                2 -> 12_000L
+                else -> 25_000L
             }
             delay(backoffMs)
-            if (!adLoaded) {
+            if (!adLoaded || !adHealthy) {
                 retryAttempt += 1
             }
         }
@@ -135,7 +191,7 @@ fun StartIoCompactBottomBanner(
 
     DisposableEffect(lifecycleOwner, cleanAppId, adTag) {
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME && !adLoaded) {
+            if (event == Lifecycle.Event.ON_RESUME && (!adLoaded || !adHealthy)) {
                 MonetizationManager.initWithAppId(context, cleanAppId)
                 retryAttempt += 1
             }
@@ -146,8 +202,10 @@ fun StartIoCompactBottomBanner(
         }
     }
 
+    val showRealBannerSurface = adLoaded && adHealthy
+
     Surface(
-        color = if (adLoaded) Color.White else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+        color = if (showRealBannerSurface) Color.White else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
         modifier = modifier
             .fillMaxWidth()
             .testTag("startio_compact_bottom_banner")
@@ -158,7 +216,7 @@ fun StartIoCompactBottomBanner(
                 .height(56.dp),
             contentAlignment = Alignment.Center
         ) {
-            if (!adLoaded) {
+            if (!showRealBannerSurface) {
                 Text(
                     text = if (testAdsEnabled) {
                         "Cargando banner de prueba Start.io..."
@@ -166,9 +224,10 @@ fun StartIoCompactBottomBanner(
                         "Espacio patrocinado · RedActiva gratuita"
                     },
                     style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f),
                     maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(horizontal = 12.dp)
                 )
             }
             if (sdkReadyAppId == cleanAppId) {
@@ -177,7 +236,8 @@ fun StartIoCompactBottomBanner(
                         modifier = Modifier
                             .requiredWidthIn(min = 320.dp)
                             .fillMaxWidth()
-                            .height(56.dp),
+                            .height(56.dp)
+                            .alpha(if (showRealBannerSurface) 1f else 0f),
                         factory = { ctx ->
                             val hostContext = ctx.findActivity() ?: ctx
                             MonetizationManager.initWithAppId(hostContext, cleanAppId)
@@ -198,10 +258,36 @@ fun StartIoCompactBottomBanner(
                                         adLoaded = true
                                         enforceUtf8WebView(view)
                                         MonetizationManager.reportBannerStatus("Anuncio cargado OK ($adTag)")
+                                        view.postDelayed({
+                                            inspectBannerContentHealth(view) { healthy ->
+                                                if (!healthy) {
+                                                    adHealthy = false
+                                                    MonetizationManager.reportBannerStatus(
+                                                        "Placeholder de Start.io ocultado ($adTag) — revisá URL pública / validación en portal"
+                                                    )
+                                                    if (retryCount < 4) {
+                                                        retryCount += 1
+                                                    }
+                                                } else {
+                                                    adHealthy = true
+                                                    view.postDelayed({
+                                                        inspectBannerContentHealth(view) { stillHealthy ->
+                                                            if (!stillHealthy) {
+                                                                adHealthy = false
+                                                                MonetizationManager.reportBannerStatus(
+                                                                    "Placeholder de Start.io ocultado ($adTag) — revisá URL pública / validación en portal"
+                                                                )
+                                                            }
+                                                        }
+                                                    }, 750L)
+                                                }
+                                            }
+                                        }, 450L)
                                     }
 
                                     override fun onFailedToReceiveAd(view: View?) {
                                         adLoaded = false
+                                        adHealthy = false
                                         val err = (view as? Banner)?.errorMessage?.takeIf { it.isNotBlank() }
                                             ?: "sin inventario / verificación pendiente"
                                         MonetizationManager.reportBannerStatus("Sin anuncio ($adTag): $err")
@@ -210,7 +296,11 @@ fun StartIoCompactBottomBanner(
                                         }
                                     }
 
-                                    override fun onImpression(view: View) = Unit
+                                    override fun onImpression(view: View) {
+                                        if (adHealthy) {
+                                            MonetizationManager.reportBannerStatus("Anuncio visible e impreso OK ($adTag)")
+                                        }
+                                    }
 
                                     override fun onClick(view: View) = Unit
                                 }
@@ -249,9 +339,227 @@ fun StartIoCompactBottomBanner(
 }
 
 /**
+ * Banner publicitario compacto de "Comercio Amigo" que rota al azar cada vez que el usuario
+ * cambia de sección (Mapa, Familia, Chat, Municipio, Reportes).
+ * Mantiene diseño llamativo y diferenciado sin ocupar espacio excesivo.
+ */
+@Composable
+fun RotatingLocalSponsorBanner(
+    sponsors: List<NeighborhoodSponsor>,
+    sectionKey: String,
+    modifier: Modifier = Modifier
+) {
+    if (sponsors.isEmpty()) return
+
+    val context = LocalContext.current
+    var previousSponsorId by remember { mutableStateOf<String?>(null) }
+    var selectedSponsor by remember { mutableStateOf<NeighborhoodSponsor?>(null) }
+    var detailSponsor by remember { mutableStateOf<NeighborhoodSponsor?>(null) }
+
+    LaunchedEffect(sectionKey, sponsors) {
+        val pool = if (sponsors.size > 1 && previousSponsorId != null) {
+            sponsors.filter { it.id != previousSponsorId }.ifEmpty { sponsors }
+        } else {
+            sponsors
+        }
+        val picked = pool.randomOrNull()
+        selectedSponsor = picked
+        previousSponsorId = picked?.id
+    }
+
+    val sponsor = selectedSponsor ?: sponsors.firstOrNull() ?: return
+
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.2.dp, CautionAmber.copy(alpha = 0.72f)),
+        shadowElevation = 2.dp,
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 10.dp, vertical = 4.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .clickable { detailSponsor = sponsor }
+            .testTag("rotating_local_sponsor_banner")
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(
+                    Brush.horizontalGradient(
+                        colors = listOf(
+                            CautionAmber.copy(alpha = 0.20f),
+                            SafeEmerald.copy(alpha = 0.12f)
+                        )
+                    )
+                )
+                .padding(horizontal = 10.dp, vertical = 7.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(end = 6.dp)
+            ) {
+                Surface(
+                    color = CautionAmber,
+                    shape = RoundedCornerShape(8.dp)
+                ) {
+                    Text(
+                        text = "PUBLICIDAD",
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.ExtraBold),
+                        color = NightCanvas,
+                        maxLines = 1,
+                        softWrap = false,
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp)
+                    )
+                }
+                Spacer(modifier = Modifier.width(8.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "${sponsor.businessName} · ${sponsor.categoryLabel}",
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    val subtitle = sponsor.description.ifBlank {
+                        sponsor.municipality.takeIf { it.isNotBlank() }?.let { "Zona $it" }
+                            ?: "Comercio amigo de RedActiva"
+                    }
+                    Text(
+                        text = subtitle,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceVariant,
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier
+                        .defaultMinSize(minWidth = 40.dp, minHeight = 40.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable { EmergencyActions.dialPhoneNumber(context, sponsor.phone) }
+                        .testTag("rotating_sponsor_call_button")
+                ) {
+                    Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 8.dp)) {
+                        Icon(
+                            imageVector = Icons.Filled.Call,
+                            contentDescription = "Llamar a ${sponsor.businessName}",
+                            tint = SafeEmerald,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
+                Surface(
+                    color = CivicSky,
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier
+                        .defaultMinSize(minWidth = 40.dp, minHeight = 40.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable {
+                            EmergencyActions.openWhatsAppChat(
+                                context,
+                                sponsor.phone,
+                                "Hola ${sponsor.businessName}, vi tu publicidad en RedActiva!"
+                            )
+                        }
+                        .testTag("rotating_sponsor_whatsapp_button")
+                ) {
+                    Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 8.dp)) {
+                        Icon(
+                            imageVector = Icons.Filled.Chat,
+                            contentDescription = "WhatsApp de ${sponsor.businessName}",
+                            tint = NightCanvas,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    detailSponsor?.let { active ->
+        AlertDialog(
+            onDismissRequest = { detailSponsor = null },
+            icon = { Icon(Icons.Filled.Storefront, contentDescription = null, tint = CautionAmber) },
+            title = { Text(active.businessName) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        text = "Publicidad · ${active.categoryLabel}",
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                        color = CautionAmber
+                    )
+                    if (active.description.isNotBlank()) {
+                        Text(active.description, style = MaterialTheme.typography.bodyMedium)
+                    }
+                    if (active.municipality.isNotBlank()) {
+                        Text(
+                            text = "Zona referencia: ${active.municipality}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = CivicSky
+                        )
+                    }
+                    Text(
+                        text = "Tel: ${active.phone}",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        detailSponsor = null
+                        EmergencyActions.openWhatsAppChat(
+                            context,
+                            active.phone,
+                            "Hola ${active.businessName}, vi tu publicidad en RedActiva!"
+                        )
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = CivicSky, contentColor = NightCanvas)
+                ) {
+                    Icon(Icons.Filled.Chat, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("WhatsApp")
+                }
+            },
+            dismissButton = {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    OutlinedButton(
+                        onClick = {
+                            detailSponsor = null
+                            EmergencyActions.dialPhoneNumber(context, active.phone)
+                        }
+                    ) {
+                        Icon(Icons.Filled.Call, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("Llamar")
+                    }
+                    TextButton(onClick = { detailSponsor = null }) {
+                        Text("Cerrar")
+                    }
+                }
+            }
+        )
+    }
+}
+
+/**
  * Espacio comercial de Municipio:
  * 1) Banner patrocinado (Start.io).
- * 2) Comercios Amigos de la red + formulario de alta por Mercado Pago.
+ * 2) Tarjeta compacta "Comercios Amigos · Red Global" con botón de adhesión por Mercado Pago
+ *    (los comercios adheridos ya no se apilan en lista acá sino que rotan al azar por toda la app).
  */
 @Composable
 fun StrategicSponsorBanner(
@@ -261,8 +569,6 @@ fun StrategicSponsorBanner(
     onOpenSponsorFlow: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val context = LocalContext.current
-
     Column(
         modifier = modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -317,7 +623,7 @@ fun StrategicSponsorBanner(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(14.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -326,7 +632,9 @@ fun StrategicSponsorBanner(
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.weight(1f).padding(end = 8.dp)
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(end = 8.dp)
                     ) {
                         Icon(
                             imageVector = Icons.Filled.Storefront,
@@ -341,7 +649,7 @@ fun StrategicSponsorBanner(
                                 style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold)
                             )
                             Text(
-                                text = "Promocioná tu negocio en toda la red de RedActiva.",
+                                text = "Promocioná tu negocio en banners rotativos por toda la app.",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -361,96 +669,12 @@ fun StrategicSponsorBanner(
                         Text("Auspiciar", maxLines = 1, softWrap = false, fontWeight = FontWeight.Bold)
                     }
                 }
-
                 if (activeSponsors.isNotEmpty()) {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        activeSponsors.forEach { sponsor ->
-                            Surface(
-                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
-                                shape = RoundedCornerShape(14.dp),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .border(
-                                        1.dp,
-                                        SafeEmerald.copy(alpha = 0.28f),
-                                        RoundedCornerShape(14.dp)
-                                    )
-                            ) {
-                                Column(
-                                    modifier = Modifier.padding(12.dp),
-                                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Text(
-                                            text = sponsor.businessName,
-                                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                                            modifier = Modifier.weight(1f)
-                                        )
-                                        Surface(
-                                            color = SafeEmerald.copy(alpha = 0.16f),
-                                            shape = RoundedCornerShape(999.dp)
-                                        ) {
-                                            Text(
-                                                text = sponsor.categoryLabel,
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = SafeEmerald,
-                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                                            )
-                                        }
-                                    }
-                                    if (sponsor.description.isNotBlank()) {
-                                        Text(
-                                            text = sponsor.description,
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                    }
-                                    if (sponsor.municipality.isNotBlank()) {
-                                        Text(
-                                            text = "Zona referencia: ${sponsor.municipality}",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = CivicSky
-                                        )
-                                    }
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                    ) {
-                                        OutlinedButton(
-                                            onClick = { EmergencyActions.dialPhoneNumber(context, sponsor.phone) },
-                                            modifier = Modifier.weight(1f).height(44.dp)
-                                        ) {
-                                            Icon(Icons.Filled.Call, contentDescription = null, modifier = Modifier.size(16.dp))
-                                            Spacer(modifier = Modifier.width(6.dp))
-                                            Text("Llamar", maxLines = 1, softWrap = false)
-                                        }
-                                        Button(
-                                            onClick = {
-                                                EmergencyActions.openWhatsAppChat(
-                                                    context,
-                                                    sponsor.phone,
-                                                    "Hola ${sponsor.businessName}, te vi en RedActiva!"
-                                                )
-                                            },
-                                            colors = ButtonDefaults.buttonColors(
-                                                containerColor = CivicSky,
-                                                contentColor = NightCanvas
-                                            ),
-                                            modifier = Modifier.weight(1f).height(44.dp)
-                                        ) {
-                                            Icon(Icons.Filled.Chat, contentDescription = null, modifier = Modifier.size(16.dp))
-                                            Spacer(modifier = Modifier.width(6.dp))
-                                            Text("WhatsApp", maxLines = 1, softWrap = false)
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
+                    Text(
+                        text = "${activeSponsors.size} comercio(s) activo(s) rotando al azar en las secciones.",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = CautionAmber
+                    )
                 }
             }
         }

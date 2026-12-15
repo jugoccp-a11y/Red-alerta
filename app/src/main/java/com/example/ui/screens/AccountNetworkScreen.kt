@@ -41,6 +41,7 @@ import androidx.compose.material.icons.filled.MedicalServices
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Payments
 import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.PlayCircle
 import androidx.compose.material.icons.filled.Policy
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Shield
@@ -87,6 +88,7 @@ import com.example.data.PlanTier
 import com.example.data.PlusRequest
 import com.example.data.UserProfile
 import com.example.service.RedActivaAlertMonitorService
+import com.example.ui.components.EmergencyTutorialsAccordionList
 import com.example.ui.components.OwnerAdminPanelContent
 import com.example.ui.components.ShieldSectionCard
 import com.example.ui.theme.CautionAmber
@@ -183,6 +185,7 @@ fun AccountNetworkScreen(
     var adminExpanded by remember { mutableStateOf(false) }
     var inviteExpanded by remember { mutableStateOf(false) }
     var cameraExpanded by remember { mutableStateOf(false) }
+    var tutorialsExpanded by remember { mutableStateOf(false) }
 
     val mpAlias = monetizationConfig?.mpAlias?.takeIf { it.isNotBlank() } ?: DEFAULT_MP_ALIAS
     val plusMonthlyArs = monetizationConfig?.plusMonthlyArs?.takeIf { it > 0L } ?: DEFAULT_PLUS_ARS
@@ -691,6 +694,22 @@ fun AccountNetworkScreen(
                     Spacer(modifier = Modifier.width(8.dp))
                     Text("Enviar consulta a larejacam@gmail.com")
                 }
+            }
+        }
+
+        // 6b. Guías rápidas y videos cortos de emergencia (desplegable discreto)
+        item {
+            CollapsibleAccountSection(
+                icon = Icons.Filled.PlayCircle,
+                accent = PanicCrimson,
+                title = "Guías y Videos de Emergencia",
+                subtitle = "Qué hacer ante incendio, RCP, atragantamiento o calle",
+                statusBadge = "4 videos",
+                statusBadgeColor = CivicSky,
+                expanded = tutorialsExpanded,
+                onToggle = { tutorialsExpanded = !tutorialsExpanded }
+            ) {
+                EmergencyTutorialsAccordionList()
             }
         }
 

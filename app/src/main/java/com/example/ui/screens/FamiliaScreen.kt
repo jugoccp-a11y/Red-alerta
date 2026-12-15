@@ -255,8 +255,8 @@ fun FamiliaScreen(
             FeatureGuideEntry(
                 icon = Icons.Filled.CheckCircle,
                 accent = SafeEmerald,
-                title = "Estoy bien (1 toque)",
-                description = "Manda un aviso tranquilo con sonido suave a toda tu familia confirmando que estás bien, sin disparar sirenas de pánico."
+                title = "Estoy bien (por contacto)",
+                description = "Entrá al menú 'Más' de cada familiar para enviarle un aviso tranquilo individual confirmando que estás o llegaste bien."
             ),
             FeatureGuideEntry(
                 icon = Icons.AutoMirrored.Filled.DirectionsWalk,
@@ -369,35 +369,7 @@ fun FamiliaScreen(
             }
         }
 
-        // Franja de check-in rápido en 1 toque ("Estoy bien")
-        if (acceptedLinks.isNotEmpty()) {
-            Spacer(modifier = Modifier.height(10.dp))
-            Button(
-                onClick = { onSendSafeCheckIn(null) },
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = SafeEmerald.copy(alpha = 0.2f),
-                    contentColor = SafeEmerald
-                ),
-                shape = RoundedCornerShape(14.dp),
-                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .defaultMinSize(minHeight = 48.dp)
-                    .border(1.dp, SafeEmerald.copy(alpha = 0.65f), RoundedCornerShape(14.dp))
-                    .testTag("family_safe_checkin_button")
-            ) {
-                Icon(Icons.Filled.CheckCircle, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(modifier = Modifier.width(8.dp))
-                Text(
-                    text = "Avisar a mi familia que estoy bien ✔",
-                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-        }
-
-        Spacer(modifier = Modifier.height(12.dp))
+        Spacer(modifier = Modifier.height(10.dp))
 
         LazyColumn(
             modifier = Modifier.fillMaxSize(),

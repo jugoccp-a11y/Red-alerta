@@ -46,14 +46,25 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.DirectionsWalk
 import androidx.compose.material.icons.automirrored.filled.ListAlt
 import androidx.compose.material.icons.automirrored.outlined.ListAlt
 import androidx.compose.material.icons.filled.AccountBalance
 import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.ChatBubble
 import androidx.compose.material.icons.filled.FamilyRestroom
+import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.Map
+import androidx.compose.material.icons.filled.MyLocation
+import androidx.compose.material.icons.filled.NotificationsActive
+import androidx.compose.material.icons.filled.PhoneInTalk
+import androidx.compose.material.icons.filled.PlayCircle
 import androidx.compose.material.icons.filled.Policy
+import androidx.compose.material.icons.filled.QrCode2
+import androidx.compose.material.icons.filled.ReportProblem
+import androidx.compose.material.icons.filled.Storefront
+import androidx.compose.material.icons.filled.Traffic
+import androidx.compose.material.icons.filled.WbSunny
 import androidx.compose.material.icons.outlined.AccountBalance
 import androidx.compose.material.icons.outlined.ChatBubbleOutline
 import androidx.compose.material.icons.outlined.FamilyRestroom
@@ -68,6 +79,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -136,7 +148,12 @@ import com.example.data.TrafficLightStatus
 import com.example.data.UserProfile
 import com.example.data.WalkSession
 import com.example.service.RedActivaAlertMonitorService
+import com.example.ui.components.EmergencyTutorialsBottomSheet
+import com.example.ui.components.FeatureGuideBottomSheet
+import com.example.ui.components.FeatureGuideEntry
+import com.example.ui.components.HelpPillButton
 import com.example.ui.components.RedActivaAtmosphericBackground
+import com.example.ui.components.RotatingLocalSponsorBanner
 import com.example.ui.components.StartIoCompactBottomBanner
 import com.example.ui.screens.AccountNetworkScreen
 import com.example.ui.screens.ActiveAlertScreen
@@ -152,6 +169,7 @@ import com.example.ui.screens.RegistrationScreen
 import com.example.ui.screens.RelativeHabitualZonesScreen
 import com.example.ui.screens.ReportsFeedScreen
 import com.example.ui.screens.resolvedRelativeName
+import com.example.ui.theme.CautionAmber
 import com.example.ui.theme.CivicSky
 import com.example.ui.theme.PanicCrimson
 import com.example.ui.theme.RedActivaTheme
@@ -726,6 +744,8 @@ private fun RedActivaMainContent(
     var showPrivacyPolicy by rememberSaveable { mutableStateOf(false) }
     var showCreateReportDialog by remember { mutableStateOf(false) }
     var showWalkSetupDialog by remember { mutableStateOf(false) }
+    var showTopHelpSheet by remember { mutableStateOf(false) }
+    var showEmergencyTutorialsSheet by remember { mutableStateOf(false) }
     var liveFamilyMapLinkId by rememberSaveable { mutableStateOf<String?>(null) }
     var habitualZonesLinkId by rememberSaveable { mutableStateOf<String?>(null) }
     var habitualZones by remember(profile.userId, profile.latitude, profile.longitude) {
@@ -1429,38 +1449,48 @@ private fun RedActivaMainContent(
                                             }
                                         }
                                     }
-                                    Surface(
-                                        color = MaterialTheme.colorScheme.surfaceVariant,
-                                        contentColor = MaterialTheme.colorScheme.onSurface,
-                                        shape = RoundedCornerShape(999.dp),
-                                        modifier = Modifier
-                                            .defaultMinSize(minHeight = 44.dp)
-                                            .border(
-                                                1.dp,
-                                                MaterialTheme.colorScheme.primary.copy(alpha = 0.45f),
-                                                RoundedCornerShape(999.dp)
-                                            )
-                                            .clickable { showAccountScreen = true }
-                                            .testTag("open_account_button")
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                                     ) {
-                                        Row(
-                                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
-                                            verticalAlignment = Alignment.CenterVertically
+                                        HelpPillButton(
+                                            onClick = { showTopHelpSheet = true },
+                                            testTag = "top_help_button",
+                                            compact = true
+                                        )
+                                        Surface(
+                                            color = MaterialTheme.colorScheme.surfaceVariant,
+                                            contentColor = MaterialTheme.colorScheme.onSurface,
+                                            shape = RoundedCornerShape(999.dp),
+                                            modifier = Modifier
+                                                .defaultMinSize(minHeight = 38.dp)
+                                                .border(
+                                                    1.dp,
+                                                    MaterialTheme.colorScheme.primary.copy(alpha = 0.45f),
+                                                    RoundedCornerShape(999.dp)
+                                                )
+                                                .clickable { showAccountScreen = true }
+                                                .testTag("open_account_button")
                                         ) {
-                                            Icon(
-                                                imageVector = Icons.Filled.AccountCircle,
-                                                contentDescription = "Abrir Mi Red y perfil",
-                                                tint = MaterialTheme.colorScheme.primary,
-                                                modifier = Modifier.size(18.dp)
-                                            )
-                                            Spacer(modifier = Modifier.width(6.dp))
-                                            Text(
-                                                text = stringResource(R.string.nav_account),
-                                                style = MaterialTheme.typography.labelMedium,
-                                                color = MaterialTheme.colorScheme.onSurface,
-                                                maxLines = 1,
-                                                softWrap = false
-                                            )
+                                            Row(
+                                                modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp),
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Filled.AccountCircle,
+                                                    contentDescription = "Abrir Mi Red y perfil",
+                                                    tint = MaterialTheme.colorScheme.primary,
+                                                    modifier = Modifier.size(16.dp)
+                                                )
+                                                Spacer(modifier = Modifier.width(5.dp))
+                                                Text(
+                                                    text = stringResource(R.string.nav_account),
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                    color = MaterialTheme.colorScheme.onSurface,
+                                                    maxLines = 1,
+                                                    softWrap = false
+                                                )
+                                            }
                                         }
                                     }
                                 }
@@ -1607,7 +1637,8 @@ private fun RedActivaMainContent(
                         )
                     }
                 }
-                Box(modifier = Modifier.weight(1f).fillMaxHeight()) {
+                Column(modifier = Modifier.weight(1f).fillMaxHeight()) {
+                    Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
             if (showAccountScreen) {
                 AccountNetworkScreen(
                     profile = profile,
@@ -1675,7 +1706,6 @@ private fun RedActivaMainContent(
                         reports = reports,
                         municipalityReports = municipalityReports,
                         activeWalkSession = activeWalkSession,
-                        walkRemainingSeconds = walkRemainingSeconds,
                         liveGpsLat = liveGpsFix?.latitude,
                         liveGpsLng = liveGpsFix?.longitude,
                         liveGpsAccuracyMeters = liveGpsFix?.accuracyMeters,
@@ -1718,17 +1748,7 @@ private fun RedActivaMainContent(
                         onUpdateHomeLocation = { lat, lng ->
                             viewModel.updateHomeLocation(lat, lng)
                         },
-                        onOpenAlert = onOpenAlert,
-                        onOpenReportDialog = {
-                            activeTab = MainTab.REPORTS
-                            showCreateReportDialog = true
-                        },
-                        onStartLocalSimulacro = onStartSimulacro,
-                        onMarkWalkArrived = { id ->
-                            onPlayArrivalOkChime()
-                            viewModel.markArrivedSafe(id)
-                        },
-                        onGoToFamilyTab = { activeTab = MainTab.FAMILY }
+                        onOpenAlert = onOpenAlert
                     )
 
                     MainTab.FAMILY -> {
@@ -1942,9 +1962,170 @@ private fun RedActivaMainContent(
                 }
             }
         }
+                    if (!showAccountScreen && activeGlobalSponsors.isNotEmpty()) {
+                        RotatingLocalSponsorBanner(
+                            sponsors = activeGlobalSponsors,
+                            sectionKey = activeTab.name
+                        )
+                    }
+                }
+            }
         }
     }
     }
+
+    if (showTopHelpSheet) {
+        val (guideTitle, guideSubtitle, guideEntries) = when (activeTab) {
+            MainTab.RADAR -> Triple(
+                "¿Cómo funciona el Radar Vecinal?",
+                "Explicación clara del Semáforo, Pánico y GPS en vivo",
+                listOf(
+                    FeatureGuideEntry(
+                        icon = Icons.Filled.Traffic,
+                        accent = SafeEmerald,
+                        title = "Semáforo de tu zona",
+                        description = "Verde indica tranquilidad, Naranja marca reportes en las últimas 24 hs y Rojo alerta pánico activo en tu radio."
+                    ),
+                    FeatureGuideEntry(
+                        icon = Icons.Filled.NotificationsActive,
+                        accent = PanicCrimson,
+                        title = "Botón de Pánico (2 segundos)",
+                        description = "Elegí Seguridad, Fuego o Médica y mantené 2s. Suena en vecinos cercanos (con 5s para cancelar antes del envío)."
+                    ),
+                    FeatureGuideEntry(
+                        icon = Icons.Filled.Map,
+                        accent = CivicSky,
+                        title = "Mapa y Anillo de 5 cuadras",
+                        description = "Mostrá alertas activas y reportes recientes (24 hs). Podés tocar cada marcador, ampliar el mapa o mover el pin de tu casa."
+                    ),
+                    FeatureGuideEntry(
+                        icon = Icons.Filled.MyLocation,
+                        accent = SafeEmerald,
+                        title = "Donde estoy / Mi casa fija",
+                        description = "En 'Donde estoy' el mapa y las alertas viajan con vos; en 'Mi casa fija' seguís protegido alrededor de tu domicilio."
+                    )
+                )
+            )
+            MainTab.FAMILY -> Triple(
+                "¿Cómo funciona la sección Familia?",
+                "Vínculos, Regreso Seguro y Zonas Habituales",
+                listOf(
+                    FeatureGuideEntry(
+                        icon = Icons.Filled.QrCode2,
+                        accent = CivicSky,
+                        title = "Vincular familiar con código",
+                        description = "Compartí tu código de invitación o ingresá el de un familiar para enlazarse de forma privada."
+                    ),
+                    FeatureGuideEntry(
+                        icon = Icons.AutoMirrored.Filled.DirectionsWalk,
+                        accent = SafeEmerald,
+                        title = "Volviendo a Casa (Regreso Seguro)",
+                        description = "Fijá destino, tiempo y medio de viaje. Avisa si llegaste bien o alerta con sirena si vence el plazo sin confirmar."
+                    ),
+                    FeatureGuideEntry(
+                        icon = Icons.Filled.MyLocation,
+                        accent = CivicSky,
+                        title = "Ubicación en vivo y Zonas Habituales",
+                        description = "Cada miembro elige cuándo compartir su GPS y puede configurar avisos automáticos al entrar o salir de casa, escuela o trabajo."
+                    )
+                )
+            )
+            MainTab.CHAT -> Triple(
+                "¿Cómo funciona el Chat Vecinal?",
+                "Coordinación en vivo por municipio y alertas fijadas",
+                listOf(
+                    FeatureGuideEntry(
+                        icon = Icons.Filled.ChatBubble,
+                        accent = CivicSky,
+                        title = "Canal unificado por municipio",
+                        description = "Conversá en tiempo real con vecinos activos dentro de tu municipio o localidad actual."
+                    ),
+                    FeatureGuideEntry(
+                        icon = Icons.Filled.NotificationsActive,
+                        accent = PanicCrimson,
+                        title = "Alertas de pánico fijadas arriba",
+                        description = "Si hay una emergencia vigente, aparece destacada encima del chat para asistir o abrir el canal operativo al instante."
+                    )
+                )
+            )
+            MainTab.MUNICIPALITY -> Triple(
+                "¿Cómo funciona la sección Municipio?",
+                "Clima local, boletines, teléfonos útiles y comercios amigos",
+                listOf(
+                    FeatureGuideEntry(
+                        icon = Icons.Filled.WbSunny,
+                        accent = SafeEmerald,
+                        title = "Clima y boletín oficial",
+                        description = "Se actualiza según tu ubicación actual con datos meteorológicos y avisos municipales de la zona."
+                    ),
+                    FeatureGuideEntry(
+                        icon = Icons.Filled.PhoneInTalk,
+                        accent = CivicSky,
+                        title = "Teléfonos de Emergencia desplegables",
+                        description = "Tocá el bloque de teléfonos para desplegar 911, SAME 107, Bomberos 100, Defensa Civil 103 y líneas locales."
+                    ),
+                    FeatureGuideEntry(
+                        icon = Icons.Filled.Storefront,
+                        accent = CautionAmber,
+                        title = "Comercio Amigo · Red Global",
+                        description = "Los comercios adheridos rotan en un banner compacto en todas las secciones para llegar a todos los vecinos."
+                    )
+                )
+            )
+            MainTab.REPORTS -> Triple(
+                "¿Cómo funcionan los Reportes?",
+                "Avisos barriales con foto y validez de 24 horas",
+                listOf(
+                    FeatureGuideEntry(
+                        icon = Icons.Filled.ReportProblem,
+                        accent = CautionAmber,
+                        title = "Publicar reporte barrial",
+                        description = "Subí robos, luminaria rota, corte de calle o sospechosos con foto y ubicación exacta; caducan automáticamente a las 24 hs."
+                    ),
+                    FeatureGuideEntry(
+                        icon = Icons.Filled.Groups,
+                        accent = SafeEmerald,
+                        title = "Confirmar y comentar",
+                        description = "Los vecinos pueden confirmar hechos reales para dar prioridad y sumar comentarios en tiempo real."
+                    )
+                )
+            )
+        }
+
+        FeatureGuideBottomSheet(
+            title = guideTitle,
+            subtitle = guideSubtitle,
+            entries = guideEntries,
+            onDismiss = { showTopHelpSheet = false },
+            testTagPrefix = "top_help",
+            extraAction = {
+                OutlinedButton(
+                    onClick = {
+                        showTopHelpSheet = false
+                        showEmergencyTutorialsSheet = true
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .defaultMinSize(minHeight = 48.dp)
+                        .testTag("open_emergency_tutorials_from_help")
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.PlayCircle,
+                        contentDescription = null,
+                        tint = PanicCrimson,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Ver guías rápidas y videos de emergencia")
+                }
+            }
+        )
+    }
+
+    if (showEmergencyTutorialsSheet) {
+        EmergencyTutorialsBottomSheet(
+            onDismiss = { showEmergencyTutorialsSheet = false }
+        )
     }
 }
 
