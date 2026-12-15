@@ -6,6 +6,7 @@ import android.content.ContextWrapper
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
+import android.webkit.WebView
 import android.widget.FrameLayout
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -45,6 +46,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
@@ -71,6 +73,19 @@ private tailrec fun Context.findActivity(): Activity? = when (this) {
     is Activity -> this
     is ContextWrapper -> baseContext.findActivity()
     else -> null
+}
+
+private fun enforceUtf8WebView(view: View?) {
+    when (view) {
+        is WebView -> runCatching {
+            view.settings.defaultTextEncodingName = "utf-8"
+        }
+        is ViewGroup -> {
+            for (i in 0 until view.childCount) {
+                enforceUtf8WebView(view.getChildAt(i))
+            }
+        }
+    }
 }
 
 /**
@@ -132,7 +147,7 @@ fun StartIoCompactBottomBanner(
     }
 
     Surface(
-        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+        color = if (adLoaded) Color.White else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
         modifier = modifier
             .fillMaxWidth()
             .testTag("startio_compact_bottom_banner")
@@ -181,6 +196,7 @@ fun StartIoCompactBottomBanner(
                                 object : BannerListener {
                                     override fun onReceiveAd(view: View) {
                                         adLoaded = true
+                                        enforceUtf8WebView(view)
                                         MonetizationManager.reportBannerStatus("Anuncio cargado OK ($adTag)")
                                     }
 
@@ -200,6 +216,7 @@ fun StartIoCompactBottomBanner(
                                 }
                             ).apply {
                                 setAdTag(adTag)
+                                enforceUtf8WebView(this)
                             }
                             val bannerLp = FrameLayout.LayoutParams(
                                 FrameLayout.LayoutParams.MATCH_PARENT,
@@ -218,6 +235,7 @@ fun StartIoCompactBottomBanner(
                                 MonetizationManager.reportBannerStatus("Solicitando anuncio ($adTag)...")
                                 runCatching {
                                     banner.showBanner()
+                                    enforceUtf8WebView(banner)
                                     banner.loadAd(320, 50, adTag)
                                 }
                             }
