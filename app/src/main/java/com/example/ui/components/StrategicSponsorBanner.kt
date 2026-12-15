@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.requiredWidthIn
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -54,6 +55,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.NeighborhoodSponsor
 import com.example.ui.theme.CivicSky
 import com.example.ui.theme.NightCanvas
@@ -62,6 +64,7 @@ import com.example.utils.EmergencyActions
 import com.example.utils.MonetizationManager
 import com.startapp.sdk.ads.banner.Banner
 import com.startapp.sdk.ads.banner.BannerListener
+import com.startapp.sdk.adsbase.model.AdPreferences
 import kotlinx.coroutines.delay
 
 private tailrec fun Context.findActivity(): Activity? = when (this) {
@@ -71,9 +74,9 @@ private tailrec fun Context.findActivity(): Activity? = when (this) {
 }
 
 /**
- * Banner inferior compacto de Start.io (54dp de alto para evitar recorte por redondeo de densidad en Android 7-16).
- * Inicializa el SDK sincrónicamente antes de crear el Banner, fuerza loadAd(320, 50) tras el layout
- * y reintenta automáticamente ante fallos transitorios o al volver a primer plano.
+ * Banner compacto de Start.io (56dp de alto x >=320dp de ancho para que BannerStandard.isEnoughSize()
+ * apruebe en pantallas desde 360dp con márgenes). Espera a que el SDK termine de inicializar su App ID
+ * antes de crear el Banner y recrea la vista en reintentos para evitar el bloqueo callbackSent.
  */
 @Composable
 fun StartIoCompactBottomBanner(
@@ -87,12 +90,21 @@ fun StartIoCompactBottomBanner(
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val density = LocalDensity.current
-    val bannerHeightPx = remember(density) { with(density) { 54.dp.roundToPx() } }
-    var adLoaded by remember(cleanAppId, adTag) { mutableStateOf(false) }
-    var retryCount by remember(cleanAppId, adTag) { mutableIntStateOf(0) }
-    var bannerRef by remember(cleanAppId, adTag) { mutableStateOf<Banner?>(null) }
+    val bannerHeightPx = remember(density) { with(density) { 56.dp.roundToPx() } }
+    val minBannerWidthPx = remember(density) { with(density) { 320.dp.roundToPx() } }
 
-    LaunchedEffect(cleanAppId, adLoaded, retryCount) {
+    val sdkReadyAppId by MonetizationManager.sdkReadyAppId.collectAsStateWithLifecycle()
+    val testAdsEnabled by MonetizationManager.testAdsEnabled.collectAsStateWithLifecycle()
+
+    LaunchedEffect(cleanAppId) {
+        MonetizationManager.initWithAppId(context, cleanAppId)
+    }
+
+    var adLoaded by remember(cleanAppId, adTag, testAdsEnabled) { mutableStateOf(false) }
+    var retryCount by remember(cleanAppId, adTag, testAdsEnabled) { mutableIntStateOf(0) }
+    var retryAttempt by remember(cleanAppId, adTag, testAdsEnabled) { mutableIntStateOf(0) }
+
+    LaunchedEffect(cleanAppId, adLoaded, retryCount, testAdsEnabled) {
         if (!adLoaded && retryCount in 1..4) {
             val backoffMs = when (retryCount) {
                 1 -> 4_000L
@@ -100,28 +112,17 @@ fun StartIoCompactBottomBanner(
                 else -> 20_000L
             }
             delay(backoffMs)
-            val b = bannerRef
-            if (b != null && !adLoaded) {
-                MonetizationManager.initWithAppId(context, cleanAppId)
-                runCatching {
-                    b.showBanner()
-                    b.loadAd(320, 50, adTag)
-                }
+            if (!adLoaded) {
+                retryAttempt += 1
             }
         }
     }
 
-    DisposableEffect(lifecycleOwner, bannerRef, cleanAppId, adTag) {
+    DisposableEffect(lifecycleOwner, cleanAppId, adTag) {
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) {
-                val b = bannerRef
-                if (b != null && !adLoaded) {
-                    MonetizationManager.initWithAppId(context, cleanAppId)
-                    runCatching {
-                        b.showBanner()
-                        b.loadAd(320, 50, adTag)
-                    }
-                }
+            if (event == Lifecycle.Event.ON_RESUME && !adLoaded) {
+                MonetizationManager.initWithAppId(context, cleanAppId)
+                retryAttempt += 1
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -130,78 +131,100 @@ fun StartIoCompactBottomBanner(
         }
     }
 
-    key(cleanAppId, adTag) {
-        Surface(
-            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
-            modifier = modifier
+    Surface(
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+        modifier = modifier
+            .fillMaxWidth()
+            .testTag("startio_compact_bottom_banner")
+    ) {
+        Box(
+            modifier = Modifier
                 .fillMaxWidth()
-                .testTag("startio_compact_bottom_banner")
+                .height(56.dp),
+            contentAlignment = Alignment.Center
         ) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(54.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                if (!adLoaded) {
-                    Text(
-                        text = "Espacio patrocinado · RedActiva gratuita",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+            if (!adLoaded) {
+                Text(
+                    text = if (testAdsEnabled) {
+                        "Cargando banner de prueba Start.io..."
+                    } else {
+                        "Espacio patrocinado · RedActiva gratuita"
+                    },
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            if (sdkReadyAppId == cleanAppId) {
+                key(cleanAppId, adTag, retryAttempt, testAdsEnabled) {
+                    AndroidView(
+                        modifier = Modifier
+                            .requiredWidthIn(min = 320.dp)
+                            .fillMaxWidth()
+                            .height(56.dp),
+                        factory = { ctx ->
+                            val hostContext = ctx.findActivity() ?: ctx
+                            MonetizationManager.initWithAppId(hostContext, cleanAppId)
+                            val container = FrameLayout(ctx).apply {
+                                layoutParams = ViewGroup.LayoutParams(
+                                    ViewGroup.LayoutParams.MATCH_PARENT,
+                                    bannerHeightPx
+                                )
+                            }
+                            val prefs = AdPreferences()
+                                .setAdTag(adTag)
+                                .setTestMode(testAdsEnabled)
+                            val banner = Banner(
+                                hostContext,
+                                prefs,
+                                object : BannerListener {
+                                    override fun onReceiveAd(view: View) {
+                                        adLoaded = true
+                                        MonetizationManager.reportBannerStatus("Anuncio cargado OK ($adTag)")
+                                    }
+
+                                    override fun onFailedToReceiveAd(view: View?) {
+                                        adLoaded = false
+                                        val err = (view as? Banner)?.errorMessage?.takeIf { it.isNotBlank() }
+                                            ?: "sin inventario / verificación pendiente"
+                                        MonetizationManager.reportBannerStatus("Sin anuncio ($adTag): $err")
+                                        if (retryCount < 4) {
+                                            retryCount += 1
+                                        }
+                                    }
+
+                                    override fun onImpression(view: View) = Unit
+
+                                    override fun onClick(view: View) = Unit
+                                }
+                            ).apply {
+                                setAdTag(adTag)
+                            }
+                            val bannerLp = FrameLayout.LayoutParams(
+                                FrameLayout.LayoutParams.MATCH_PARENT,
+                                bannerHeightPx,
+                                Gravity.CENTER
+                            )
+                            container.addView(banner, bannerLp)
+                            container.post {
+                                if (container.width in 1 until minBannerWidthPx) {
+                                    banner.layoutParams = FrameLayout.LayoutParams(
+                                        minBannerWidthPx,
+                                        bannerHeightPx,
+                                        Gravity.CENTER
+                                    )
+                                }
+                                MonetizationManager.reportBannerStatus("Solicitando anuncio ($adTag)...")
+                                runCatching {
+                                    banner.showBanner()
+                                    banner.loadAd(320, 50, adTag)
+                                }
+                            }
+                            container
+                        }
                     )
                 }
-                AndroidView(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(54.dp),
-                    factory = { ctx ->
-                        val hostContext = ctx.findActivity() ?: ctx
-                        MonetizationManager.initWithAppId(hostContext, cleanAppId)
-                        val container = FrameLayout(ctx).apply {
-                            layoutParams = ViewGroup.LayoutParams(
-                                ViewGroup.LayoutParams.MATCH_PARENT,
-                                bannerHeightPx
-                            )
-                        }
-                        val banner = Banner(
-                            hostContext,
-                            object : BannerListener {
-                                override fun onReceiveAd(view: View) {
-                                    adLoaded = true
-                                }
-
-                                override fun onFailedToReceiveAd(view: View?) {
-                                    adLoaded = false
-                                    if (retryCount < 4) {
-                                        retryCount += 1
-                                    }
-                                }
-
-                                override fun onImpression(view: View) = Unit
-
-                                override fun onClick(view: View) = Unit
-                            }
-                        ).apply {
-                            setAdTag(adTag)
-                        }
-                        bannerRef = banner
-                        val bannerLp = FrameLayout.LayoutParams(
-                            FrameLayout.LayoutParams.MATCH_PARENT,
-                            bannerHeightPx,
-                            Gravity.CENTER
-                        )
-                        container.addView(banner, bannerLp)
-                        container.post {
-                            runCatching {
-                                banner.showBanner()
-                                banner.loadAd(320, 50, adTag)
-                            }
-                        }
-                        container
-                    }
-                )
             }
         }
     }
@@ -236,12 +259,14 @@ fun StrategicSponsorBanner(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                        .padding(vertical = 8.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp)
                     ) {
                         Icon(
                             imageVector = Icons.Filled.Campaign,

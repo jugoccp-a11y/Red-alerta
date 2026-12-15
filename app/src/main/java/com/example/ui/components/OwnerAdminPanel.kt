@@ -35,6 +35,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -49,6 +50,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.ActivationCodeEntry
 import com.example.data.AppMonetizationConfig
 import com.example.data.CameraInquiry
@@ -572,7 +574,11 @@ private fun AdminConfigSection(
     isBusy: Boolean,
     onSave: (startIoAppId: String, mpAlias: String, verifyUrl: String, sponsorArs: Long, plusArs: Long) -> Unit
 ) {
-    val currentFallbackId = remember { MonetizationManager.configuredStartIoAppId() }
+    val context = LocalContext.current
+    val activeStartIoAppId by MonetizationManager.activeStartIoAppId.collectAsStateWithLifecycle()
+    val bannerStatus by MonetizationManager.lastBannerStatus.collectAsStateWithLifecycle()
+    val testAdsEnabled by MonetizationManager.testAdsEnabled.collectAsStateWithLifecycle()
+    val currentFallbackId = remember(activeStartIoAppId) { activeStartIoAppId }
     var startIoAppId by remember(config?.startIoAppId, currentFallbackId) {
         mutableStateOf(config?.startIoAppId?.ifBlank { currentFallbackId } ?: currentFallbackId)
     }
@@ -590,6 +596,48 @@ private fun AdminConfigSection(
     }
 
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Surface(
+            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
+            shape = RoundedCornerShape(12.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .border(1.dp, CivicSky.copy(alpha = 0.3f), RoundedCornerShape(12.dp))
+        ) {
+            Column(
+                modifier = Modifier.padding(10.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Text(
+                    text = "Diagnóstico Start.io en este dispositivo",
+                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                    color = CivicSky
+                )
+                Text(
+                    text = "App ID activo: ${activeStartIoAppId.ifBlank { "Sin configurar (guardalo abajo o en GitHub Secrets)" }}",
+                    style = MaterialTheme.typography.labelSmall
+                )
+                Text(
+                    text = "Estado banner: $bannerStatus",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Probar banner demo (solo este celular)",
+                        style = MaterialTheme.typography.labelMedium,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Switch(
+                        checked = testAdsEnabled,
+                        onCheckedChange = { MonetizationManager.setTestAdsEnabled(context, it) }
+                    )
+                }
+            }
+        }
         Text(
             text = "Actualizá el Start.io App ID en vivo para que todos los celulares muestren anuncios de internet sin reinstalar la app.",
             style = MaterialTheme.typography.bodySmall,
