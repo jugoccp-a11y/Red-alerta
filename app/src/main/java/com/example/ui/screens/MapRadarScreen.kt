@@ -31,6 +31,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.VolumeOff
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.EditLocationAlt
 import androidx.compose.material.icons.filled.Group
 import androidx.compose.material.icons.filled.Home
@@ -39,12 +40,14 @@ import androidx.compose.material.icons.filled.MedicalServices
 import androidx.compose.material.icons.filled.MyLocation
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Security
+import androidx.compose.material.icons.filled.Thunderstorm
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -81,6 +84,7 @@ import com.example.data.BarrioStats
 import com.example.data.EmergencyType
 import com.example.data.GeoUtils
 import com.example.data.IncidentReport
+import com.example.data.MunicipalWeatherInfo
 import com.example.data.PanicAlert
 import com.example.data.TrafficLightStatus
 import com.example.data.UserProfile
@@ -126,7 +130,10 @@ fun MapRadarScreen(
     onRequestLiveGps: () -> Unit,
     onTriggerPanic: (EmergencyType, Boolean) -> Unit,
     onUpdateHomeLocation: (Double, Double) -> Unit,
-    onOpenAlert: (PanicAlert) -> Unit
+    onOpenAlert: (PanicAlert) -> Unit,
+    municipalWeather: MunicipalWeatherInfo? = null,
+    routePathPoints: List<Pair<Double, Double>> = emptyList(),
+    onSendWeatherAlertToFamily: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -140,6 +147,7 @@ fun MapRadarScreen(
     var selectedPin by remember { mutableStateOf<MapPinItem?>(null) }
     var isMapFullscreen by remember { mutableStateOf(false) }
     var pickHomeTrigger by remember { mutableIntStateOf(0) }
+    var dismissedWeatherBanner by remember(municipalWeather?.conditionLabel) { mutableStateOf(false) }
 
     LaunchedEffect(cancelWindowSeconds) {
         if (cancelWindowSeconds > 0) {
@@ -349,6 +357,98 @@ fun MapRadarScreen(
                         color = MaterialTheme.colorScheme.primary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+
+            // Aviso liviano de tormenta / lluvia intensa (descartable con botón rápido a familia)
+            if (municipalWeather?.isSevereAlert == true && !dismissedWeatherBanner) {
+                Surface(
+                    color = CautionAmber.copy(alpha = 0.16f),
+                    shape = RoundedCornerShape(16.dp),
+                    border = BorderStroke(1.dp, CautionAmber.copy(alpha = 0.75f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("radar_severe_weather_banner")
+                ) {
+                    Column(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Thunderstorm,
+                                    contentDescription = null,
+                                    tint = CautionAmber,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = "${municipalWeather.conditionLabel} · Lluvia ${municipalWeather.rainChancePct}% · Viento ${municipalWeather.windKmh} km/h",
+                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            IconButton(
+                                onClick = { dismissedWeatherBanner = true },
+                                modifier = Modifier.size(48.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Close,
+                                    contentDescription = "Cerrar aviso de clima",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+                        Button(
+                            onClick = onSendWeatherAlertToFamily,
+                            colors = ButtonDefaults.buttonColors(containerColor = CautionAmber, contentColor = NightCanvas),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .defaultMinSize(minHeight = 48.dp)
+                                .testTag("radar_weather_alert_family_btn")
+                        ) {
+                            Text(
+                                text = "Ojo la lluvia, ¿estás bajo techo?",
+                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (activeWalkSession?.isEnCamino == true && routePathPoints.size >= 2) {
+                val meetupDist = GeoUtils.distanceMeters(
+                    routePathPoints[0].first,
+                    routePathPoints[0].second,
+                    routePathPoints[1].first,
+                    routePathPoints[1].second
+                )
+                Surface(
+                    color = SafeEmerald.copy(alpha = 0.14f),
+                    shape = RoundedCornerShape(14.dp),
+                    border = BorderStroke(1.dp, SafeEmerald.copy(alpha = 0.7f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = "En camino hacia ${activeWalkSession.notifyTargetName} · A ${GeoUtils.formatDistanceAndBlocks(meetupDist)}",
+                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                        color = SafeEmerald,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
                     )
                 }
             }
@@ -662,6 +762,7 @@ fun MapRadarScreen(
                 showHomePickerButton = !activeZone.awayFromHome,
                 isFullscreen = false,
                 onToggleFullscreen = { isMapFullscreen = true },
+                routePathPoints = routePathPoints,
                 modifier = Modifier.fillMaxSize()
             )
         }
@@ -864,6 +965,7 @@ fun MapRadarScreen(
                     showHomePickerButton = !activeZone.awayFromHome,
                     isFullscreen = true,
                     onToggleFullscreen = { isMapFullscreen = false },
+                    routePathPoints = routePathPoints,
                     modifier = Modifier.fillMaxSize()
                 )
             }

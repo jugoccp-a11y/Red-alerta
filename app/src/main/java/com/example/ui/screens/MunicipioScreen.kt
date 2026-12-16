@@ -1,6 +1,7 @@
 package com.example.ui.screens
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -26,6 +27,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AccountBalance
 import androidx.compose.material.icons.filled.Air
 import androidx.compose.material.icons.filled.Call
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.LocalHospital
@@ -105,12 +107,14 @@ fun MunicipioScreen(
         mpOperationId: String,
         onSuccess: () -> Unit
     ) -> Unit,
-    onNotifyMessage: (String) -> Unit
+    onNotifyMessage: (String) -> Unit,
+    onSendWeatherAlertToFamily: () -> Unit = {}
 ) {
     val context = LocalContext.current
     var selectedCategory by remember { mutableStateOf<MunicipalBulletinCategory?>(null) }
     var showSponsorDialog by remember { mutableStateOf(false) }
     var emergencyPhonesExpanded by remember { mutableStateOf(false) }
+    var dismissedWeatherBanner by remember(weather?.conditionLabel) { mutableStateOf(false) }
 
     val mpAlias = monetizationConfig?.mpAlias?.takeIf { it.isNotBlank() } ?: DEFAULT_MP_ALIAS
     val sponsorMonthlyArs = monetizationConfig?.sponsorMonthlyArs?.takeIf { it > 0L } ?: DEFAULT_SPONSOR_ARS
@@ -159,6 +163,70 @@ fun MunicipioScreen(
                     modifier = Modifier.testTag("refresh_municipio_bulletins_button")
                 ) {
                     Icon(Icons.Filled.Refresh, contentDescription = "Actualizar avisos del municipio", tint = CivicSky)
+                }
+            }
+        }
+
+        // Aviso liviano de tormenta o lluvia fuerte (descartable con botón rápido para avisar a la familia)
+        if (weather?.isSevereAlert == true && !dismissedWeatherBanner) {
+            item {
+                Surface(
+                    color = CautionAmber.copy(alpha = 0.16f),
+                    shape = RoundedCornerShape(16.dp),
+                    border = BorderStroke(1.dp, CautionAmber.copy(alpha = 0.75f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("municipio_severe_weather_banner")
+                ) {
+                    Column(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Thunderstorm,
+                                    contentDescription = null,
+                                    tint = CautionAmber,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = "Alerta de tormenta/viento · ${weather.conditionLabel}",
+                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                            IconButton(
+                                onClick = { dismissedWeatherBanner = true },
+                                modifier = Modifier.size(48.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Close,
+                                    contentDescription = "Cerrar aviso de clima",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+                        Button(
+                            onClick = onSendWeatherAlertToFamily,
+                            colors = ButtonDefaults.buttonColors(containerColor = CautionAmber, contentColor = NightCanvas),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .defaultMinSize(minHeight = 48.dp)
+                                .testTag("municipio_weather_alert_family_btn")
+                        ) {
+                            Text("Ojo la lluvia, ¿estás bajo techo?", fontWeight = FontWeight.Bold)
+                        }
+                    }
                 }
             }
         }

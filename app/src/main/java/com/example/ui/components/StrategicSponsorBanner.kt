@@ -407,7 +407,7 @@ fun RotatingLocalSponsorBanner(
                     shape = RoundedCornerShape(8.dp)
                 ) {
                     Text(
-                        text = "PUBLICIDAD",
+                        text = "COMERCIO AMIGO",
                         style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.ExtraBold),
                         color = NightCanvas,
                         maxLines = 1,
@@ -496,7 +496,7 @@ fun RotatingLocalSponsorBanner(
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(
-                        text = "Publicidad · ${active.categoryLabel}",
+                        text = "Comercio Amigo · ${active.categoryLabel}",
                         style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
                         color = CautionAmber
                     )

@@ -283,6 +283,39 @@ object EmergencyActions {
         runCatching { context.startActivity(chooser) }
     }
 
+    fun shareTripInviteToUptodown(
+        context: Context,
+        userName: String,
+        destinationLabel: String,
+        updateUrl: String
+    ) {
+        val safeUrl = updateUrl.trim().takeIf { it.startsWith("https://", ignoreCase = true) }
+            ?: com.example.data.DEFAULT_UPTODOWN_URL
+        val msg = buildString {
+            append("Seguime en este viaje con RedActiva")
+            if (userName.isNotBlank()) append(" ($userName)")
+            if (destinationLabel.isNotBlank()) append(" · Destino: $destinationLabel")
+            append("\nDescargá RedActiva gratis en Uptodown para seguir mi recorrido en vivo:\n$safeUrl")
+        }
+        val intent = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_TEXT, msg)
+        }
+        val chooser = Intent.createChooser(intent, "Seguime en este viaje con RedActiva").apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        runCatching { context.startActivity(chooser) }
+    }
+
+    fun openUpdateUrl(context: Context, updateUrl: String): Boolean {
+        val clean = updateUrl.trim().takeIf { it.startsWith("https://", ignoreCase = true) }
+            ?: com.example.data.DEFAULT_UPTODOWN_URL
+        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(clean)).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        return runCatching { context.startActivity(intent); true }.getOrDefault(false)
+    }
+
     fun compressPickedImageToBase64(context: Context, uri: Uri): String? {
         return runCatching {
             val input = context.contentResolver.openInputStream(uri) ?: return null

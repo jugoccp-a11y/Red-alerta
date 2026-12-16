@@ -65,6 +65,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChanged
@@ -223,6 +224,7 @@ fun BarrioStreetMap(
     zonePickerRadiusMeters: Double? = null,
     externalCenterTrigger: Int = 0,
     onZonePickerMoved: ((Double, Double) -> Unit)? = null,
+    routePathPoints: List<Pair<Double, Double>> = emptyList(),
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -282,10 +284,11 @@ fun BarrioStreetMap(
     val tilePx = baseTilePx * gestureScale
     val tileImageLoader = remember(context) { MapTileImageLoader.get(context) }
 
-    val hasAnimatedOverlay = remember(mapPins, liveGpsLat, liveGpsLng, isZonePickerMode) {
+    val hasAnimatedOverlay = remember(mapPins, liveGpsLat, liveGpsLng, isZonePickerMode, routePathPoints) {
         !isZonePickerMode && (
             mapPins.any { (it.isAlert && it.isOpen) || it.isWalkLive } ||
-                (liveGpsLat != null && liveGpsLng != null)
+                (liveGpsLat != null && liveGpsLng != null) ||
+                routePathPoints.size >= 2
             )
     }
     val pulseFactor = if (hasAnimatedOverlay) {
@@ -586,6 +589,48 @@ fun BarrioStreetMap(
                                 pathEffect = PathEffect.dashPathEffect(floatArrayOf(16f, 10f), 0f)
                             )
                         )
+
+                        // Línea de recorrido compartido ("Voy en camino") entre origen y destino
+                        if (routePathPoints.size >= 2) {
+                            val offsets = routePathPoints.map { (rLat, rLng) ->
+                                val rx = cx + ((lngToTileX(rLng, zoom) - centerWorldX) * tilePx).toFloat()
+                                val ry = cy + ((latToTileY(rLat, zoom) - centerWorldY) * tilePx).toFloat()
+                                Offset(rx, ry)
+                            }
+                            for (idx in 0 until offsets.lastIndex) {
+                                drawLine(
+                                    color = NightCanvas.copy(alpha = 0.86f),
+                                    start = offsets[idx],
+                                    end = offsets[idx + 1],
+                                    strokeWidth = 6.5.dp.toPx(),
+                                    cap = StrokeCap.Round
+                                )
+                                drawLine(
+                                    color = SafeEmerald,
+                                    start = offsets[idx],
+                                    end = offsets[idx + 1],
+                                    strokeWidth = 3.4.dp.toPx(),
+                                    cap = StrokeCap.Round,
+                                    pathEffect = PathEffect.dashPathEffect(floatArrayOf(18f, 10f), 0f)
+                                )
+                            }
+                            val targetPos = offsets.last()
+                            drawCircle(
+                                color = CivicSky.copy(alpha = 0.25f),
+                                radius = 22.dp.toPx() * pulseFactor,
+                                center = targetPos
+                            )
+                            drawCircle(
+                                color = NightCanvas,
+                                radius = 9.dp.toPx(),
+                                center = targetPos
+                            )
+                            drawCircle(
+                                color = CivicSky,
+                                radius = 6.5.dp.toPx(),
+                                center = targetPos
+                            )
+                        }
 
                         // Pines de alertas (rojo pulsante ampliado), reportes y recorrido en vivo
                         mapPins.forEach { pin ->

@@ -16,7 +16,7 @@ android {
         applicationId = "com.aistudio.redactiva.mqtbrx"
         minSdk = 24
         targetSdk = 36
-    versionCode = 11
+    versionCode = 12
     versionName = "0.1.2"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"

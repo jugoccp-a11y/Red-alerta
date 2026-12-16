@@ -600,6 +600,7 @@ class RedActivaViewModel(
                         ?: "${profile.barrioName}, ${profile.municipality}"
                 } else ""
 
+                val isMeetupActive = activeWalk?.isEnCamino == true && activeWalk.targetRelativeUid.isNotBlank()
                 repository.publishFamilyLiveLocation(
                     profile = profile,
                     authorizedViewerUids = viewers,
@@ -619,7 +620,11 @@ class RedActivaViewModel(
                     zoneEventAtMs = zoneEvent?.atMs ?: 0L,
                     zoneEventId = zoneEvent?.eventId.orEmpty(),
                     zoneEventNotifyUid = zoneEvent?.notifyUid.orEmpty(),
-                    liveLocationActive = exposeCoordinates
+                    liveLocationActive = exposeCoordinates,
+                    meetupMode = isMeetupActive,
+                    meetupTargetUid = if (isMeetupActive) activeWalk?.targetRelativeUid.orEmpty() else "",
+                    meetupTargetLat = if (isMeetupActive) activeWalk?.targetLat ?: 0.0 else 0.0,
+                    meetupTargetLng = if (isMeetupActive) activeWalk?.targetLng ?: 0.0 else 0.0
                 )
             }
         }
@@ -698,6 +703,33 @@ class RedActivaViewModel(
             "✔ Check-in 'Estoy bien' enviado a $targetName."
         } else {
             "✔ Aviso 'Estoy bien' enviado a todos tus familiares."
+        }
+    }
+
+    fun sendWeatherAlertToFamily(
+        profile: UserProfile,
+        links: List<FamilyLink>,
+        message: String = "Ojo la lluvia, ¿estás bajo techo?"
+    ) {
+        val accepted = links.filter { it.isAccepted }
+        if (accepted.isEmpty()) {
+            _actionMessage.value = "Vinculá al menos un familiar en la pestaña Familia para enviar este aviso."
+            return
+        }
+        val cleanMsg = message.trim().take(120).ifBlank { "Ojo la lluvia, ¿estás bajo techo?" }
+        val now = System.currentTimeMillis()
+        _latestCheckIn.value = cleanMsg to now
+        viewModelScope.launch {
+            var sentCount = 0
+            accepted.forEach { link ->
+                repository.sendFamilyQuickMessage(link, profile, cleanMsg, isArrivedSafe = false)
+                    .onSuccess { sentCount += 1 }
+            }
+            _actionMessage.value = if (sentCount > 0) {
+                "☔ Aviso enviado a $sentCount familiar(es): \"$cleanMsg\""
+            } else {
+                "No se pudo enviar el aviso de lluvia."
+            }
         }
     }
 
@@ -1227,7 +1259,10 @@ class RedActivaViewModel(
         currentLat: Double? = null,
         currentLng: Double? = null,
         liveLocationActive: Boolean = true,
-        targetRelativeUid: String = ""
+        targetRelativeUid: String = "",
+        sessionMode: String = "REGRESO",
+        targetLat: Double? = null,
+        targetLng: Double? = null
     ) {
         viewModelScope.launch {
             repository.startWalkSession(
@@ -1240,10 +1275,65 @@ class RedActivaViewModel(
                 currentLat = currentLat,
                 currentLng = currentLng,
                 liveLocationActive = liveLocationActive,
-                targetRelativeUid = targetRelativeUid
+                targetRelativeUid = targetRelativeUid,
+                sessionMode = sessionMode,
+                targetLat = targetLat,
+                targetLng = targetLng
             )
-                .onSuccess { _actionMessage.value = "Regreso Seguro iniciado para $notifyTargetName ($durationMinutes min)." }
+                .onSuccess {
+                    _actionMessage.value = if (sessionMode == "EN_CAMINO") {
+                        "Voy en camino hacia $notifyTargetName ($durationMinutes min)."
+                    } else {
+                        "Regreso Seguro iniciado para $notifyTargetName ($durationMinutes min)."
+                    }
+                }
                 .onFailure { _actionMessage.value = it.localizedMessage ?: "No se pudo iniciar el seguimiento" }
+        }
+    }
+
+    fun startMeetupEnCamino(
+        profile: UserProfile,
+        link: FamilyLink,
+        durationMinutes: Long,
+        originLat: Double?,
+        originLng: Double?,
+        originLabel: String,
+        targetLat: Double?,
+        targetLng: Double?
+    ) {
+        val targetUid = link.relativeUid(profile.userId)
+        val targetName = link.relativeName(profile.userId)
+        val destText = "Encuentro con $targetName"
+        viewModelScope.launch {
+            // Activa geolocalización en vivo en el vínculo para que ambos puedan verse en ruta
+            if (!link.isSharingLiveBy(profile.userId)) {
+                repository.setFamilyLiveLocationSharing(link.id, isSharing = true, sharerName = profile.fullName)
+            }
+            repository.startWalkSession(
+                destinationLabel = destText,
+                durationMinutes = durationMinutes,
+                notifyTargetName = targetName,
+                transportType = "CAMINANDO",
+                transportLine = "",
+                currentLocationLabel = originLabel,
+                currentLat = originLat ?: profile.latitude,
+                currentLng = originLng ?: profile.longitude,
+                liveLocationActive = true,
+                targetRelativeUid = targetUid,
+                sessionMode = "EN_CAMINO",
+                targetLat = targetLat,
+                targetLng = targetLng
+            ).onSuccess {
+                repository.sendFamilyQuickMessage(
+                    link = link,
+                    profile = profile,
+                    text = "Voy para allá · En camino ($durationMinutes min)",
+                    isArrivedSafe = false
+                )
+                _actionMessage.value = "Modo 'Voy en camino' activado hacia $targetName ($durationMinutes min)."
+            }.onFailure {
+                _actionMessage.value = it.localizedMessage ?: "No se pudo activar 'Voy en camino'"
+            }
         }
     }
 
@@ -1504,12 +1594,41 @@ class RedActivaViewModel(
         }
     }
 
+    fun deleteSponsorAdmin(sponsorId: String, businessName: String) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            val res = repository.deleteSponsorAdmin(sponsorId)
+            _isBusy.value = false
+            res.onSuccess {
+                _actionMessage.value = "Comercio '$businessName' eliminado definitivamente."
+            }.onFailure {
+                _actionMessage.value = it.localizedMessage ?: "No se pudo eliminar el comercio"
+            }
+        }
+    }
+
+    fun deleteUserAdmin(targetUid: String, targetName: String, inviteCode: String = "") {
+        viewModelScope.launch {
+            _isBusy.value = true
+            val res = repository.deleteUserAdmin(targetUid, inviteCode)
+            _isBusy.value = false
+            res.onSuccess {
+                _actionMessage.value = "Usuario '$targetName' eliminado de la base de datos."
+            }.onFailure {
+                _actionMessage.value = it.localizedMessage ?: "No se pudo eliminar al usuario"
+            }
+        }
+    }
+
     fun saveMonetizationConfigAdmin(
         startIoAppId: String,
         mpAlias: String,
         paymentVerifyUrl: String,
         sponsorMonthlyArs: Long,
-        plusMonthlyArs: Long
+        plusMonthlyArs: Long,
+        latestVersionCode: Long = 0L,
+        latestVersionName: String = "",
+        updateUrl: String = ""
     ) {
         viewModelScope.launch {
             _isBusy.value = true
@@ -1518,11 +1637,14 @@ class RedActivaViewModel(
                 mpAlias = mpAlias,
                 paymentVerifyUrl = paymentVerifyUrl,
                 sponsorMonthlyArs = sponsorMonthlyArs,
-                plusMonthlyArs = plusMonthlyArs
+                plusMonthlyArs = plusMonthlyArs,
+                latestVersionCode = latestVersionCode,
+                latestVersionName = latestVersionName,
+                updateUrl = updateUrl
             )
             _isBusy.value = false
             res.onSuccess {
-                _actionMessage.value = "Configuración global de Start.io y Mercado Pago guardada."
+                _actionMessage.value = "Configuración global, Start.io y actualizaciones guardadas."
             }.onFailure {
                 _actionMessage.value = it.localizedMessage ?: "No se pudo guardar la configuración"
             }

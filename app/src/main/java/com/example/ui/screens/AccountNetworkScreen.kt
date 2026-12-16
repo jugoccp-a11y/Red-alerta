@@ -76,6 +76,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.BuildConfig
 import com.example.R
 import com.example.data.ActivationCodeEntry
 import com.example.data.AppMonetizationConfig
@@ -83,6 +84,7 @@ import com.example.data.BarrioStats
 import com.example.data.CameraInquiry
 import com.example.data.DEFAULT_MP_ALIAS
 import com.example.data.DEFAULT_PLUS_ARS
+import com.example.data.DEFAULT_UPTODOWN_URL
 import com.example.data.NeighborhoodSponsor
 import com.example.data.PlanTier
 import com.example.data.PlusRequest
@@ -131,10 +133,21 @@ fun AccountNetworkScreen(
     onApprovePlusRequestAdmin: (PlusRequest) -> Unit,
     onRejectPlusRequestAdmin: (String) -> Unit,
     onSetUserPlanAdmin: (uid: String, name: String, tier: PlanTier) -> Unit,
+    onDeleteUserAdmin: (uid: String, name: String, inviteCode: String) -> Unit = { _, _, _ -> },
     onGenerateActivationCodeAdmin: (note: String, onCreated: (String) -> Unit) -> Unit,
     onUpdateSponsorStatusAdmin: (sponsorId: String, active: Boolean, status: String) -> Unit,
+    onDeleteSponsorAdmin: (sponsorId: String, businessName: String) -> Unit = { _, _ -> },
     onCreateSponsorAdmin: (businessName: String, category: String, desc: String, phone: String, muni: String, onCreated: () -> Unit) -> Unit,
-    onSaveMonetizationConfigAdmin: (startIoAppId: String, mpAlias: String, verifyUrl: String, sponsorArs: Long, plusArs: Long) -> Unit,
+    onSaveMonetizationConfigAdmin: (
+        startIoAppId: String,
+        mpAlias: String,
+        verifyUrl: String,
+        sponsorArs: Long,
+        plusArs: Long,
+        latestVersionCode: Long,
+        latestVersionName: String,
+        updateUrl: String
+    ) -> Unit,
     onUpdateCameraInquiryStatusAdmin: (inquiryId: String, status: String) -> Unit = { _, _ -> },
     onDeleteCameraInquiryAdmin: (inquiryId: String) -> Unit = {},
     onNotifyMessage: (String) -> Unit,
@@ -568,8 +581,10 @@ fun AccountNetworkScreen(
                         onApprovePlusRequest = onApprovePlusRequestAdmin,
                         onRejectPlusRequest = onRejectPlusRequestAdmin,
                         onSetUserPlan = onSetUserPlanAdmin,
+                        onDeleteUserAdmin = onDeleteUserAdmin,
                         onGenerateActivationCode = onGenerateActivationCodeAdmin,
                         onUpdateSponsorStatus = onUpdateSponsorStatusAdmin,
+                        onDeleteSponsorAdmin = onDeleteSponsorAdmin,
                         onCreateSponsorAdmin = onCreateSponsorAdmin,
                         onSaveMonetizationConfig = onSaveMonetizationConfigAdmin,
                         onUpdateCameraInquiryStatus = onUpdateCameraInquiryStatusAdmin,
@@ -764,6 +779,71 @@ fun AccountNetworkScreen(
                         Icon(Icons.Filled.Policy, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(modifier = Modifier.width(8.dp))
                         Text("Políticas de Privacidad de Red Activa")
+                    }
+
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.35f))
+
+                    val remoteCode = monetizationConfig?.latestVersionCode ?: 0L
+                    val hasNewVersion = remoteCode > BuildConfig.VERSION_CODE.toLong()
+                    val remoteLabel = monetizationConfig?.latestVersionName?.takeIf { it.isNotBlank() }
+                        ?: BuildConfig.VERSION_NAME
+                    val targetUpdateUrl = monetizationConfig?.updateUrl?.takeIf { it.isNotBlank() }
+                        ?: DEFAULT_UPTODOWN_URL
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                            Text(
+                                text = "RedActiva v${BuildConfig.VERSION_NAME} (Compilación ${BuildConfig.VERSION_CODE})",
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold)
+                            )
+                            Text(
+                                text = if (hasNewVersion) {
+                                    "Nueva versión $remoteLabel disponible en Uptodown"
+                                } else {
+                                    "Comprobá si hay una actualización en Uptodown"
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (hasNewVersion) SafeEmerald else MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        if (hasNewVersion) {
+                            Surface(
+                                color = SafeEmerald.copy(alpha = 0.16f),
+                                shape = RoundedCornerShape(999.dp)
+                            ) {
+                                Text(
+                                    text = "Nueva",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                    color = SafeEmerald,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                )
+                            }
+                        }
+                    }
+                    if (hasNewVersion) {
+                        Button(
+                            onClick = { EmergencyActions.openUpdateUrl(context, targetUpdateUrl) },
+                            colors = ButtonDefaults.buttonColors(containerColor = SafeEmerald, contentColor = NightCanvas),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .testTag("account_check_update_button")
+                        ) {
+                            Text("Instalar actualización v$remoteLabel (Uptodown)", fontWeight = FontWeight.Bold)
+                        }
+                    } else {
+                        OutlinedButton(
+                            onClick = { EmergencyActions.openUpdateUrl(context, targetUpdateUrl) },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .testTag("account_check_update_button")
+                        ) {
+                            Text("Buscar / Actualizar en Uptodown")
+                        }
                     }
                 }
             }

@@ -26,17 +26,20 @@ import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Storefront
 import androidx.compose.material.icons.filled.VerifiedUser
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -51,12 +54,14 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.BuildConfig
 import com.example.data.ActivationCodeEntry
 import com.example.data.AppMonetizationConfig
 import com.example.data.CameraInquiry
 import com.example.data.DEFAULT_MP_ALIAS
 import com.example.data.DEFAULT_PLUS_ARS
 import com.example.data.DEFAULT_SPONSOR_ARS
+import com.example.data.DEFAULT_UPTODOWN_URL
 import com.example.data.NeighborhoodSponsor
 import com.example.data.PlanTier
 import com.example.data.PlusRequest
@@ -82,10 +87,21 @@ fun OwnerAdminPanelContent(
     onApprovePlusRequest: (PlusRequest) -> Unit,
     onRejectPlusRequest: (String) -> Unit,
     onSetUserPlan: (uid: String, name: String, tier: PlanTier) -> Unit,
+    onDeleteUserAdmin: (uid: String, name: String, inviteCode: String) -> Unit = { _, _, _ -> },
     onGenerateActivationCode: (note: String, onCreated: (String) -> Unit) -> Unit,
     onUpdateSponsorStatus: (sponsorId: String, active: Boolean, status: String) -> Unit,
+    onDeleteSponsorAdmin: (sponsorId: String, businessName: String) -> Unit = { _, _ -> },
     onCreateSponsorAdmin: (businessName: String, category: String, desc: String, phone: String, muni: String, onCreated: () -> Unit) -> Unit,
-    onSaveMonetizationConfig: (startIoAppId: String, mpAlias: String, verifyUrl: String, sponsorArs: Long, plusArs: Long) -> Unit,
+    onSaveMonetizationConfig: (
+        startIoAppId: String,
+        mpAlias: String,
+        verifyUrl: String,
+        sponsorArs: Long,
+        plusArs: Long,
+        latestVersionCode: Long,
+        latestVersionName: String,
+        updateUrl: String
+    ) -> Unit,
     onUpdateCameraInquiryStatus: (inquiryId: String, status: String) -> Unit = { _, _ -> },
     onDeleteCameraInquiry: (inquiryId: String) -> Unit = {},
     onNotifyMessage: (String) -> Unit
@@ -171,13 +187,15 @@ fun OwnerAdminPanelContent(
             2 -> AdminUsersAuditSection(
                 users = adminUsers,
                 isBusy = isBusy,
-                onSetUserPlan = onSetUserPlan
+                onSetUserPlan = onSetUserPlan,
+                onDeleteUser = onDeleteUserAdmin
             )
 
             3 -> AdminSponsorsSection(
                 sponsors = adminAllSponsors,
                 isBusy = isBusy,
                 onUpdateStatus = onUpdateSponsorStatus,
+                onDeleteSponsor = onDeleteSponsorAdmin,
                 onCreateSponsor = onCreateSponsorAdmin
             )
 
@@ -382,9 +400,11 @@ private fun AdminActivationCodesSection(
 private fun AdminUsersAuditSection(
     users: List<UserProfile>,
     isBusy: Boolean,
-    onSetUserPlan: (uid: String, name: String, tier: PlanTier) -> Unit
+    onSetUserPlan: (uid: String, name: String, tier: PlanTier) -> Unit,
+    onDeleteUser: (uid: String, name: String, inviteCode: String) -> Unit
 ) {
     var query by remember { mutableStateOf("") }
+    var userToDelete by remember { mutableStateOf<UserProfile?>(null) }
     val filtered = remember(users, query) {
         val q = query.trim().lowercase()
         if (q.isEmpty()) users else users.filter {
@@ -418,7 +438,7 @@ private fun AdminUsersAuditSection(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                    Column(modifier = Modifier.weight(1f).padding(end = 6.dp)) {
                         Text(
                             text = user.fullName,
                             style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
@@ -438,18 +458,63 @@ private fun AdminUsersAuditSection(
                             color = if (user.hasPlusAccess) SafeEmerald else CivicSky
                         )
                     }
-                    OutlinedButton(
-                        onClick = { onSetUserPlan(user.userId, user.fullName, targetTier) },
-                        enabled = !isBusy,
-                        modifier = Modifier.height(44.dp)
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(2.dp)
                     ) {
-                        Icon(Icons.Filled.VerifiedUser, contentDescription = null, modifier = Modifier.size(15.dp))
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text(if (user.hasPlusAccess) "Pasar Gratis" else "Dar Plus", maxLines = 1, softWrap = false)
+                        OutlinedButton(
+                            onClick = { onSetUserPlan(user.userId, user.fullName, targetTier) },
+                            enabled = !isBusy,
+                            modifier = Modifier.height(44.dp)
+                        ) {
+                            Icon(Icons.Filled.VerifiedUser, contentDescription = null, modifier = Modifier.size(15.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(if (user.hasPlusAccess) "Pasar Gratis" else "Dar Plus", maxLines = 1, softWrap = false)
+                        }
+                        IconButton(
+                            onClick = { userToDelete = user },
+                            enabled = !isBusy,
+                            modifier = Modifier.testTag("admin_delete_user_${user.userId}")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Delete,
+                                contentDescription = "Eliminar usuario ${user.fullName}",
+                                tint = PanicCrimson
+                            )
+                        }
                     }
                 }
             }
         }
+    }
+
+    userToDelete?.let { target ->
+        AlertDialog(
+            onDismissRequest = { userToDelete = null },
+            icon = { Icon(Icons.Filled.Delete, contentDescription = null, tint = PanicCrimson) },
+            title = { Text("Eliminar usuario") },
+            text = {
+                Text(
+                    "¿Seguro que querés borrar definitivamente a ${target.fullName} (${target.barrioName}, ${target.municipality}) de la base de datos?"
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        userToDelete = null
+                        onDeleteUser(target.userId, target.fullName, target.inviteCode)
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = PanicCrimson, contentColor = NightCanvas)
+                ) {
+                    Text("Eliminar definitivo", fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { userToDelete = null }) {
+                    Text("Cancelar")
+                }
+            }
+        )
     }
 }
 
@@ -458,6 +523,7 @@ private fun AdminSponsorsSection(
     sponsors: List<NeighborhoodSponsor>,
     isBusy: Boolean,
     onUpdateStatus: (sponsorId: String, active: Boolean, status: String) -> Unit,
+    onDeleteSponsor: (sponsorId: String, businessName: String) -> Unit,
     onCreateSponsor: (businessName: String, category: String, desc: String, phone: String, muni: String, onCreated: () -> Unit) -> Unit
 ) {
     var bName by remember { mutableStateOf("") }
@@ -465,6 +531,7 @@ private fun AdminSponsorsSection(
     var bDesc by remember { mutableStateOf("") }
     var bPhone by remember { mutableStateOf("") }
     var bMuni by remember { mutableStateOf("") }
+    var sponsorToDelete by remember { mutableStateOf<NeighborhoodSponsor?>(null) }
 
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(
@@ -474,6 +541,7 @@ private fun AdminSponsorsSection(
         )
 
         sponsors.take(25).forEach { sponsor ->
+            val sid = sponsor.sponsorId.ifBlank { sponsor.id }
             val badgeColor = if (sponsor.active) SafeEmerald else CautionAmber
             Surface(
                 color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
@@ -507,33 +575,48 @@ private fun AdminSponsorsSection(
                         style = MaterialTheme.typography.labelSmall,
                         color = CivicSky
                     )
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
                         if (!sponsor.active) {
                             Button(
-                                onClick = { onUpdateStatus(sponsor.sponsorId.ifBlank { sponsor.id }, true, "ACTIVE") },
+                                onClick = { onUpdateStatus(sid, true, "ACTIVE") },
                                 enabled = !isBusy,
                                 colors = ButtonDefaults.buttonColors(containerColor = SafeEmerald, contentColor = NightCanvas),
-                                modifier = Modifier.weight(1f).height(42.dp)
+                                modifier = Modifier.weight(1f).height(44.dp)
                             ) {
                                 Text("Activar global", maxLines = 1, softWrap = false)
                             }
                         } else {
                             OutlinedButton(
-                                onClick = { onUpdateStatus(sponsor.sponsorId.ifBlank { sponsor.id }, false, "PAUSED") },
+                                onClick = { onUpdateStatus(sid, false, "PAUSED") },
                                 enabled = !isBusy,
-                                modifier = Modifier.weight(1f).height(42.dp)
+                                modifier = Modifier.weight(1f).height(44.dp)
                             ) {
                                 Text("Pausar", maxLines = 1, softWrap = false)
                             }
                         }
                         if (sponsor.status == "PENDING") {
                             OutlinedButton(
-                                onClick = { onUpdateStatus(sponsor.sponsorId.ifBlank { sponsor.id }, false, "REJECTED") },
+                                onClick = { onUpdateStatus(sid, false, "REJECTED") },
                                 enabled = !isBusy,
-                                modifier = Modifier.weight(1f).height(42.dp)
+                                modifier = Modifier.weight(1f).height(44.dp)
                             ) {
                                 Text("Rechazar", maxLines = 1, softWrap = false)
                             }
+                        }
+                        IconButton(
+                            onClick = { sponsorToDelete = sponsor },
+                            enabled = !isBusy,
+                            modifier = Modifier.testTag("admin_delete_sponsor_$sid")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Delete,
+                                contentDescription = "Eliminar comercio ${sponsor.businessName}",
+                                tint = PanicCrimson
+                            )
                         }
                     }
                 }
@@ -566,13 +649,50 @@ private fun AdminSponsorsSection(
             Text("Publicar Comercio Amigo")
         }
     }
+
+    sponsorToDelete?.let { target ->
+        val sid = target.sponsorId.ifBlank { target.id }
+        AlertDialog(
+            onDismissRequest = { sponsorToDelete = null },
+            icon = { Icon(Icons.Filled.Delete, contentDescription = null, tint = PanicCrimson) },
+            title = { Text("Eliminar Comercio Amigo") },
+            text = {
+                Text("¿Eliminar definitivamente el anuncio de '${target.businessName}'? Esta acción no se puede deshacer.")
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        sponsorToDelete = null
+                        onDeleteSponsor(sid, target.businessName)
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = PanicCrimson, contentColor = NightCanvas)
+                ) {
+                    Text("Eliminar definitivo", fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { sponsorToDelete = null }) {
+                    Text("Cancelar")
+                }
+            }
+        )
+    }
 }
 
 @Composable
 private fun AdminConfigSection(
     config: AppMonetizationConfig?,
     isBusy: Boolean,
-    onSave: (startIoAppId: String, mpAlias: String, verifyUrl: String, sponsorArs: Long, plusArs: Long) -> Unit
+    onSave: (
+        startIoAppId: String,
+        mpAlias: String,
+        verifyUrl: String,
+        sponsorArs: Long,
+        plusArs: Long,
+        latestVersionCode: Long,
+        latestVersionName: String,
+        updateUrl: String
+    ) -> Unit
 ) {
     val context = LocalContext.current
     val activeStartIoAppId by MonetizationManager.activeStartIoAppId.collectAsStateWithLifecycle()
@@ -593,6 +713,17 @@ private fun AdminConfigSection(
     }
     var sponsorArsText by remember(config?.sponsorMonthlyArs) {
         mutableStateOf((config?.sponsorMonthlyArs?.takeIf { it > 0L } ?: DEFAULT_SPONSOR_ARS).toString())
+    }
+    var latestVersionCodeText by remember(config?.latestVersionCode) {
+        mutableStateOf(
+            (config?.latestVersionCode?.takeIf { it > 0L } ?: BuildConfig.VERSION_CODE.toLong()).toString()
+        )
+    }
+    var latestVersionName by remember(config?.latestVersionName) {
+        mutableStateOf(config?.latestVersionName?.ifBlank { BuildConfig.VERSION_NAME } ?: BuildConfig.VERSION_NAME)
+    }
+    var updateUrl by remember(config?.updateUrl) {
+        mutableStateOf(config?.updateUrl?.ifBlank { DEFAULT_UPTODOWN_URL } ?: DEFAULT_UPTODOWN_URL)
     }
 
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -684,6 +815,41 @@ private fun AdminConfigSection(
             singleLine = true,
             modifier = Modifier.fillMaxWidth()
         )
+        HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+        Text(
+            text = "Aviso de actualización en vivo (Uptodown)",
+            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+            color = SafeEmerald
+        )
+        Text(
+            text = "Versión instalada actual: v${BuildConfig.VERSION_NAME} (Código ${BuildConfig.VERSION_CODE}). Subí el código acá cuando publiques una nueva APK en Uptodown.",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+            OutlinedTextField(
+                value = latestVersionCodeText,
+                onValueChange = { latestVersionCodeText = it.filter { ch -> ch.isDigit() }.take(6) },
+                label = { Text("Último versionCode") },
+                singleLine = true,
+                modifier = Modifier.weight(1f)
+            )
+            OutlinedTextField(
+                value = latestVersionName,
+                onValueChange = { if (it.length <= 24) latestVersionName = it },
+                label = { Text("Última versión (ej. 0.1.3)") },
+                singleLine = true,
+                modifier = Modifier.weight(1f)
+            )
+        }
+        OutlinedTextField(
+            value = updateUrl,
+            onValueChange = { if (it.length <= 240) updateUrl = it },
+            label = { Text("Enlace de actualización (Uptodown HTTPS)") },
+            placeholder = { Text(DEFAULT_UPTODOWN_URL) },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth()
+        )
         Button(
             onClick = {
                 onSave(
@@ -691,7 +857,10 @@ private fun AdminConfigSection(
                     mpAlias,
                     verifyUrl,
                     sponsorArsText.toLongOrNull() ?: DEFAULT_SPONSOR_ARS,
-                    plusArsText.toLongOrNull() ?: DEFAULT_PLUS_ARS
+                    plusArsText.toLongOrNull() ?: DEFAULT_PLUS_ARS,
+                    latestVersionCodeText.toLongOrNull() ?: 0L,
+                    latestVersionName,
+                    updateUrl
                 )
             },
             enabled = !isBusy,

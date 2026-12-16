@@ -156,6 +156,9 @@ service cloud.firestore {
              (!('currentLng' in data) || (data.currentLng is number && data.currentLng >= -180 && data.currentLng <= 180)) &&
              (!('liveLocationActive' in data) || data.liveLocationActive is bool) &&
              (!('targetRelativeUid' in data) || (data.targetRelativeUid is string && data.targetRelativeUid.size() <= 128)) &&
+             (!('sessionMode' in data) || data.sessionMode in ['REGRESO', 'EN_CAMINO']) &&
+             (!('targetLat' in data) || (data.targetLat is number && data.targetLat >= -90 && data.targetLat <= 90)) &&
+             (!('targetLng' in data) || (data.targetLng is number && data.targetLng >= -180 && data.targetLng <= 180)) &&
              (!('locationUpdatedAt' in data) || isValidTimestamp(data.locationUpdatedAt)) &&
              isValidTimestamp(data.createdAt) &&
              isValidTimestamp(data.updatedAt);
@@ -218,6 +221,9 @@ service cloud.firestore {
              (!('paymentVerifyUrl' in data) || (data.paymentVerifyUrl is string && data.paymentVerifyUrl.size() <= 200)) &&
              (!('sponsorMonthlyArs' in data) || (data.sponsorMonthlyArs is int && data.sponsorMonthlyArs >= 0 && data.sponsorMonthlyArs <= 1000000)) &&
              (!('plusMonthlyArs' in data) || (data.plusMonthlyArs is int && data.plusMonthlyArs >= 0 && data.plusMonthlyArs <= 1000000)) &&
+             (!('latestVersionCode' in data) || (data.latestVersionCode is int && data.latestVersionCode >= 0 && data.latestVersionCode <= 1000000)) &&
+             (!('latestVersionName' in data) || (data.latestVersionName is string && data.latestVersionName.size() <= 24)) &&
+             (!('updateUrl' in data) || (data.updateUrl is string && data.updateUrl.size() <= 240)) &&
              isValidTimestamp(data.updatedAt);
     }
 
@@ -315,6 +321,10 @@ service cloud.firestore {
              data.liveLocationActive is bool &&
              data.authorizedViewerUids is list && data.authorizedViewerUids.size() <= 25 &&
              (data.authorizedViewerUids.size() == 0 || data.authorizedViewerUids[0] is string) &&
+             (!('meetupMode' in data) || data.meetupMode is bool) &&
+             (!('meetupTargetUid' in data) || (data.meetupTargetUid is string && data.meetupTargetUid.size() <= 128)) &&
+             (!('meetupTargetLat' in data) || (data.meetupTargetLat is number && data.meetupTargetLat >= -90 && data.meetupTargetLat <= 90)) &&
+             (!('meetupTargetLng' in data) || (data.meetupTargetLng is number && data.meetupTargetLng >= -180 && data.meetupTargetLng <= 180)) &&
              isValidTimestamp(data.updatedAt);
     }
 
@@ -407,8 +417,9 @@ service cloud.firestore {
                            'userId', 'destinationLabel', 'durationMinutes', 'status',
                            'notifyTargetName', 'transportType', 'transportLine',
                            'currentLocationLabel', 'currentLat', 'currentLng',
-                           'liveLocationActive', 'targetRelativeUid', 'locationUpdatedAt',
-                           'createdAt', 'updatedAt'
+                           'liveLocationActive', 'targetRelativeUid',
+                           'sessionMode', 'targetLat', 'targetLng',
+                           'locationUpdatedAt', 'createdAt', 'updatedAt'
                          ]) &&
                          isValidWalkSession(incoming());
 
@@ -504,7 +515,7 @@ service cloud.firestore {
                        ]) &&
                        isValidBarrioMember(incoming());
 
-      allow delete: if isSignedIn() && request.auth.uid == userId;
+      allow delete: if isSignedIn() && (request.auth.uid == userId || isAdmin());
     }
 
     match /alerts/{alertId} {
@@ -802,7 +813,7 @@ service cloud.firestore {
                        ]) &&
                        isValidFamilyCode(incoming());
 
-      allow delete: if isSignedIn() && resource.data.userId == request.auth.uid;
+      allow delete: if isSignedIn() && (resource.data.userId == request.auth.uid || isAdmin());
     }
 
     match /family_links/{linkId} {
@@ -955,7 +966,9 @@ service cloud.firestore {
                          'batteryLevel', 'batteryCharging',
                          'checkInText', 'checkInAtMs',
                          'zoneEventText', 'zoneEventAtMs', 'zoneEventId', 'zoneEventNotifyUid',
-                         'liveLocationActive', 'authorizedViewerUids', 'updatedAt'
+                         'liveLocationActive', 'authorizedViewerUids',
+                         'meetupMode', 'meetupTargetUid', 'meetupTargetLat', 'meetupTargetLng',
+                         'updatedAt'
                        ]) &&
                        isValidFamilyLiveLocation(incoming());
 
@@ -975,11 +988,13 @@ service cloud.firestore {
                          'batteryLevel', 'batteryCharging',
                          'checkInText', 'checkInAtMs',
                          'zoneEventText', 'zoneEventAtMs', 'zoneEventId', 'zoneEventNotifyUid',
-                         'liveLocationActive', 'authorizedViewerUids', 'updatedAt'
+                         'liveLocationActive', 'authorizedViewerUids',
+                         'meetupMode', 'meetupTargetUid', 'meetupTargetLat', 'meetupTargetLng',
+                         'updatedAt'
                        ]) &&
                        isValidFamilyLiveLocation(incoming());
 
-      allow delete: if isSignedIn() && request.auth.uid == userId;
+      allow delete: if isSignedIn() && (request.auth.uid == userId || isAdmin());
     }
   }
 }

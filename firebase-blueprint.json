@@ -170,6 +170,10 @@
         "currentLat": { "type": "number" },
         "currentLng": { "type": "number" },
         "liveLocationActive": { "type": "boolean" },
+        "targetRelativeUid": { "type": "string" },
+        "sessionMode": { "type": "string", "enum": ["REGRESO", "EN_CAMINO"] },
+        "targetLat": { "type": "number" },
+        "targetLng": { "type": "number" },
         "locationUpdatedAt": { "type": "string", "format": "date-time" },
         "createdAt": { "type": "string", "format": "date-time", "description": "Escrito con FieldValue.serverTimestamp()." },
         "updatedAt": { "type": "string", "format": "date-time", "description": "Escrito con FieldValue.serverTimestamp()." }
@@ -340,6 +344,10 @@
         "zoneEventNotifyUid": { "type": "string" },
         "liveLocationActive": { "type": "boolean" },
         "authorizedViewerUids": { "type": "array" },
+        "meetupMode": { "type": "boolean" },
+        "meetupTargetUid": { "type": "string" },
+        "meetupTargetLat": { "type": "number" },
+        "meetupTargetLng": { "type": "number" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["userId", "displayName", "latitude", "longitude", "locationLabel", "transportLabel", "destinationLabel", "walkStatus", "liveLocationActive", "authorizedViewerUids", "updatedAt"]

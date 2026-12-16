@@ -16,5 +16,7 @@
 local.properties
 .env
 debug.keystore
+*.jks
+.ci-release-signing.env
 .android-preview/
 *-debug.log

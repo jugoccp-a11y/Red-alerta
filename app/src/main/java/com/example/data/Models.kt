@@ -22,6 +22,7 @@ const val ADMIN_OWNER_EMAIL = "larejacam@gmail.com"
 const val DEFAULT_MP_ALIAS = "red-activa"
 const val DEFAULT_PLUS_ARS = 1900L
 const val DEFAULT_SPONSOR_ARS = 5000L
+const val DEFAULT_UPTODOWN_URL = "https://redactiva.uptodown.com/android"
 
 enum class PlanTier(val label: String) {
     FREE("Plan Vecino (Gratis)"),
@@ -256,6 +257,9 @@ data class WalkSession(
     val currentLng: Double = 0.0,
     val liveLocationActive: Boolean = false,
     val targetRelativeUid: String = "",
+    val sessionMode: String = "REGRESO",
+    val targetLat: Double = 0.0,
+    val targetLng: Double = 0.0,
     @ServerTimestamp val locationUpdatedAt: Timestamp? = null,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
@@ -270,6 +274,12 @@ data class WalkSession(
 
     val hasCoordinates: Boolean
         get() = currentLat != 0.0 && currentLng != 0.0
+
+    val isEnCamino: Boolean
+        get() = sessionMode == "EN_CAMINO"
+
+    val hasTargetCoordinates: Boolean
+        get() = targetLat != 0.0 && targetLng != 0.0
 }
 
 @Keep
@@ -344,6 +354,9 @@ data class AppMonetizationConfig(
     val paymentVerifyUrl: String = "",
     val sponsorMonthlyArs: Long = DEFAULT_SPONSOR_ARS,
     val plusMonthlyArs: Long = DEFAULT_PLUS_ARS,
+    val latestVersionCode: Long = 0L,
+    val latestVersionName: String = "",
+    val updateUrl: String = "",
     @ServerTimestamp val updatedAt: Timestamp? = null
 )
 
@@ -458,10 +471,17 @@ data class FamilyLiveLocation(
     val zoneEventNotifyUid: String = "",
     val liveLocationActive: Boolean = false,
     val authorizedViewerUids: List<String> = emptyList(),
+    val meetupMode: Boolean = false,
+    val meetupTargetUid: String = "",
+    val meetupTargetLat: Double = 0.0,
+    val meetupTargetLng: Double = 0.0,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
     val hasCoordinates: Boolean
         get() = latitude != 0.0 && longitude != 0.0
+
+    val hasMeetupTargetCoordinates: Boolean
+        get() = meetupTargetLat != 0.0 && meetupTargetLng != 0.0
 }
 
 @Keep
@@ -548,7 +568,10 @@ data class MunicipalWeatherInfo(
     val isStormOrHeavyRain: Boolean,
     val updatedAtLabel: String,
     val sourceUrl: String = "https://www.smn.gob.ar/"
-)
+) {
+    val isSevereAlert: Boolean
+        get() = isStormOrHeavyRain || windKmh >= 45 || rainChancePct >= 75
+}
 
 object GeoUtils {
     fun distanceMeters(lat1: Double, lon1: Double, lat2: Double, lon2: Double): Double {

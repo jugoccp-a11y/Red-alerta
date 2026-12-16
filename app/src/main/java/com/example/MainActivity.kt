@@ -16,6 +16,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -52,6 +53,7 @@ import androidx.compose.material.icons.automirrored.outlined.ListAlt
 import androidx.compose.material.icons.filled.AccountBalance
 import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.ChatBubble
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.FamilyRestroom
 import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.Map
@@ -63,6 +65,7 @@ import androidx.compose.material.icons.filled.Policy
 import androidx.compose.material.icons.filled.QrCode2
 import androidx.compose.material.icons.filled.ReportProblem
 import androidx.compose.material.icons.filled.Storefront
+import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material.icons.filled.Traffic
 import androidx.compose.material.icons.filled.WbSunny
 import androidx.compose.material.icons.outlined.AccountBalance
@@ -72,6 +75,7 @@ import androidx.compose.material.icons.outlined.Map
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -128,6 +132,7 @@ import com.example.data.ActivationCodeEntry
 import com.example.data.AppMonetizationConfig
 import com.example.data.BarrioStats
 import com.example.data.CameraInquiry
+import com.example.data.DEFAULT_UPTODOWN_URL
 import com.example.data.EmergencyType
 import com.example.data.FamilyLink
 import com.example.data.FamilyLiveLocation
@@ -163,6 +168,7 @@ import com.example.ui.screens.FamiliaScreen
 import com.example.ui.screens.LiveFamilyMapScreen
 import com.example.ui.screens.MapRadarScreen
 import com.example.ui.screens.MunicipioScreen
+import com.example.ui.screens.PreviewMainContent
 import com.example.ui.screens.PrivacyPolicyScreen
 import com.example.ui.screens.QuickChatScreen
 import com.example.ui.screens.RegistrationScreen
@@ -171,6 +177,7 @@ import com.example.ui.screens.ReportsFeedScreen
 import com.example.ui.screens.resolvedRelativeName
 import com.example.ui.theme.CautionAmber
 import com.example.ui.theme.CivicSky
+import com.example.ui.theme.NightCanvas
 import com.example.ui.theme.PanicCrimson
 import com.example.ui.theme.RedActivaTheme
 import com.example.ui.theme.SafeEmerald
@@ -329,6 +336,7 @@ fun AppContent(
     var currentUser by remember { mutableStateOf(Firebase.auth.currentUser) }
     var autoSignInChecked by remember { mutableStateOf(Firebase.auth.currentUser != null) }
     var showPreAuthPrivacy by rememberSaveable { mutableStateOf(false) }
+    var isPreviewMode by rememberSaveable { mutableStateOf(false) }
 
     DisposableEffect(Unit) {
         val listener = FirebaseAuth.AuthStateListener { auth ->
@@ -363,10 +371,18 @@ fun AppContent(
     } else if (user == null) {
         if (showPreAuthPrivacy) {
             PrivacyPolicyScreen(onBack = { showPreAuthPrivacy = false })
+        } else if (isPreviewMode) {
+            PreviewMainContent(
+                darkThemeEnabled = darkThemeEnabled,
+                onToggleDarkTheme = onToggleDarkTheme,
+                onExitPreviewToSignIn = { isPreviewMode = false }
+            )
         } else {
             AuthScreen(
                 onOpenPrivacyPolicy = { showPreAuthPrivacy = true },
+                onEnterPreviewMode = { isPreviewMode = true },
                 onAuthSuccess = {
+                    isPreviewMode = false
                     currentUser = Firebase.auth.currentUser
                 }
             )
@@ -758,9 +774,32 @@ private fun RedActivaMainContent(
     }
     var alertFirstSeenMs by remember { mutableStateOf(emptyMap<String, Long>()) }
     var lastWalkLocationPushMs by remember { mutableLongStateOf(0L) }
+    var autoArrivedSessionId by remember { mutableStateOf<String?>(null) }
+    var dismissedUpdateVersion by rememberSaveable { mutableLongStateOf(0L) }
 
     val activeWalkSession = remember(walkSessions) {
         walkSessions.firstOrNull { it.status == "ACTIVE" }
+    }
+    val effectiveUpdateUrl = remember(monetizationConfig?.updateUrl) {
+        monetizationConfig?.updateUrl?.trim()?.takeIf { it.startsWith("https://", ignoreCase = true) }
+            ?: DEFAULT_UPTODOWN_URL
+    }
+    val meetupRoutePathPoints = remember(activeWalkSession, liveGpsFix, familyLiveLocations, activeZone) {
+        val session = activeWalkSession
+        if (session != null && session.isEnCamino && session.status == "ACTIVE") {
+            val startLat = liveGpsFix?.latitude ?: session.currentLat.takeIf { it != 0.0 } ?: activeZone.centerLat
+            val startLng = liveGpsFix?.longitude ?: session.currentLng.takeIf { it != 0.0 } ?: activeZone.centerLng
+            val relLoc = familyLiveLocations.firstOrNull { it.userId == session.targetRelativeUid && it.hasCoordinates }
+            val endLat = relLoc?.latitude ?: session.targetLat.takeIf { it != 0.0 }
+            val endLng = relLoc?.longitude ?: session.targetLng.takeIf { it != 0.0 }
+            if (endLat != null && endLng != null) {
+                listOf(startLat to startLng, endLat to endLng)
+            } else {
+                emptyList()
+            }
+        } else {
+            emptyList()
+        }
     }
     val incomingFamilyCount = remember(familyLinks, profile.userId) {
         familyLinks.count { it.isIncomingPendingFor(profile.userId) }
@@ -1165,6 +1204,27 @@ private fun RedActivaMainContent(
         }
     }
 
+    // Cierre automático cuando estás "Voy en camino" y llegás a <= 60 metros del punto de encuentro (luego de 15s)
+    LaunchedEffect(activeWalkSession?.id, activeWalkSession?.sessionMode, liveGpsFix, familyLiveLocations) {
+        val session = activeWalkSession ?: return@LaunchedEffect
+        if (!session.isEnCamino || session.status != "ACTIVE") return@LaunchedEffect
+        if (autoArrivedSessionId == session.id) return@LaunchedEffect
+        val fix = liveGpsFix ?: return@LaunchedEffect
+        val createdMs = session.createdAt?.toDate()?.time ?: 0L
+        val elapsedMs = if (createdMs > 0L) (System.currentTimeMillis() - createdMs) else 0L
+        if (elapsedMs < 15_000L) return@LaunchedEffect
+        val relLiveLoc = familyLiveLocations.firstOrNull { it.userId == session.targetRelativeUid && it.hasCoordinates }
+        val tLat = relLiveLoc?.latitude ?: session.targetLat.takeIf { it != 0.0 } ?: return@LaunchedEffect
+        val tLng = relLiveLoc?.longitude ?: session.targetLng.takeIf { it != 0.0 } ?: return@LaunchedEffect
+        val dist = GeoUtils.distanceMeters(fix.latitude, fix.longitude, tLat, tLng)
+        if (dist <= 60.0) {
+            autoArrivedSessionId = session.id
+            onPlayArrivalOkChime()
+            viewModel.markArrivedSafe(session.id)
+            snackbarHostState.showSnackbar("✔ ¡Llegaste al encuentro con ${session.notifyTargetName}!")
+        }
+    }
+
     LaunchedEffect(pendingNotificationAlertId) {
         val id = pendingNotificationAlertId
         if (!id.isNullOrBlank()) {
@@ -1262,6 +1322,10 @@ private fun RedActivaMainContent(
         LiveFamilyMapScreen(
             relativeName = relName,
             location = relLoc,
+            ownLat = liveGpsFix?.latitude ?: activeZone.centerLat,
+            ownLng = liveGpsFix?.longitude ?: activeZone.centerLng,
+            ownName = profile.fullName,
+            activeWalkSession = activeWalkSession,
             onDismiss = { liveFamilyMapLinkId = null }
         )
         return
@@ -1638,6 +1702,63 @@ private fun RedActivaMainContent(
                     }
                 }
                 Column(modifier = Modifier.weight(1f).fillMaxHeight()) {
+                    val remoteVersionCode = monetizationConfig?.latestVersionCode ?: 0L
+                    val hasNewAppUpdate = remoteVersionCode > BuildConfig.VERSION_CODE.toLong() &&
+                        dismissedUpdateVersion != remoteVersionCode
+                    if (!showAccountScreen && hasNewAppUpdate) {
+                        val verLabel = monetizationConfig?.latestVersionName?.takeIf { it.isNotBlank() }
+                            ?: "v$remoteVersionCode"
+                        Surface(
+                            color = SafeEmerald.copy(alpha = 0.14f),
+                            border = BorderStroke(1.dp, SafeEmerald.copy(alpha = 0.65f)),
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 6.dp)
+                                .testTag("in_app_update_banner")
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.SystemUpdate,
+                                    contentDescription = null,
+                                    tint = SafeEmerald,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                                Text(
+                                    text = "Nueva versión $verLabel disponible",
+                                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Button(
+                                    onClick = { EmergencyActions.openUpdateUrl(context, effectiveUpdateUrl) },
+                                    colors = ButtonDefaults.buttonColors(containerColor = SafeEmerald, contentColor = NightCanvas),
+                                    modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+                                ) {
+                                    Text("Actualizar", maxLines = 1, softWrap = false)
+                                }
+                                IconButton(
+                                    onClick = { dismissedUpdateVersion = remoteVersionCode },
+                                    modifier = Modifier.size(48.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Close,
+                                        contentDescription = "Cerrar aviso de actualización",
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
                     Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
             if (showAccountScreen) {
                 AccountNetworkScreen(
@@ -1659,13 +1780,15 @@ private fun RedActivaMainContent(
                     onApprovePlusRequestAdmin = { req -> viewModel.approvePlusRequestAdmin(req) },
                     onRejectPlusRequestAdmin = { id -> viewModel.rejectPlusRequestAdmin(id) },
                     onSetUserPlanAdmin = { uid, name, tier -> viewModel.setUserPlanAdmin(uid, name, tier) },
+                    onDeleteUserAdmin = { uid, name, code -> viewModel.deleteUserAdmin(uid, name, code) },
                     onGenerateActivationCodeAdmin = { note, onCreated -> viewModel.generateActivationCodeAdmin(note, onCreated) },
                     onUpdateSponsorStatusAdmin = { id, active, status -> viewModel.updateSponsorStatusAdmin(id, active, status) },
+                    onDeleteSponsorAdmin = { id, bName -> viewModel.deleteSponsorAdmin(id, bName) },
                     onCreateSponsorAdmin = { bName, cat, desc, phone, muni, onDone ->
                         viewModel.createSponsorAdmin(bName, cat, desc, phone, muni, onDone)
                     },
-                    onSaveMonetizationConfigAdmin = { appId, alias, verifyUrl, sponsorArs, plusArs ->
-                        viewModel.saveMonetizationConfigAdmin(appId, alias, verifyUrl, sponsorArs, plusArs)
+                    onSaveMonetizationConfigAdmin = { appId, alias, verifyUrl, sponsorArs, plusArs, latestVerCode, latestVerName, updUrl ->
+                        viewModel.saveMonetizationConfigAdmin(appId, alias, verifyUrl, sponsorArs, plusArs, latestVerCode, latestVerName, updUrl)
                     },
                     onUpdateCameraInquiryStatusAdmin = { id, status ->
                         viewModel.updateCameraInquiryStatusAdmin(id, status)
@@ -1748,7 +1871,12 @@ private fun RedActivaMainContent(
                         onUpdateHomeLocation = { lat, lng ->
                             viewModel.updateHomeLocation(lat, lng)
                         },
-                        onOpenAlert = onOpenAlert
+                        onOpenAlert = onOpenAlert,
+                        municipalWeather = municipalWeather,
+                        routePathPoints = meetupRoutePathPoints,
+                        onSendWeatherAlertToFamily = {
+                            viewModel.sendWeatherAlertToFamily(profile, familyLinks)
+                        }
                     )
 
                     MainTab.FAMILY -> {
@@ -1870,7 +1998,24 @@ private fun RedActivaMainContent(
                                     viewModel.selectQuickChatLink(null)
                                 }
                             },
-                            onGoToPlansTab = { showAccountScreen = true }
+                            onGoToPlansTab = { showAccountScreen = true },
+                            updateUrl = effectiveUpdateUrl,
+                            onStartMeetupEnCamino = { link, durationMins, targetLat, targetLng ->
+                                val origLat = liveGpsFix?.latitude ?: activeZone.centerLat
+                                val origLng = liveGpsFix?.longitude ?: activeZone.centerLng
+                                val origLabel = liveGpsFix?.addressLabel
+                                    ?: "${activeZone.barrioName}, ${activeZone.municipality}"
+                                viewModel.startMeetupEnCamino(
+                                    profile = profile,
+                                    link = link,
+                                    durationMinutes = durationMins,
+                                    originLat = origLat,
+                                    originLng = origLng,
+                                    originLabel = origLabel,
+                                    targetLat = targetLat,
+                                    targetLng = targetLng
+                                )
+                            }
                         )
                     }
 
@@ -1922,7 +2067,10 @@ private fun RedActivaMainContent(
                         onSubmitSponsor = { bName, cat, desc, phone, opId, onDone ->
                             viewModel.submitGlobalSponsor(profile, bName, cat, desc, phone, opId, onDone)
                         },
-                        onNotifyMessage = { msg -> scope.launch { snackbarHostState.showSnackbar(msg) } }
+                        onNotifyMessage = { msg -> scope.launch { snackbarHostState.showSnackbar(msg) } },
+                        onSendWeatherAlertToFamily = {
+                            viewModel.sendWeatherAlertToFamily(profile, familyLinks)
+                        }
                     )
 
                     MainTab.REPORTS -> ReportsFeedScreen(

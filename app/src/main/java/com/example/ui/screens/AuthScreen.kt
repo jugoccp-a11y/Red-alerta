@@ -34,6 +34,7 @@ import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Policy
 import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Shield
+import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
@@ -73,6 +74,7 @@ private val EmblemNavy = Color(0xFF0D1424)
 @Composable
 fun AuthScreen(
     onOpenPrivacyPolicy: () -> Unit = {},
+    onEnterPreviewMode: () -> Unit = {},
     onAuthSuccess: () -> Unit
 ) {
     var errorMessage by remember { mutableStateOf<String?>(null) }
@@ -297,6 +299,18 @@ fun AuthScreen(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center
             )
+
+            OutlinedButton(
+                onClick = onEnterPreviewMode,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
+                    .testTag("auth_preview_mode_button")
+            ) {
+                Icon(Icons.Filled.Visibility, contentDescription = null, tint = CivicSky, modifier = Modifier.size(18.dp))
+                Spacer(modifier = Modifier.width(8.dp))
+                Text("Explorar vista previa (sin cuenta)")
+            }
 
             OutlinedButton(
                 onClick = onOpenPrivacyPolicy,

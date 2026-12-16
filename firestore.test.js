@@ -1210,4 +1210,154 @@ test("Anti-scam subscriptions, admin approval, one-time codes, global sponsors, 
   );
 });
 
+test("v0.1.2: Admin deletion, app update config, and En Camino two-person meetup fields", async () => {
+  const adminDb = testEnv.authenticatedContext("admin_larejacam", {
+    email: "larejacam@gmail.com",
+    email_verified: true,
+  }).firestore();
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID, {
+    email: "alice@example.com",
+    email_verified: true,
+  }).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID, {
+    email: "bob@example.com",
+    email_verified: true,
+  }).firestore();
+  const t = new Date(Date.now() - 2000);
 
+  // Admin writes latestVersionCode/Name/updateUrl into app_config/monetization
+  await assertSucceeds(
+    adminDb.collection("app_config").doc("monetization").set({
+      startIoAppId: "211492551",
+      mpAlias: "red-activa",
+      paymentVerifyUrl: "",
+      sponsorMonthlyArs: 5000,
+      plusMonthlyArs: 1900,
+      latestVersionCode: 12,
+      latestVersionName: "0.1.2",
+      updateUrl: "https://redactiva.uptodown.com/android",
+      updatedAt: t,
+    })
+  );
+  await assertSucceeds(aliceDb.collection("app_config").doc("monetization").get());
+
+  // Walk session EN_CAMINO mode with targetRelativeUid & targetLat/targetLng
+  await assertSucceeds(
+    aliceDb
+      .collection("users")
+      .doc(ALICE_UID)
+      .collection("walk_sessions")
+      .doc("meetup_1")
+      .set({
+        userId: ALICE_UID,
+        destinationLabel: "Encuentro con María Pérez",
+        durationMinutes: 20,
+        status: "ACTIVE",
+        notifyTargetName: "María Pérez",
+        transportType: "CAMINANDO",
+        transportLine: "",
+        currentLocationLabel: "Mitre 1420",
+        currentLat: -34.6365,
+        currentLng: -58.8267,
+        liveLocationActive: true,
+        targetRelativeUid: BOB_UID,
+        sessionMode: "EN_CAMINO",
+        targetLat: -34.6382,
+        targetLng: -58.8291,
+        locationUpdatedAt: t,
+        createdAt: t,
+        updatedAt: t,
+      })
+  );
+
+  // FamilyLiveLocation with meetupMode & meetupTarget coords
+  await assertSucceeds(
+    aliceDb.collection("family_locations").doc(ALICE_UID).set({
+      userId: ALICE_UID,
+      displayName: "Juan Pérez",
+      latitude: -34.6365,
+      longitude: -58.8267,
+      locationLabel: "Mitre 1420",
+      transportLabel: "Caminando",
+      destinationLabel: "Encuentro con María Pérez",
+      walkStatus: "ACTIVE",
+      walkSessionId: "meetup_1",
+      walkEventAtMs: Date.now() - 1000,
+      liveLocationActive: true,
+      authorizedViewerUids: [BOB_UID],
+      meetupMode: true,
+      meetupTargetUid: BOB_UID,
+      meetupTargetLat: -34.6382,
+      meetupTargetLng: -58.8291,
+      updatedAt: t,
+    })
+  );
+
+  // Create Alice user, member, and family code, then verify only admin (not Bob) can delete them
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).set({
+      userId: ALICE_UID,
+      fullName: "Alice Vecina",
+      phone: "1155551111",
+      municipality: "Moreno",
+      barrioId: BARRIO_ID,
+      barrioName: "La Reja",
+      address: "Mitre 100",
+      latitude: -34.63,
+      longitude: -58.82,
+      planTier: "FREE",
+      inviteCode: "RA-ALICE1",
+      invitedNeighborsCount: 0,
+      createdAt: t,
+      updatedAt: t,
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("barrio_members").doc(ALICE_UID).set({
+      userId: ALICE_UID,
+      barrioId: BARRIO_ID,
+      municipality: "Moreno",
+      isOnline: true,
+      updatedAt: t,
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("family_codes").doc("RA-ALICE1").set({
+      code: "RA-ALICE1",
+      userId: ALICE_UID,
+      displayName: "Alice Vecina",
+      barrioName: "La Reja",
+      municipality: "Moreno",
+      updatedAt: t,
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("neighborhood_sponsors").doc("spon_del").set({
+      sponsorId: "spon_del",
+      ownerUid: ALICE_UID,
+      businessName: "Kiosco Test",
+      categoryLabel: "Kiosco",
+      phone: "1144445555",
+      paymentMethod: "MERCADO_PAGO",
+      mpOperationId: "998877",
+      active: false,
+      status: "PENDING",
+      createdAt: t,
+      updatedAt: t,
+    })
+  );
+
+  // Bob cannot delete Alice's records or sponsor
+  await assertFails(bobDb.collection("users").doc(ALICE_UID).delete());
+  await assertFails(bobDb.collection("barrio_members").doc(ALICE_UID).delete());
+  await assertFails(bobDb.collection("family_codes").doc("RA-ALICE1").delete());
+  await assertFails(bobDb.collection("family_locations").doc(ALICE_UID).delete());
+  await assertFails(bobDb.collection("neighborhood_sponsors").doc("spon_del").delete());
+
+  // Admin can permanently delete sponsor and user's records
+  await assertSucceeds(adminDb.collection("neighborhood_sponsors").doc("spon_del").delete());
+  await assertSucceeds(adminDb.collection("users").doc(ALICE_UID).delete());
+  await assertSucceeds(adminDb.collection("barrio_members").doc(ALICE_UID).delete());
+  await assertSucceeds(adminDb.collection("family_codes").doc("RA-ALICE1").delete());
+  await assertSucceeds(adminDb.collection("family_locations").doc(ALICE_UID).delete());
+});

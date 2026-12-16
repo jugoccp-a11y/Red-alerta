@@ -1244,12 +1244,55 @@ class RedActivaRepository(
         }
     }
 
+    suspend fun deleteSponsorAdmin(sponsorId: String): Result<Unit> {
+        val path = "neighborhood_sponsors/$sponsorId"
+        return try {
+            requireUserId()
+            requireAdmin()
+            require(sponsorId.isNotBlank())
+            db.collection("neighborhood_sponsors").document(sponsorId).delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteUserAdmin(targetUid: String, inviteCode: String = ""): Result<Unit> {
+        val path = "users/$targetUid"
+        return try {
+            val myUid = requireUserId()
+            requireAdmin()
+            require(targetUid.isNotBlank() && targetUid != myUid) {
+                "No podés eliminar tu propia cuenta de administrador."
+            }
+            db.collection("users").document(targetUid).delete().await()
+            runCatching { db.collection("barrio_members").document(targetUid).delete().await() }
+            runCatching { db.collection("family_locations").document(targetUid).delete().await() }
+            val cleanCode = inviteCode.trim().uppercase()
+            if (cleanCode.length >= 4) {
+                runCatching { db.collection("family_codes").document(cleanCode).delete().await() }
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(e)
+        }
+    }
+
     suspend fun saveMonetizationConfigAdmin(
         startIoAppId: String,
         mpAlias: String,
         paymentVerifyUrl: String,
         sponsorMonthlyArs: Long,
-        plusMonthlyArs: Long
+        plusMonthlyArs: Long,
+        latestVersionCode: Long = 0L,
+        latestVersionName: String = "",
+        updateUrl: String = ""
     ): Result<Unit> {
         val path = "app_config/monetization"
         return try {
@@ -1260,6 +1303,10 @@ class RedActivaRepository(
             if (cleanUrl.isNotEmpty() && !isSafePublicHttpsUrl(cleanUrl)) {
                 throw IllegalArgumentException("La URL de verificación automática debe comenzar con https:// y apuntar a un servidor público.")
             }
+            val cleanUpdateUrl = updateUrl.trim().take(240)
+            if (cleanUpdateUrl.isNotEmpty() && !isSafePublicHttpsUrl(cleanUpdateUrl)) {
+                throw IllegalArgumentException("El enlace de actualización debe comenzar con https:// y apuntar a un sitio público (ej. Uptodown).")
+            }
             db.collection("app_config").document("monetization").set(
                 mapOf(
                     "startIoAppId" to startIoAppId.trim().take(40),
@@ -1267,6 +1314,9 @@ class RedActivaRepository(
                     "paymentVerifyUrl" to cleanUrl,
                     "sponsorMonthlyArs" to sponsorMonthlyArs.coerceIn(0L, 1_000_000L),
                     "plusMonthlyArs" to plusMonthlyArs.coerceIn(0L, 1_000_000L),
+                    "latestVersionCode" to latestVersionCode.coerceIn(0L, 1_000_000L),
+                    "latestVersionName" to latestVersionName.trim().take(24),
+                    "updateUrl" to cleanUpdateUrl.ifBlank { DEFAULT_UPTODOWN_URL },
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
             ).await()
@@ -1702,7 +1752,10 @@ class RedActivaRepository(
         currentLat: Double? = null,
         currentLng: Double? = null,
         liveLocationActive: Boolean = true,
-        targetRelativeUid: String = ""
+        targetRelativeUid: String = "",
+        sessionMode: String = "REGRESO",
+        targetLat: Double? = null,
+        targetLng: Double? = null
     ): Result<String> {
         var path = "users/${auth.currentUser?.uid ?: "unauthenticated"}/walk_sessions"
         return try {
@@ -1710,6 +1763,7 @@ class RedActivaRepository(
             val cleanDest = destinationLabel.trim().take(100)
             val cleanNotify = notifyTargetName.trim().take(60).ifBlank { "Contacto de confianza" }
             val validTransport = transportType.takeIf { it in setOf("CAMINANDO", "COLECTIVO", "TREN", "OTRO") } ?: "CAMINANDO"
+            val validMode = sessionMode.takeIf { it in setOf("REGRESO", "EN_CAMINO") } ?: "REGRESO"
             require(cleanDest.length >= 2) { "Indicá el origen o destino del recorrido." }
             require(durationMinutes in 5L..120L) { "Elegí un tiempo entre 5 y 120 minutos." }
 
@@ -1726,6 +1780,7 @@ class RedActivaRepository(
                 "transportLine" to transportLine.trim().take(60),
                 "currentLocationLabel" to currentLocationLabel.trim().take(120),
                 "liveLocationActive" to liveLocationActive,
+                "sessionMode" to validMode,
                 "createdAt" to FieldValue.serverTimestamp(),
                 "updatedAt" to FieldValue.serverTimestamp()
             )
@@ -1737,6 +1792,12 @@ class RedActivaRepository(
                 payload["currentLat"] = currentLat
                 payload["currentLng"] = currentLng
                 payload["locationUpdatedAt"] = FieldValue.serverTimestamp()
+            }
+            if (targetLat != null && targetLng != null && targetLat != 0.0 && targetLng != 0.0 &&
+                targetLat in -90.0..90.0 && targetLng in -180.0..180.0
+            ) {
+                payload["targetLat"] = targetLat
+                payload["targetLng"] = targetLng
             }
             ref.set(payload.filterValues { it != null }).await()
             Result.success(sessionId)
@@ -2115,7 +2176,11 @@ class RedActivaRepository(
         zoneEventAtMs: Long,
         zoneEventId: String,
         zoneEventNotifyUid: String = "",
-        liveLocationActive: Boolean
+        liveLocationActive: Boolean,
+        meetupMode: Boolean = false,
+        meetupTargetUid: String = "",
+        meetupTargetLat: Double = 0.0,
+        meetupTargetLng: Double = 0.0
     ): Result<Unit> {
         val uid = auth.currentUser?.uid ?: return Result.success(Unit)
         val path = "family_locations/$uid"
@@ -2144,6 +2209,10 @@ class RedActivaRepository(
                 "zoneEventNotifyUid" to zoneEventNotifyUid.trim().take(128),
                 "liveLocationActive" to liveLocationActive,
                 "authorizedViewerUids" to cleanViewers,
+                "meetupMode" to meetupMode,
+                "meetupTargetUid" to meetupTargetUid.trim().take(128),
+                "meetupTargetLat" to meetupTargetLat.coerceIn(-90.0, 90.0),
+                "meetupTargetLng" to meetupTargetLng.coerceIn(-180.0, 180.0),
                 "updatedAt" to FieldValue.serverTimestamp()
             )
             db.collection("family_locations").document(uid).set(payload).await()

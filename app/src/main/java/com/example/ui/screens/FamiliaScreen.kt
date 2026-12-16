@@ -114,9 +114,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.ActiveZoneInfo
+import com.example.data.DEFAULT_UPTODOWN_URL
 import com.example.data.FamilyLink
 import com.example.data.FamilyLiveLocation
 import com.example.data.FamilyQuickMessage
+import com.example.data.GeoUtils
 import com.example.data.HabitualSafeZone
 import com.example.data.MAX_FREE_FAMILY_LINKS
 import com.example.data.TrafficLightStatus
@@ -214,7 +216,9 @@ fun FamiliaScreen(
     onOpenRelativeZones: (FamilyLink) -> Unit = {},
     relativeHabitualZonesCountByLink: Map<String, Int> = emptyMap(),
     onAcknowledgeArrivalOkAndCloseChat: (FamilyLink) -> Unit,
-    onGoToPlansTab: () -> Unit
+    onGoToPlansTab: () -> Unit,
+    updateUrl: String = DEFAULT_UPTODOWN_URL,
+    onStartMeetupEnCamino: (link: FamilyLink, durationMinutes: Long, targetLat: Double?, targetLng: Double?) -> Unit = { _, _, _, _ -> }
 ) {
     val context = LocalContext.current
     val timeFormatter = remember { SimpleDateFormat("HH:mm", Locale.getDefault()) }
@@ -238,6 +242,7 @@ fun FamiliaScreen(
     var actionSheetLinkId by remember { mutableStateOf<String?>(null) }
     var pendingDeleteLink by remember { mutableStateOf<FamilyLink?>(null) }
     var walkTargetLink by remember { mutableStateOf<FamilyLink?>(null) }
+    var meetupTargetLink by remember { mutableStateOf<FamilyLink?>(null) }
     var phonePromptState by remember { mutableStateOf<Pair<FamilyLink, Boolean>?>(null) } // Boolean = true -> WhatsApp, false -> Dial
     var localPhoneVersion by remember { mutableIntStateOf(0) }
     var avatarTargetLinkId by remember { mutableStateOf<String?>(null) }
@@ -401,7 +406,11 @@ fun FamiliaScreen(
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Text(
-                                    text = "Regreso Seguro · ${activeWalkSession.notifyTargetName}",
+                                    text = if (activeWalkSession.isEnCamino) {
+                                        "Voy en camino · ${activeWalkSession.notifyTargetName}"
+                                    } else {
+                                        "Regreso Seguro · ${activeWalkSession.notifyTargetName}"
+                                    },
                                     style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                                     color = accentColor,
                                     modifier = Modifier.weight(1f)
@@ -431,6 +440,23 @@ fun FamiliaScreen(
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurface
                             )
+                            if (activeWalkSession.isEnCamino) {
+                                val targetLive = familyLiveLocations.firstOrNull {
+                                    it.userId == activeWalkSession.targetRelativeUid && it.hasCoordinates
+                                }
+                                val tLat = targetLive?.latitude ?: activeWalkSession.targetLat.takeIf { it != 0.0 }
+                                val tLng = targetLive?.longitude ?: activeWalkSession.targetLng.takeIf { it != 0.0 }
+                                val cLat = activeWalkSession.currentLat.takeIf { it != 0.0 } ?: activeZone.centerLat
+                                val cLng = activeWalkSession.currentLng.takeIf { it != 0.0 } ?: activeZone.centerLng
+                                if (tLat != null && tLng != null) {
+                                    val remDist = GeoUtils.distanceMeters(cLat, cLng, tLat, tLng)
+                                    Text(
+                                        text = "Encuentro a ${GeoUtils.formatDistanceAndBlocks(remDist)} · Avisa automático al llegar (≤60 m)",
+                                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                        color = SafeEmerald
+                                    )
+                                }
+                            }
                             if (activeWalkSession.currentLocationLabel.isNotBlank()) {
                                 Text(
                                     text = "Ubicación actual: ${activeWalkSession.currentLocationLabel}",
@@ -449,7 +475,7 @@ fun FamiliaScreen(
                                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
                                     modifier = Modifier
                                         .weight(1f)
-                                        .defaultMinSize(minHeight = 46.dp)
+                                        .defaultMinSize(minHeight = 48.dp)
                                         .testTag("extend_walk_10m_button")
                                 ) {
                                     Icon(Icons.Filled.Schedule, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -459,7 +485,7 @@ fun FamiliaScreen(
                                 OutlinedButton(
                                     onClick = { onRefreshWalkLocation(activeWalkSession) },
                                     contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
-                                    modifier = Modifier.weight(0.85f).defaultMinSize(minHeight = 46.dp)
+                                    modifier = Modifier.weight(0.85f).defaultMinSize(minHeight = 48.dp)
                                 ) {
                                     Icon(Icons.Filled.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
                                     Spacer(modifier = Modifier.width(4.dp))
@@ -471,13 +497,31 @@ fun FamiliaScreen(
                                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
                                     modifier = Modifier
                                         .weight(1.25f)
-                                        .defaultMinSize(minHeight = 46.dp)
+                                        .defaultMinSize(minHeight = 48.dp)
                                         .testTag("family_walk_arrived_button")
                                 ) {
                                     Icon(Icons.Filled.CheckCircle, contentDescription = null, modifier = Modifier.size(16.dp))
                                     Spacer(modifier = Modifier.width(4.dp))
                                     Text("Llegué ✔", maxLines = 1, softWrap = false)
                                 }
+                            }
+                            OutlinedButton(
+                                onClick = {
+                                    EmergencyActions.shareTripInviteToUptodown(
+                                        context = context,
+                                        userName = profile.fullName,
+                                        destinationLabel = activeWalkSession.destinationLabel,
+                                        updateUrl = updateUrl
+                                    )
+                                },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .defaultMinSize(minHeight = 48.dp)
+                                    .testTag("share_trip_uptodown_button")
+                            ) {
+                                Icon(Icons.Filled.Share, contentDescription = null, tint = CivicSky, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Seguime en este viaje con RedActiva", maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
                         }
                     }
@@ -866,12 +910,73 @@ fun FamiliaScreen(
                                         contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
                                         modifier = Modifier
                                             .weight(1.1f)
-                                            .defaultMinSize(minHeight = 44.dp)
+                                            .defaultMinSize(minHeight = 48.dp)
                                     ) {
                                         Icon(Icons.Filled.MyLocation, contentDescription = null, tint = CivicSky, modifier = Modifier.size(16.dp))
                                         Spacer(modifier = Modifier.width(4.dp))
                                         Text("Pedir GPS", style = MaterialTheme.typography.labelMedium, maxLines = 1, softWrap = false)
                                     }
+                                }
+                            }
+
+                            // Segunda fila: "Voy en camino" (encuentro 2 personas) + "Seguime en este viaje"
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                val isEnCaminoWithThisRel = activeWalkSession?.isEnCamino == true &&
+                                    activeWalkSession.targetRelativeUid == relUid
+                                OutlinedButton(
+                                    onClick = {
+                                        if (isEnCaminoWithThisRel) {
+                                            onOpenLiveFamilyMap(link)
+                                        } else {
+                                            meetupTargetLink = link
+                                        }
+                                    },
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
+                                    modifier = Modifier
+                                        .weight(1.1f)
+                                        .defaultMinSize(minHeight = 48.dp)
+                                        .testTag("family_meetup_btn_$relUid")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Filled.DirectionsWalk,
+                                        contentDescription = null,
+                                        tint = if (isEnCaminoWithThisRel) SafeEmerald else CivicSky,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text(
+                                        text = if (isEnCaminoWithThisRel) "En camino..." else "Voy en camino",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                }
+                                OutlinedButton(
+                                    onClick = {
+                                        EmergencyActions.shareTripInviteToUptodown(
+                                            context = context,
+                                            userName = profile.fullName,
+                                            destinationLabel = "Encuentro con $relName",
+                                            updateUrl = updateUrl
+                                        )
+                                    },
+                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .defaultMinSize(minHeight = 48.dp)
+                                        .testTag("family_share_trip_btn_$relUid")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Share,
+                                        contentDescription = null,
+                                        tint = SafeEmerald,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text("Seguime", style = MaterialTheme.typography.labelMedium, maxLines = 1, softWrap = false)
                                 }
                             }
                         }
@@ -1202,6 +1307,10 @@ fun FamiliaScreen(
                 walkTargetLink = sheetLink
                 onOpenWalkSetup()
             },
+            onStartMeetupEnCamino = {
+                actionSheetLinkId = null
+                meetupTargetLink = sheetLink
+            },
             onOpenQuickChat = {
                 actionSheetLinkId = null
                 onOpenQuickChat(sheetLink)
@@ -1249,6 +1358,66 @@ fun FamiliaScreen(
         )
     }
 
+    if (meetupTargetLink != null) {
+        val target = meetupTargetLink!!
+        val targetRelUid = target.relativeUid(profile.userId)
+        val targetName = resolvedRelativeName(target, profile.userId, profile.fullName)
+        val targetLoc = familyLiveLocations.firstOrNull { it.userId == targetRelUid && it.hasCoordinates }
+        var selectedMins by remember(target.id) { mutableLongStateOf(20L) }
+        AlertDialog(
+            onDismissRequest = { meetupTargetLink = null },
+            title = { Text("Voy en camino hacia $targetName") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = if (targetLoc != null) {
+                            "Se trazará la ruta en vivo hasta la ubicación actual de $targetName y el recorrido finalizará solo al encontrarte (≤60 m)."
+                        } else {
+                            "Activá 'Voy en camino' para compartir tu GPS en tiempo real con $targetName mientras vas hacia el encuentro."
+                        },
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                    Text("Tiempo estimado:", style = MaterialTheme.typography.labelLarge)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf(15L, 20L, 30L).forEach { mins ->
+                            FilterChip(
+                                selected = selectedMins == mins,
+                                onClick = { selectedMins = mins },
+                                label = { Text("${mins} min") },
+                                modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        onStartMeetupEnCamino(
+                            target,
+                            selectedMins,
+                            targetLoc?.latitude,
+                            targetLoc?.longitude
+                        )
+                        meetupTargetLink = null
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = SafeEmerald, contentColor = NightCanvas),
+                    modifier = Modifier.defaultMinSize(minHeight = 48.dp).testTag("confirm_meetup_en_camino_btn")
+                ) {
+                    Text("Iniciar camino", fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { meetupTargetLink = null },
+                    modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+                ) {
+                    Text("Cancelar")
+                }
+            }
+        )
+    }
+
     if (showFamilyGuideSheet) {
         FeatureGuideBottomSheet(
             title = "¿Cómo funciona cada función de Familia?",
@@ -1276,6 +1445,7 @@ private fun FamilyActionsBottomSheet(
     onOpenLiveMap: () -> Unit,
     onSendSafeCheckIn: () -> Unit,
     onStartWalkSafe: () -> Unit,
+    onStartMeetupEnCamino: () -> Unit = {},
     onOpenQuickChat: () -> Unit,
     onOpenRelativeZones: () -> Unit,
     onCallPhone: () -> Unit,
@@ -1377,6 +1547,15 @@ private fun FamilyActionsBottomSheet(
                         FamilySheetActionRow(
                             icon = Icons.AutoMirrored.Filled.DirectionsWalk,
                             tint = SafeEmerald,
+                            label = "Voy en camino hacia $relName",
+                            subtitle = "Comparte tu GPS en ruta y avisa al llegar al encuentro",
+                            onClick = onStartMeetupEnCamino,
+                            testTag = "menu_meetup_en_camino_$relUid"
+                        )
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f))
+                        FamilySheetActionRow(
+                            icon = Icons.AutoMirrored.Filled.DirectionsWalk,
+                            tint = CivicSky,
                             label = "Regreso Seguro (avisar a $relName)",
                             onClick = onStartWalkSafe,
                             testTag = "menu_walk_safe_$relUid"
@@ -1766,11 +1945,40 @@ private fun AddFamilyDialog(
 fun LiveFamilyMapScreen(
     relativeName: String,
     location: FamilyLiveLocation?,
+    ownLat: Double? = null,
+    ownLng: Double? = null,
+    ownName: String = "Vos",
+    activeWalkSession: WalkSession? = null,
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
     val timeFormatter = remember { SimpleDateFormat("dd/MM HH:mm", Locale.getDefault()) }
     var selectedPin by remember { mutableStateOf<MapPinItem?>(null) }
+
+    val hasOwnCoords = ownLat != null && ownLng != null && ownLat != 0.0 && ownLng != 0.0
+    val isMyMeetupWithRel = activeWalkSession?.isEnCamino == true &&
+        location != null &&
+        activeWalkSession.targetRelativeUid == location.userId
+    val isRelMeetupWithMe = location?.meetupMode == true
+    val isMeetupOverlay = location != null && location.hasCoordinates && hasOwnCoords &&
+        (isMyMeetupWithRel || isRelMeetupWithMe)
+    val routePathPoints = remember(isMeetupOverlay, ownLat, ownLng, location?.latitude, location?.longitude) {
+        if (isMeetupOverlay && ownLat != null && ownLng != null && location != null) {
+            listOf(ownLat to ownLng, location.latitude to location.longitude)
+        } else {
+            emptyList()
+        }
+    }
+    val meetupDistanceMeters = remember(routePathPoints) {
+        if (routePathPoints.size == 2) {
+            GeoUtils.distanceMeters(
+                routePathPoints[0].first,
+                routePathPoints[0].second,
+                routePathPoints[1].first,
+                routePathPoints[1].second
+            )
+        } else null
+    }
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
@@ -1786,7 +1994,7 @@ fun LiveFamilyMapScreen(
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "Ubicación en tiempo real",
+                        text = if (isMeetupOverlay) "Encuentro en camino en vivo" else "Ubicación en tiempo real",
                         style = MaterialTheme.typography.labelMedium,
                         color = SafeEmerald
                     )
@@ -1844,7 +2052,7 @@ fun LiveFamilyMapScreen(
         ) {
             if (location != null && location.hasCoordinates) {
                 key(location.userId) {
-                    val pin = MapPinItem(
+                    val relPin = MapPinItem(
                         id = "live_${location.userId}",
                         title = relativeName,
                         subtitle = location.locationLabel.ifBlank { "Ubicación en tiempo real" },
@@ -1854,6 +2062,23 @@ fun LiveFamilyMapScreen(
                         isOpen = true,
                         isWalkLive = true
                     )
+                    val pins = if (isMeetupOverlay && ownLat != null && ownLng != null) {
+                        listOf(
+                            relPin,
+                            MapPinItem(
+                                id = "live_self",
+                                title = ownName,
+                                subtitle = "Tu posición actual",
+                                lat = ownLat,
+                                lng = ownLng,
+                                isAlert = false,
+                                isOpen = true,
+                                isWalkLive = true
+                            )
+                        )
+                    } else {
+                        listOf(relPin)
+                    }
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
@@ -1865,7 +2090,7 @@ fun LiveFamilyMapScreen(
                             homeLng = location.longitude,
                             barrioName = relativeName,
                             trafficLightStatus = TrafficLightStatus.GREEN,
-                            mapPins = listOf(pin),
+                            mapPins = pins,
                             selectedPin = selectedPin,
                             onSelectPin = { selectedPin = it },
                             onOpenAlert = {},
@@ -1873,11 +2098,29 @@ fun LiveFamilyMapScreen(
                                 EmergencyActions.openExternalMap(context, p.lat, p.lng, p.title)
                             },
                             onSaveHomeLocation = { _, _ -> },
-                            liveGpsLat = location.latitude,
-                            liveGpsLng = location.longitude,
+                            liveGpsLat = ownLat ?: location.latitude,
+                            liveGpsLng = ownLng ?: location.longitude,
                             showHomePickerButton = false,
+                            routePathPoints = routePathPoints,
                             modifier = Modifier.fillMaxSize()
                         )
+                        if (meetupDistanceMeters != null) {
+                            Surface(
+                                color = NightCanvas.copy(alpha = 0.88f),
+                                shape = RoundedCornerShape(999.dp),
+                                modifier = Modifier
+                                    .align(Alignment.TopCenter)
+                                    .padding(top = 12.dp)
+                                    .border(1.dp, SafeEmerald, RoundedCornerShape(999.dp))
+                            ) {
+                                Text(
+                                    text = "Distancia entre ambos: ${GeoUtils.formatDistanceAndBlocks(meetupDistanceMeters)}",
+                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                    color = SafeEmerald,
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp)
+                                )
+                            }
+                        }
                     }
                 }
             } else {
