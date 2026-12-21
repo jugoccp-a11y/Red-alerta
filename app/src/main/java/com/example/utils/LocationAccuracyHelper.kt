@@ -97,16 +97,23 @@ object LocationAccuracyHelper {
                     }
                 }
 
-                client.requestLocationUpdates(request, callback, Looper.getMainLooper())
-                    .addOnFailureListener {
-                        if (!resumed) {
-                            resumed = true
-                            continuation.resume(localBest)
+                runCatching {
+                    client.requestLocationUpdates(request, callback, Looper.getMainLooper())
+                        .addOnFailureListener {
+                            if (!resumed) {
+                                resumed = true
+                                continuation.resume(localBest)
+                            }
                         }
+                }.onFailure {
+                    if (!resumed) {
+                        resumed = true
+                        continuation.resume(localBest)
                     }
+                }
 
                 continuation.invokeOnCancellation {
-                    client.removeLocationUpdates(callback)
+                    runCatching { client.removeLocationUpdates(callback) }
                 }
             }
         }
@@ -208,11 +215,15 @@ object LocationAccuracyHelper {
             }
         }
 
-        client.requestLocationUpdates(request, callback, Looper.getMainLooper())
-            .addOnFailureListener { close(it) }
+        runCatching {
+            client.requestLocationUpdates(request, callback, Looper.getMainLooper())
+                .addOnFailureListener { close() }
+        }.onFailure {
+            close()
+        }
 
         awaitClose {
-            client.removeLocationUpdates(callback)
+            runCatching { client.removeLocationUpdates(callback) }
         }
     }
 

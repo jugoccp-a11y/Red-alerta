@@ -35,6 +35,8 @@ import androidx.compose.material.icons.filled.Policy
 import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Visibility
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
@@ -43,6 +45,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -54,6 +57,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -62,6 +66,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.auth.GoogleSignInButton
+import com.example.auth.consumePendingGoogleWebSignIn
+import com.example.auth.isGooglePlayServicesAvailable
 import com.example.ui.components.RedActivaAtmosphericBackground
 import com.example.ui.theme.CautionAmber
 import com.example.ui.theme.CivicSky
@@ -77,7 +83,21 @@ fun AuthScreen(
     onEnterPreviewMode: () -> Unit = {},
     onAuthSuccess: () -> Unit
 ) {
+    val context = LocalContext.current
+    val hasGooglePlayServices = remember(context) { isGooglePlayServicesAvailable(context) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(Unit) {
+        consumePendingGoogleWebSignIn(
+            onAuthSuccess = {
+                errorMessage = null
+                onAuthSuccess()
+            },
+            onAuthError = { msg ->
+                errorMessage = msg
+            }
+        )
+    }
 
     RedActivaAtmosphericBackground(
         modifier = Modifier
@@ -237,18 +257,54 @@ fun AuthScreen(
                 TrustChipPill(icon = Icons.Filled.Lock, accent = SafeEmerald, text = "Domicilio resguardado")
             }
 
-            if (errorMessage != null) {
+            if (!hasGooglePlayServices) {
                 Surface(
-                    color = MaterialTheme.colorScheme.errorContainer,
+                    color = CivicSky.copy(alpha = 0.14f),
                     shape = RoundedCornerShape(14.dp),
+                    border = BorderStroke(1.dp, CivicSky.copy(alpha = 0.4f)),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Text(
-                        text = errorMessage!!,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onErrorContainer,
-                        modifier = Modifier.padding(14.dp)
+                        text = "Este dispositivo no incluye Servicios de Google Play. Podés iniciar sesión con Google desde el navegador o explorar la app directamente en Vista Previa.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.padding(12.dp)
                     )
+                }
+            }
+
+            if (errorMessage != null) {
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceVariant,
+                    shape = RoundedCornerShape(14.dp),
+                    border = BorderStroke(1.dp, CautionAmber.copy(alpha = 0.5f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Text(
+                            text = errorMessage!!,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Button(
+                            onClick = onEnterPreviewMode,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = CivicSky,
+                                contentColor = EmblemNavy
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .testTag("auth_error_preview_button")
+                        ) {
+                            Icon(Icons.Filled.Visibility, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text("Abrir Vista Previa ahora")
+                        }
+                    }
                 }
             }
 
@@ -285,7 +341,11 @@ fun AuthScreen(
                             modifier = Modifier.size(16.dp)
                         )
                         Text(
-                            text = "Detecta tu barrio automáticamente al ingresar",
+                            text = if (hasGooglePlayServices) {
+                                "Detecta tu barrio automáticamente al ingresar"
+                            } else {
+                                "Inicio de sesión web compatible con Fire OS"
+                            },
                             style = MaterialTheme.typography.labelMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -300,16 +360,34 @@ fun AuthScreen(
                 textAlign = TextAlign.Center
             )
 
-            OutlinedButton(
-                onClick = onEnterPreviewMode,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(48.dp)
-                    .testTag("auth_preview_mode_button")
-            ) {
-                Icon(Icons.Filled.Visibility, contentDescription = null, tint = CivicSky, modifier = Modifier.size(18.dp))
-                Spacer(modifier = Modifier.width(8.dp))
-                Text("Explorar vista previa (sin cuenta)")
+            if (!hasGooglePlayServices) {
+                Button(
+                    onClick = onEnterPreviewMode,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.secondaryContainer,
+                        contentColor = MaterialTheme.colorScheme.onSecondaryContainer
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(50.dp)
+                        .testTag("auth_preview_mode_button")
+                ) {
+                    Icon(Icons.Filled.Visibility, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Explorar vista previa (sin cuenta)")
+                }
+            } else {
+                OutlinedButton(
+                    onClick = onEnterPreviewMode,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .testTag("auth_preview_mode_button")
+                ) {
+                    Icon(Icons.Filled.Visibility, contentDescription = null, tint = CivicSky, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Explorar vista previa (sin cuenta)")
+                }
             }
 
             OutlinedButton(
