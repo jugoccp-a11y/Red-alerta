@@ -1,0 +1,1445 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>RedActiva — Tu cuadra protegida en segundos. Tu familia siempre acompañada.</title>
+  <meta name="description" content="RedActiva es la app argentina de alerta vecinal en tiempo real (radio 550 m) y cuidado familiar continuo con GPS en vivo, alarma con pantalla bloqueada y zonas seguras." />
+  <link rel="icon" type="image/jpeg" href="emblem.jpg" />
+  <style>
+    :root {
+      --canvas: #070d19;
+      --canvas-deep: #0b1426;
+      --surface: #111c31;
+      --surface-elevated: #192844;
+      --outline: #2b3f66;
+
+      --crimson: #f43f5e;
+      --crimson-deep: #e11d48;
+      --crimson-dark: #9f1239;
+      --crimson-glow: #fb7185;
+
+      --emerald: #10b981;
+      --emerald-deep: #059669;
+      --emerald-bg: #064e3b;
+
+      --amber: #f59e0b;
+      --amber-deep: #d97706;
+      --amber-bg: #78350f;
+
+      --sky: #38bdf8;
+      --sky-deep: #0284c7;
+      --indigo-glow: #6366f1;
+
+      --text: #f8fafc;
+      --muted: #a5b4ce;
+      --radius: 20px;
+      --radius-lg: 28px;
+      --maxw: 1140px;
+    }
+
+    * { box-sizing: border-box; }
+    html { scroll-behavior: smooth; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, Helvetica, Arial, sans-serif;
+      background-color: var(--canvas);
+      background-image:
+        radial-gradient(circle at 18% 8%, rgba(56, 189, 248, 0.14), transparent 36%),
+        radial-gradient(circle at 86% 12%, rgba(244, 63, 94, 0.12), transparent 34%),
+        radial-gradient(circle at 50% 62%, rgba(16, 185, 129, 0.08), transparent 45%);
+      color: var(--text);
+      line-height: 1.55;
+      overflow-x: hidden;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    img { max-width: 100%; display: block; }
+    a { color: inherit; }
+
+    .container {
+      width: 100%;
+      max-width: var(--maxw);
+      margin: 0 auto;
+      padding: 0 20px;
+    }
+
+    /* ---------- HEADER ---------- */
+    .topbar {
+      position: sticky;
+      top: 0;
+      z-index: 60;
+      backdrop-filter: blur(14px);
+      -webkit-backdrop-filter: blur(14px);
+      background: rgba(7, 13, 25, 0.82);
+      border-bottom: 1px solid rgba(43, 63, 102, 0.65);
+    }
+    .topbar-inner {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      min-height: 70px;
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      text-decoration: none;
+    }
+    .brand-emblem {
+      width: 42px;
+      height: 42px;
+      border-radius: 50%;
+      object-fit: cover;
+      border: 1.5px solid rgba(56, 189, 248, 0.65);
+      box-shadow: 0 0 18px rgba(56, 189, 248, 0.25);
+    }
+    .brand-text strong {
+      display: block;
+      font-size: 1.12rem;
+      letter-spacing: -0.02em;
+      line-height: 1.1;
+    }
+    .brand-status {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 0.72rem;
+      font-weight: 700;
+      color: var(--sky);
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+    }
+    .pulse-dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: var(--emerald);
+      box-shadow: 0 0 0 0 rgba(16, 185, 129, 0.7);
+      animation: pulse 2s infinite;
+    }
+    @keyframes pulse {
+      0% { box-shadow: 0 0 0 0 rgba(16, 185, 129, 0.75); }
+      70% { box-shadow: 0 0 0 8px rgba(16, 185, 129, 0); }
+      100% { box-shadow: 0 0 0 0 rgba(16, 185, 129, 0); }
+    }
+    .nav {
+      display: flex;
+      align-items: center;
+      gap: 20px;
+    }
+    .nav a {
+      text-decoration: none;
+      color: var(--muted);
+      font-size: 0.92rem;
+      font-weight: 600;
+      transition: color 0.18s ease;
+    }
+    .nav a:hover { color: var(--text); }
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      min-height: 48px;
+      padding: 0 22px;
+      border-radius: 999px;
+      font-weight: 700;
+      font-size: 0.95rem;
+      text-decoration: none;
+      border: none;
+      cursor: pointer;
+      transition: transform 0.15s ease, box-shadow 0.2s ease, background 0.2s ease;
+    }
+    .btn:active { transform: scale(0.98); }
+    .btn-primary {
+      background: linear-gradient(135deg, var(--sky), var(--sky-deep));
+      color: #061120;
+      box-shadow: 0 10px 28px rgba(2, 132, 199, 0.35);
+    }
+    .btn-primary:hover { box-shadow: 0 14px 32px rgba(56, 189, 248, 0.45); }
+    .btn-crimson {
+      background: linear-gradient(135deg, var(--crimson), var(--crimson-deep));
+      color: #fff;
+      box-shadow: 0 10px 28px rgba(225, 29, 72, 0.38);
+    }
+    .btn-outline {
+      background: rgba(17, 28, 49, 0.72);
+      color: var(--text);
+      border: 1px solid var(--outline);
+    }
+    .btn-outline:hover { border-color: var(--sky); }
+    .btn-sm { min-height: 40px; padding: 0 16px; font-size: 0.85rem; }
+
+    /* ---------- HERO ---------- */
+    .hero {
+      position: relative;
+      padding: 56px 0 68px;
+      overflow: hidden;
+    }
+    .hero::before {
+      content: "";
+      position: absolute;
+      inset: 0;
+      background: linear-gradient(180deg, rgba(7, 13, 25, 0.78), rgba(7, 13, 25, 0.96)), url("hero-bg.jpg") center/cover no-repeat;
+      opacity: 0.35;
+      pointer-events: none;
+    }
+    .hero-grid {
+      position: relative;
+      z-index: 1;
+      display: grid;
+      grid-template-columns: 1.15fr 0.85fr;
+      gap: 44px;
+      align-items: center;
+    }
+    .eyebrow {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 7px 14px;
+      border-radius: 999px;
+      background: rgba(25, 40, 68, 0.88);
+      border: 1px solid rgba(56, 189, 248, 0.45);
+      font-size: 0.78rem;
+      font-weight: 800;
+      letter-spacing: 0.05em;
+      text-transform: uppercase;
+      color: var(--text);
+      margin-bottom: 18px;
+    }
+    .hero h1 {
+      margin: 0 0 18px;
+      font-size: clamp(2.1rem, 4.4vw, 3.45rem);
+      line-height: 1.07;
+      letter-spacing: -0.03em;
+      font-weight: 900;
+    }
+    .hero h1 .accent-red { color: var(--crimson-glow); }
+    .hero h1 .accent-sky { color: var(--sky); }
+    .hero-lead {
+      font-size: 1.12rem;
+      color: #cbd5e1;
+      max-width: 580px;
+      margin: 0 0 26px;
+    }
+    .hero-actions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 12px;
+      margin-bottom: 24px;
+    }
+    .trust-pills {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+    }
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      padding: 7px 13px;
+      border-radius: 999px;
+      background: rgba(17, 28, 49, 0.86);
+      border: 1px solid var(--outline);
+      font-size: 0.82rem;
+      font-weight: 600;
+      color: #e2e8f0;
+    }
+    .pill .dot-sky { width: 8px; height: 8px; border-radius: 50%; background: var(--sky); }
+    .pill .dot-amber { width: 8px; height: 8px; border-radius: 50%; background: var(--amber); }
+    .pill .dot-emerald { width: 8px; height: 8px; border-radius: 50%; background: var(--emerald); }
+
+    /* ---------- INTERACTIVE PHONE MOCKUP ---------- */
+    .phone-wrap {
+      display: flex;
+      justify-content: center;
+    }
+    .phone {
+      width: 100%;
+      max-width: 356px;
+      background: linear-gradient(180deg, #0b1426, #070d19);
+      border: 2px solid #2b3f66;
+      border-radius: 36px;
+      padding: 16px 14px 18px;
+      box-shadow:
+        0 28px 70px rgba(0, 0, 0, 0.62),
+        0 0 60px rgba(56, 189, 248, 0.14);
+      position: relative;
+    }
+    .phone-notch {
+      width: 96px;
+      height: 6px;
+      border-radius: 999px;
+      background: #1e293b;
+      margin: 0 auto 12px;
+    }
+    .sim-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 10px;
+      font-size: 0.78rem;
+    }
+    .sim-live {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      background: rgba(16, 185, 129, 0.14);
+      border: 1px solid rgba(16, 185, 129, 0.4);
+      color: #a7f3d0;
+      padding: 4px 10px;
+      border-radius: 999px;
+      font-weight: 700;
+    }
+    .sim-traffic {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      background: var(--surface);
+      border: 1px solid var(--outline);
+      border-radius: 14px;
+      padding: 8px 10px;
+      margin-bottom: 10px;
+    }
+    .traffic-dots { display: flex; gap: 6px; }
+    .tdot {
+      width: 24px;
+      height: 24px;
+      border-radius: 50%;
+      border: 2px solid transparent;
+      cursor: pointer;
+      opacity: 0.4;
+      transition: transform 0.15s ease, opacity 0.15s ease, box-shadow 0.15s ease;
+    }
+    .tdot.active { opacity: 1; transform: scale(1.1); border-color: #fff; }
+    .tdot-green { background: var(--emerald); }
+    .tdot-amber { background: var(--amber); }
+    .tdot-red { background: var(--crimson); }
+    .sim-traffic-text { text-align: right; }
+    .sim-traffic-text strong { display: block; font-size: 0.8rem; }
+    .sim-traffic-text span { font-size: 0.7rem; color: var(--muted); }
+
+    .sim-panic-card {
+      background: linear-gradient(155deg, #4c0b22, #290714 70%);
+      border: 1px solid rgba(244, 63, 94, 0.55);
+      border-radius: 20px;
+      padding: 12px;
+      margin-bottom: 10px;
+    }
+    .sim-types {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 6px;
+      margin-bottom: 10px;
+    }
+    .sim-type-btn {
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      background: rgba(15, 23, 42, 0.45);
+      color: #e2e8f0;
+      border-radius: 10px;
+      padding: 7px 4px;
+      font-size: 0.73rem;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .sim-type-btn.active {
+      background: rgba(244, 63, 94, 0.34);
+      border-color: var(--crimson-glow);
+      color: #fff;
+    }
+    .panic-hold-btn {
+      position: relative;
+      overflow: hidden;
+      width: 100%;
+      min-height: 56px;
+      border: none;
+      border-radius: 14px;
+      background: linear-gradient(135deg, var(--crimson), var(--crimson-deep));
+      color: #fff;
+      font-weight: 900;
+      font-size: 0.86rem;
+      letter-spacing: 0.03em;
+      cursor: pointer;
+      user-select: none;
+      -webkit-user-select: none;
+      touch-action: none;
+      box-shadow: 0 8px 24px rgba(225, 29, 72, 0.45);
+    }
+    .panic-progress {
+      position: absolute;
+      left: 0;
+      top: 0;
+      bottom: 0;
+      width: 0%;
+      background: rgba(255, 255, 255, 0.32);
+      transition: width 0.05s linear;
+    }
+    .panic-hold-btn span { position: relative; z-index: 1; }
+    .sim-alert-toast {
+      display: none;
+      margin-top: 8px;
+      padding: 8px 10px;
+      border-radius: 10px;
+      background: rgba(16, 185, 129, 0.16);
+      border: 1px solid rgba(16, 185, 129, 0.5);
+      color: #d1fae5;
+      font-size: 0.74rem;
+      font-weight: 600;
+      line-height: 1.35;
+    }
+    .sim-alert-toast.show { display: block; }
+
+    .sim-map {
+      position: relative;
+      height: 148px;
+      border-radius: 18px;
+      border: 1px solid var(--outline);
+      background:
+        linear-gradient(rgba(56, 189, 248, 0.09) 1px, transparent 1px),
+        linear-gradient(90deg, rgba(56, 189, 248, 0.09) 1px, transparent 1px),
+        #0d182d;
+      background-size: 24px 24px;
+      overflow: hidden;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .radar-ring {
+      width: 112px;
+      height: 112px;
+      border-radius: 50%;
+      border: 1.5px dashed rgba(56, 189, 248, 0.65);
+      background: radial-gradient(circle, rgba(56, 189, 248, 0.2), rgba(56, 189, 248, 0.04));
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      position: relative;
+    }
+    .radar-center {
+      width: 14px;
+      height: 14px;
+      border-radius: 50%;
+      background: var(--sky);
+      border: 3px solid #fff;
+      box-shadow: 0 0 14px var(--sky);
+    }
+    .radar-pin {
+      position: absolute;
+      width: 12px;
+      height: 12px;
+      border-radius: 50%;
+      border: 2px solid #070d19;
+    }
+    .radar-pin.p1 { top: 18px; right: 20px; background: var(--emerald); }
+    .radar-pin.p2 { bottom: 22px; left: 16px; background: var(--amber); }
+    .radar-pin.p3 { top: 26px; left: 26px; background: var(--crimson); }
+    .map-caption {
+      position: absolute;
+      bottom: 8px;
+      left: 10px;
+      right: 10px;
+      display: flex;
+      justify-content: space-between;
+      font-size: 0.68rem;
+      color: #cbd5e1;
+      font-weight: 700;
+    }
+    .sim-hint {
+      text-align: center;
+      font-size: 0.72rem;
+      color: var(--muted);
+      margin-top: 8px;
+    }
+
+    /* ---------- SECTIONS GENERAL ---------- */
+    section.block { padding: 72px 0; }
+    .section-alt {
+      background: rgba(11, 20, 38, 0.58);
+      border-top: 1px solid rgba(43, 63, 102, 0.45);
+      border-bottom: 1px solid rgba(43, 63, 102, 0.45);
+    }
+    .section-head {
+      text-align: center;
+      max-width: 720px;
+      margin: 0 auto 44px;
+    }
+    .kicker {
+      display: inline-block;
+      color: var(--sky);
+      font-size: 0.78rem;
+      font-weight: 800;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      margin-bottom: 10px;
+    }
+    .section-head h2 {
+      margin: 0 0 12px;
+      font-size: clamp(1.75rem, 3.2vw, 2.55rem);
+      letter-spacing: -0.025em;
+      line-height: 1.12;
+      font-weight: 900;
+    }
+    .section-head p {
+      margin: 0;
+      color: var(--muted);
+      font-size: 1.04rem;
+    }
+
+    /* ---------- PROBLEM VS SOLUTION ---------- */
+    .compare-grid {
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 20px;
+    }
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--outline);
+      border-radius: var(--radius);
+      padding: 26px;
+    }
+    .card-bad { border-color: rgba(244, 63, 94, 0.42); }
+    .card-good {
+      border-color: rgba(16, 185, 129, 0.5);
+      background: linear-gradient(160deg, rgba(16, 185, 129, 0.08), var(--surface) 45%);
+    }
+    .card h3 { margin: 0 0 14px; font-size: 1.25rem; }
+    .check-list {
+      list-style: none;
+      padding: 0;
+      margin: 0;
+      display: grid;
+      gap: 12px;
+    }
+    .check-list li {
+      display: flex;
+      gap: 10px;
+      align-items: flex-start;
+      color: #dbe4f2;
+      font-size: 0.96rem;
+    }
+    .badge-ico {
+      flex: 0 0 24px;
+      height: 24px;
+      border-radius: 50%;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 0.78rem;
+      font-weight: 900;
+      margin-top: 1px;
+    }
+    .ico-bad { background: rgba(244, 63, 94, 0.18); color: var(--crimson-glow); }
+    .ico-good { background: rgba(16, 185, 129, 0.18); color: var(--emerald); }
+
+    /* ---------- PILLARS ---------- */
+    .pillars-grid {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 20px;
+    }
+    .pillar-icon {
+      width: 48px;
+      height: 48px;
+      border-radius: 14px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 1.35rem;
+      margin-bottom: 14px;
+    }
+    .pi-red { background: rgba(244, 63, 94, 0.16); border: 1px solid rgba(244, 63, 94, 0.4); }
+    .pi-emerald { background: rgba(16, 185, 129, 0.16); border: 1px solid rgba(16, 185, 129, 0.4); }
+    .pi-sky { background: rgba(56, 189, 248, 0.16); border: 1px solid rgba(56, 189, 248, 0.4); }
+    .card p { margin: 0; color: var(--muted); font-size: 0.95rem; }
+
+    /* ---------- STATS BAR ---------- */
+    .stats-strip {
+      margin-top: 26px;
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 14px;
+    }
+    .stat-box {
+      background: var(--surface-elevated);
+      border: 1px solid var(--outline);
+      border-radius: 16px;
+      padding: 18px 16px;
+      text-align: center;
+    }
+    .stat-box strong {
+      display: block;
+      font-size: 1.6rem;
+      font-weight: 900;
+      color: var(--sky);
+      letter-spacing: -0.02em;
+    }
+    .stat-box span { font-size: 0.84rem; color: var(--muted); }
+
+    /* ---------- INTERACTIVE SECTIONS EXPLORER ---------- */
+    .tabs-bar {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: center;
+      gap: 8px;
+      margin-bottom: 24px;
+    }
+    .tab-btn {
+      min-height: 44px;
+      padding: 0 16px;
+      border-radius: 999px;
+      border: 1px solid var(--outline);
+      background: var(--surface);
+      color: var(--muted);
+      font-weight: 700;
+      font-size: 0.88rem;
+      cursor: pointer;
+      transition: all 0.18s ease;
+    }
+    .tab-btn:hover { color: var(--text); border-color: var(--sky); }
+    .tab-btn.active {
+      background: linear-gradient(135deg, rgba(56, 189, 248, 0.22), rgba(2, 132, 199, 0.28));
+      border-color: var(--sky);
+      color: #fff;
+    }
+    .tab-panel {
+      display: none;
+      background: var(--surface);
+      border: 1px solid var(--outline);
+      border-radius: var(--radius-lg);
+      padding: 32px;
+      grid-template-columns: 1.15fr 0.85fr;
+      gap: 28px;
+      align-items: center;
+    }
+    .tab-panel.active { display: grid; }
+    .tab-tag {
+      display: inline-block;
+      padding: 4px 11px;
+      border-radius: 999px;
+      font-size: 0.74rem;
+      font-weight: 800;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      margin-bottom: 12px;
+    }
+    .tag-sky { background: rgba(56, 189, 248, 0.16); color: var(--sky); }
+    .tag-red { background: rgba(244, 63, 94, 0.18); color: var(--crimson-glow); }
+    .tag-emerald { background: rgba(16, 185, 129, 0.18); color: var(--emerald); }
+    .tag-amber { background: rgba(245, 158, 11, 0.18); color: var(--amber); }
+    .tab-panel h3 { margin: 0 0 10px; font-size: 1.55rem; line-height: 1.18; }
+    .tab-panel .tab-desc { color: #cbd5e1; margin: 0 0 18px; }
+    .tab-visual {
+      background: var(--canvas-deep);
+      border: 1px solid var(--outline);
+      border-radius: 20px;
+      padding: 20px;
+      display: grid;
+      gap: 10px;
+    }
+    .mini-row {
+      background: var(--surface-elevated);
+      border: 1px solid rgba(43, 63, 102, 0.75);
+      border-radius: 14px;
+      padding: 12px 14px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+      font-size: 0.88rem;
+    }
+    .mini-row strong { color: #fff; }
+    .mini-row span { color: var(--muted); font-size: 0.8rem; }
+    .mini-chip {
+      padding: 4px 10px;
+      border-radius: 999px;
+      font-size: 0.72rem;
+      font-weight: 800;
+      white-space: nowrap;
+    }
+
+    /* ---------- STEPS ---------- */
+    .steps-grid {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 16px;
+    }
+    .step-card {
+      background: var(--surface);
+      border: 1px solid var(--outline);
+      border-radius: var(--radius);
+      padding: 22px;
+      position: relative;
+    }
+    .step-num {
+      width: 36px;
+      height: 36px;
+      border-radius: 12px;
+      background: linear-gradient(135deg, var(--sky), var(--sky-deep));
+      color: #061120;
+      font-weight: 900;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      margin-bottom: 14px;
+    }
+    .step-card h3 { margin: 0 0 8px; font-size: 1.06rem; }
+
+    /* ---------- PLANS ---------- */
+    .plans-grid {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 20px;
+    }
+    .plan-card {
+      background: var(--surface);
+      border: 1px solid var(--outline);
+      border-radius: var(--radius-lg);
+      padding: 28px 24px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 20px;
+    }
+    .plan-featured {
+      border-color: var(--sky);
+      background: linear-gradient(165deg, rgba(56, 189, 248, 0.12), var(--surface) 52%);
+      box-shadow: 0 20px 50px rgba(2, 132, 199, 0.18);
+    }
+    .plan-price {
+      font-size: 2rem;
+      font-weight: 900;
+      margin: 8px 0 6px;
+    }
+    .plan-price small { font-size: 0.9rem; color: var(--muted); font-weight: 600; }
+
+    /* ---------- FAQ ---------- */
+    .faq-list {
+      max-width: 820px;
+      margin: 0 auto;
+      display: grid;
+      gap: 12px;
+    }
+    details.faq-item {
+      background: var(--surface);
+      border: 1px solid var(--outline);
+      border-radius: 16px;
+      padding: 16px 20px;
+    }
+    details.faq-item summary {
+      cursor: pointer;
+      font-weight: 700;
+      font-size: 1rem;
+      list-style: none;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+    }
+    details.faq-item summary::-webkit-details-marker { display: none; }
+    details.faq-item summary::after {
+      content: "+";
+      font-size: 1.35rem;
+      color: var(--sky);
+      line-height: 1;
+    }
+    details.faq-item[open] summary::after { content: "−"; }
+    details.faq-item p {
+      margin: 12px 0 0;
+      color: var(--muted);
+      font-size: 0.95rem;
+    }
+
+    /* ---------- FINAL CTA ---------- */
+    .cta-box {
+      background: linear-gradient(135deg, rgba(15, 29, 54, 0.96), rgba(59, 10, 29, 0.92));
+      border: 1px solid rgba(56, 189, 248, 0.45);
+      border-radius: var(--radius-lg);
+      padding: 48px 28px;
+      text-align: center;
+      box-shadow: 0 24px 60px rgba(0, 0, 0, 0.45);
+    }
+    .cta-emblem {
+      width: 82px;
+      height: 82px;
+      border-radius: 50%;
+      margin: 0 auto 16px;
+      border: 2px solid rgba(56, 189, 248, 0.65);
+      object-fit: cover;
+    }
+    .cta-box h2 {
+      margin: 0 0 12px;
+      font-size: clamp(1.7rem, 3.2vw, 2.45rem);
+      font-weight: 900;
+    }
+    .cta-box p {
+      max-width: 600px;
+      margin: 0 auto 24px;
+      color: #dbe4f2;
+      font-size: 1.04rem;
+    }
+
+    /* ---------- FOOTER ---------- */
+    footer {
+      border-top: 1px solid rgba(43, 63, 102, 0.6);
+      padding: 34px 0 42px;
+      color: var(--muted);
+      font-size: 0.88rem;
+    }
+    .footer-inner {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 16px;
+    }
+    .footer-links {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 18px;
+    }
+    .footer-links a {
+      text-decoration: none;
+      color: var(--sky);
+      font-weight: 600;
+    }
+
+    /* ---------- MODAL ---------- */
+    .modal-backdrop {
+      position: fixed;
+      inset: 0;
+      z-index: 90;
+      background: rgba(3, 8, 18, 0.78);
+      backdrop-filter: blur(6px);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: 20px;
+    }
+    .modal-backdrop.open { display: flex; }
+    .modal-card {
+      width: 100%;
+      max-width: 460px;
+      background: var(--surface);
+      border: 1px solid var(--sky);
+      border-radius: 24px;
+      padding: 26px;
+      text-align: center;
+    }
+    .modal-card h3 { margin: 0 0 10px; font-size: 1.35rem; }
+    .modal-card p { color: #cbd5e1; margin: 0 0 18px; font-size: 0.95rem; }
+
+    /* ---------- RESPONSIVE ---------- */
+    @media (max-width: 960px) {
+      .hero-grid, .tab-panel.active { grid-template-columns: 1fr; }
+      .pillars-grid, .plans-grid { grid-template-columns: 1fr; }
+      .steps-grid, .stats-strip { grid-template-columns: repeat(2, 1fr); }
+      .compare-grid { grid-template-columns: 1fr; }
+      .nav a.hide-mobile { display: none; }
+    }
+    @media (max-width: 540px) {
+      .hero { padding: 36px 0 52px; }
+      .steps-grid, .stats-strip { grid-template-columns: 1fr; }
+      .tab-panel { padding: 22px 18px; }
+      .topbar-inner { gap: 10px; }
+      .btn-header { padding: 0 14px; font-size: 0.82rem; min-height: 40px; }
+    }
+  </style>
+</head>
+<body>
+
+  <!-- BARRA SUPERIOR -->
+  <header class="topbar">
+    <div class="container topbar-inner">
+      <a href="#inicio" class="brand">
+        <img src="emblem.jpg" alt="Emblema oficial de RedActiva" class="brand-emblem" />
+        <div class="brand-text">
+          <strong>RedActiva</strong>
+          <span class="brand-status"><span class="pulse-dot"></span> Argentina · Guardia 24/7</span>
+        </div>
+      </a>
+      <nav class="nav">
+        <a href="#objetivo" class="hide-mobile">¿Qué es?</a>
+        <a href="#secciones" class="hide-mobile">Secciones</a>
+        <a href="#como-se-usa" class="hide-mobile">Cómo se usa</a>
+        <a href="#planes" class="hide-mobile">Planes</a>
+        <a href="index.html" class="hide-mobile">Privacidad</a>
+        <button class="btn btn-primary btn-sm btn-header" type="button" onclick="openDownloadModal()">Descargar gratis</button>
+      </nav>
+    </div>
+  </header>
+
+  <!-- HERO PRINCIPAL -->
+  <main id="inicio">
+    <section class="hero">
+      <div class="container hero-grid">
+        <div>
+          <div class="eyebrow"><span class="pulse-dot"></span> Presentación oficial · Sin iniciar sesión</div>
+          <h1>
+            Cuando 30 segundos se hacen eternos,
+            <span class="accent-red">tu cuadra</span> y
+            <span class="accent-sky">tu familia</span>
+            responden en 2.
+          </h1>
+          <p class="hero-lead">
+            <strong>RedActiva</strong> convierte tu barrio en una red de respuesta inmediata en 550 metros y te da tranquilidad diaria sobre los que más querés: alarma que suena incluso con pantalla bloqueada, ubicación familiar en vivo solo cuando la compartís y tu domicilio resguardado.
+          </p>
+          <div class="hero-actions">
+            <button class="btn btn-crimson" type="button" onclick="openDownloadModal()">Conocer cómo tenerla en mi barrio</button>
+            <a class="btn btn-outline" href="#secciones">Explorar cada sección</a>
+          </div>
+          <div class="trust-pills">
+            <span class="pill"><span class="dot-emerald"></span> Web informativa (sin cuenta)</span>
+            <span class="pill"><span class="dot-sky"></span> Toda Argentina</span>
+            <span class="pill"><span class="dot-amber"></span> App con alarma bloqueada</span>
+          </div>
+        </div>
+
+        <!-- SIMULADOR INTERACTIVO CON EL MISMO DISEÑO DE LA APP -->
+        <div class="phone-wrap">
+          <div class="phone" aria-label="Vista previa interactiva de RedActiva">
+            <div class="phone-notch"></div>
+            <div class="sim-header">
+              <span class="sim-live"><span class="pulse-dot"></span> Guardia 24/7 activa</span>
+              <span style="color:#a5b4ce;font-weight:700;">La Reja · 550 m</span>
+            </div>
+
+            <div class="sim-traffic">
+              <div class="traffic-dots" role="group" aria-label="Cambiar semáforo del barrio">
+                <button class="tdot tdot-green active" type="button" title="Verde" onclick="setTraffic('green', this)"></button>
+                <button class="tdot tdot-amber" type="button" title="Ámbar" onclick="setTraffic('amber', this)"></button>
+                <button class="tdot tdot-red" type="button" title="Rojo" onclick="setTraffic('red', this)"></button>
+              </div>
+              <div class="sim-traffic-text">
+                <strong id="trafficTitle" style="color:#10b981;">Barrio Tranquilo</strong>
+                <span id="trafficSub">Sin alertas activas en tu sector</span>
+              </div>
+            </div>
+
+            <div class="sim-panic-card">
+              <div class="sim-types">
+                <button class="sim-type-btn active" type="button" onclick="setEmergencyType('Seguridad', this)">🛡 Seguridad</button>
+                <button class="sim-type-btn" type="button" onclick="setEmergencyType('Fuego', this)">🔥 Fuego</button>
+                <button class="sim-type-btn" type="button" onclick="setEmergencyType('Médica', this)">➕ Médica</button>
+              </div>
+              <button
+                class="panic-hold-btn"
+                id="panicHoldBtn"
+                type="button"
+                onpointerdown="startHold()"
+                onpointerup="cancelHold()"
+                onpointerleave="cancelHold()"
+                onpointercancel="cancelHold()">
+                <div class="panic-progress" id="panicProgress"></div>
+                <span id="panicBtnText">MANTENÉ 2s · PÁNICO SEGURIDAD</span>
+              </button>
+              <div class="sim-alert-toast" id="simAlertToast"></div>
+            </div>
+
+            <div class="sim-map">
+              <div class="radar-ring">
+                <div class="radar-center"></div>
+                <div class="radar-pin p1" title="Vecino activo"></div>
+                <div class="radar-pin p2" title="Reporte reciente"></div>
+                <div class="radar-pin p3" title="Alerta demo"></div>
+              </div>
+              <div class="map-caption">
+                <span>Radio vecinal: 5 cuadras</span>
+                <span style="color:#38bdf8;">GPS automático</span>
+              </div>
+            </div>
+            <div class="sim-hint">Guía visual educativa: esta web es solo informativa, no requiere iniciar sesión ni envía alertas reales.</div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- PROBLEMA VS SOLUCIÓN -->
+    <section class="block section-alt">
+      <div class="container">
+        <div class="section-head">
+          <span class="kicker">Por qué la atención se pierde en lo urgente</span>
+          <h2>Un grupo de WhatsApp silenciado no salva una emergencia.</h2>
+          <p>En una situación real nadie tiene tiempo de desbloquear el teléfono, buscar el grupo, escribir la dirección y esperar que alguien lea el mensaje.</p>
+        </div>
+
+        <div class="compare-grid">
+          <div class="card card-bad">
+            <h3>Lo que hoy falla en el barrio</h3>
+            <ul class="check-list">
+              <li><span class="badge-ico ico-bad">✕</span><span>Cientos de mensajes diarios hacen que los vecinos <strong>silencien el grupo</strong>.</span></li>
+              <li><span class="badge-ico ico-bad">✕</span><span>En pánico, nadie alcanza a tipear <strong>dónde está ni qué pasó</strong>.</span></li>
+              <li><span class="badge-ico ico-bad">✕</span><span>Tu dirección y tu teléfono quedan <strong>expuestos todo el tiempo</strong> a desconocidos.</span></li>
+              <li><span class="badge-ico ico-bad">✕</span><span>No sabés si tu hijo o tu familiar <strong>llegó sano a casa o al colegio</strong>.</span></li>
+              <li><span class="badge-ico ico-bad">✕</span><span>Falta coordinación rápida para saber <strong>si alguien ya llamó al 911 o al 107</strong>.</span></li>
+            </ul>
+          </div>
+          <div class="card card-good">
+            <h3>Lo que pasa con RedActiva</h3>
+            <ul class="check-list">
+              <li><span class="badge-ico ico-good">✓</span><span>Mantenés <strong>2 segundos</strong> y la alerta suena fuerte incluso con <strong>pantalla bloqueada</strong>.</span></li>
+              <li><span class="badge-ico ico-good">✓</span><span>Aviso directo a vecinos en un radio de <strong>550 metros (5 cuadras)</strong> con tipo de emergencia.</span></li>
+              <li><span class="badge-ico ico-good">✓</span><span><strong>Domicilio y ficha médica ocultos</strong>: solo se revelan durante una emergencia real activa.</span></li>
+              <li><span class="badge-ico ico-good">✓</span><span><strong>GPS familiar, batería y “Ya llegué a casa”</strong> con zonas automáticas (Colegio, Trabajo, Casa).</span></li>
+              <li><span class="badge-ico ico-good">✓</span><span>Chat operativo en vivo, estado <strong>“Llamando al 911”</strong> y botones directos <strong>911 / 100 / 107</strong>.</span></li>
+            </ul>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- QUÉ ES Y CUÁL ES EL OBJETIVO -->
+    <section class="block" id="objetivo">
+      <div class="container">
+        <div class="section-head">
+          <span class="kicker">¿Qué es RedActiva y cuál es nuestro objetivo?</span>
+          <h2>Una sola app para cuidar dos círculos: tu barrio y tu casa.</h2>
+          <p>Desarrollada junto a <strong>La Reja Cam</strong> para toda Argentina, RedActiva busca reducir al mínimo el tiempo entre el peligro y la ayuda real, sin sacrificar tu privacidad ni complicarte con configuraciones.</p>
+        </div>
+
+        <div class="pillars-grid">
+          <article class="card">
+            <div class="pillar-icon pi-red">🚨</div>
+            <h3>Objetivo 1: Reacción vecinal en segundos</h3>
+            <p>Que cualquier vecino en peligro pueda pedir ayuda real con un solo gesto y que quienes están a menos de 5 cuadras se enteren al instante, se coordinen por chat y llamen al 911, 100 o 107.</p>
+          </article>
+          <article class="card">
+            <div class="pillar-icon pi-emerald">👨‍👩‍👧</div>
+            <h3>Objetivo 2: Paz mental para tu familia</h3>
+            <p>Acompañar los recorridos diarios (colegio, trabajo, regreso a la noche) con cronómetro de Regreso Seguro, GPS compartido bajo consentimiento mutuo, nivel de batería y avisos de llegada.</p>
+          </article>
+          <article class="card">
+            <div class="pillar-icon pi-sky">🛡️</div>
+            <h3>Objetivo 3: Privacidad por diseño</h3>
+            <p>Tu ubicación exacta no se publica en el mapa cotidiano. Los reportes caducan solos a las 24 horas y tu cuenta, datos médicos y vínculos están protegidos por reglas estrictas.</p>
+          </article>
+        </div>
+
+        <div class="stats-strip">
+          <div class="stat-box"><strong>2 seg</strong><span>Para disparar una alerta real</span></div>
+          <div class="stat-box"><strong>550 m</strong><span>Radio vecinal (~5 cuadras)</span></div>
+          <div class="stat-box"><strong>24 hs</strong><span>Caducidad automática de reportes</span></div>
+          <div class="stat-box"><strong>24/7</strong><span>Guardia activa en segundo plano</span></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- EXPLORADOR INTERACTIVO DE CADA SECCIÓN -->
+    <section class="block section-alt" id="secciones">
+      <div class="container">
+        <div class="section-head">
+          <span class="kicker">Recorrido completo por dentro</span>
+          <h2>Qué es cada sección de RedActiva</h2>
+          <p>Tocá cada pestaña para ver exactamente qué vas a encontrar y para qué te sirve en el día a día.</p>
+        </div>
+
+        <div class="tabs-bar" role="tablist" aria-label="Secciones de la app">
+          <button class="tab-btn active" type="button" onclick="openTab('mapa', this)">Mapa / Radar</button>
+          <button class="tab-btn" type="button" onclick="openTab('alerta', this)">Alerta Activa</button>
+          <button class="tab-btn" type="button" onclick="openTab('familia', this)">Familia</button>
+          <button class="tab-btn" type="button" onclick="openTab('chat', this)">Chat</button>
+          <button class="tab-btn" type="button" onclick="openTab('municipio', this)">Municipio</button>
+          <button class="tab-btn" type="button" onclick="openTab('reportes', this)">Reportes</button>
+          <button class="tab-btn" type="button" onclick="openTab('cuenta', this)">Mi Red y Ajustes</button>
+        </div>
+
+        <!-- TAB: MAPA -->
+        <div class="tab-panel active" id="tab-mapa">
+          <div>
+            <span class="tab-tag tag-sky">Pantalla principal · Inicio</span>
+            <h3>Mapa / Radar Vecinal</h3>
+            <p class="tab-desc">Todo lo crítico entra a primera vista, sin deslizar. Ves en vivo cuántos vecinos están activos en tu barrio y municipio, el estado general del semáforo y el botón de pánico integrado.</p>
+            <ul class="check-list">
+              <li><span class="badge-ico ico-good">✓</span><span><strong>Semáforo barrial:</strong> Verde (tranquilo), Ámbar (reportes preventivos) o Rojo (emergencia activa).</span></li>
+              <li><span class="badge-ico ico-good">✓</span><span><strong>Pánico integrado:</strong> elegís Seguridad, Fuego o Médica, modo sonoro o silencioso, y mantenés 2s.</span></li>
+              <li><span class="badge-ico ico-good">✓</span><span><strong>GPS en vivo o fijo en tu casa:</strong> si viajás a otra ciudad, la app actualiza tu barrio y alertas sola.</span></li>
+              <li><span class="badge-ico ico-good">✓</span><span><strong>Acciones rápidas abajo:</strong> Simulacro local, Regreso Seguro con cronómetro, Nuevo Reporte y llamados <strong>911 / 100 / 107</strong>.</span></li>
+            </ul>
+          </div>
+          <div class="tab-visual">
+            <div class="mini-row"><div><strong>Vecinos activos en vivo</strong><span>Conteo real en 1.º y 2.º plano</span></div><span class="mini-chip tag-emerald">En línea</span></div>
+            <div class="mini-row"><div><strong>Radio de pánico</strong><span>Alertas cercanas a tu ubicación</span></div><span class="mini-chip tag-sky">550 m</span></div>
+            <div class="mini-row"><div><strong>Simulacro local</strong><span>Probás el sonido sin alertar vecinos</span></div><span class="mini-chip tag-amber">Seguro</span></div>
+            <div class="mini-row"><div><strong>Emergencias 1 toque</strong><span>Policía 911 · Bomberos 100 · SAME 107</span></div><span class="mini-chip tag-red">Directo</span></div>
+          </div>
+        </div>
+
+        <!-- TAB: ALERTA ACTIVA -->
+        <div class="tab-panel" id="tab-alerta">
+          <div>
+            <span class="tab-tag tag-red">Coordinación crítica en vivo</span>
+            <h3>Pantalla de Alerta Activa</h3>
+            <p class="tab-desc">Cuando se dispara una emergencia real (tuya o de un vecino a 5 cuadras), despierta la pantalla bloqueada y abre la ficha operativa para actuar con claridad y sin caos.</p>
+            <ul class="check-list">
+              <li><span class="badge-ico ico-good">✓</span><span><strong>Datos esenciales:</strong> tipo de emergencia, nombre, distancia en metros/cuadras y cronómetro desde el inicio.</span></li>
+              <li><span class="badge-ico ico-good">✓</span><span><strong>Privacidad inteligente:</strong> dirección exacta y ficha médica opcional se muestran únicamente mientras dura la alerta.</span></li>
+              <li><span class="badge-ico ico-good">✓</span><span><strong>Silencio físico inmediato:</strong> apretás cualquier botón de volumen para callar la sirena sin cerrar la alerta visual.</span></li>
+              <li><span class="badge-ico ico-good">✓</span><span><strong>Chat operativo en vivo:</strong> respuestas rápidas (“Voy en camino”, “Llamando al 911”) y cierre cuando pasa el peligro.</span></li>
+            </ul>
+          </div>
+          <div class="tab-visual">
+            <div class="mini-row"><div><strong>Tipo de emergencia</strong><span>Seguridad · Incendio · Médica</span></div><span class="mini-chip tag-red">Activa</span></div>
+            <div class="mini-row"><div><strong>Ficha médica opcional</strong><span>Alergias, medicación y notas clave</span></div><span class="mini-chip tag-amber">Solo alerta</span></div>
+            <div class="mini-row"><div><strong>Botón volumen</strong><span>Silencia el audio al instante</span></div><span class="mini-chip tag-sky">Rápido</span></div>
+            <div class="mini-row"><div><strong>Chat de emergencia</strong><span>Coordinación real entre vecinos</span></div><span class="mini-chip tag-emerald">En vivo</span></div>
+          </div>
+        </div>
+
+        <!-- TAB: FAMILIA -->
+        <div class="tab-panel" id="tab-familia">
+          <div>
+            <span class="tab-tag tag-emerald">Tranquilidad diaria</span>
+            <h3>Red Familiar, GPS y Zonas Habituales</h3>
+            <p class="tab-desc">Una agenda privada de vínculos con aceptación mutua mediante <strong>Código Familiar (RA-XXXX)</strong> o teléfono. Nada se comparte sin que ambos acepten.</p>
+            <ul class="check-list">
+              <li><span class="badge-ico ico-good">✓</span><span><strong>GPS en tiempo real + batería:</strong> compartí o solicitá ubicación en vivo en el mapa con aviso sonoro.</span></li>
+              <li><span class="badge-ico ico-good">✓</span><span><strong>Chat Rápido:</strong> mensajes en 1 toque (“Saliendo del colegio”, “Tomando el colectivo”, “Estoy bien”) y botón verde <strong>“Ya llegué a casa”</strong>.</span></li>
+              <li><span class="badge-ico ico-good">✓</span><span><strong>Zonas habituales:</strong> marcá Colegio, Trabajo, Club o Casa con radio configurable (50 m a 5.000 m) y recibí avisos al entrar o salir.</span></li>
+              <li><span class="badge-ico ico-good">✓</span><span><strong>Regreso Seguro:</strong> cronómetro de 5 a 180 min (caminando, colectivo o tren) con recordatorio previo y alerta por atraso.</span></li>
+            </ul>
+          </div>
+          <div class="tab-visual">
+            <div class="mini-row"><div><strong>Vínculo mutuo</strong><span>Código personal único RA-XXXX</span></div><span class="mini-chip tag-emerald">Privado</span></div>
+            <div class="mini-row"><div><strong>“Ya llegué a casa”</strong><span>Tono tranquilizador y confirmación OK</span></div><span class="mini-chip tag-emerald">1 toque</span></div>
+            <div class="mini-row"><div><strong>Zonas seguras</strong><span>Avisos al llegar o salir del radio</span></div><span class="mini-chip tag-sky">50–5000 m</span></div>
+            <div class="mini-row"><div><strong>Batería en vivo</strong><span>Sabés cuánta carga tiene tu familiar</span></div><span class="mini-chip tag-amber">Real</span></div>
+          </div>
+        </div>
+
+        <!-- TAB: CHAT -->
+        <div class="tab-panel" id="tab-chat">
+          <div>
+            <span class="tab-tag tag-sky">Comunidad ordenada</span>
+            <h3>Chat Vecinal / Municipal</h3>
+            <p class="tab-desc">Canal abierto en tiempo real para vecinos de tu localidad y partido, pensado para información útil sin spam ni cadenas infinitas.</p>
+            <ul class="check-list">
+              <li><span class="badge-ico ico-good">✓</span><span><strong>Mensajes concretos:</strong> límite de 120 caracteres para leer rápido y actuar claro.</span></li>
+              <li><span class="badge-ico ico-good">✓</span><span><strong>Anti-spam integrado:</strong> cooldown automático de 45 segundos entre envíos.</span></li>
+              <li><span class="badge-ico ico-good">✓</span><span><strong>Control propio:</strong> cada vecino puede eliminar sus propios mensajes cuando quiera.</span></li>
+            </ul>
+          </div>
+          <div class="tab-visual">
+            <div class="mini-row"><div><strong>Ámbito local</strong><span>Conectado a tu municipio activo</span></div><span class="mini-chip tag-sky">En vivo</span></div>
+            <div class="mini-row"><div><strong>Máx. 120 caracteres</strong><span>Lectura rápida sin ruido</span></div><span class="mini-chip tag-amber">Breve</span></div>
+            <div class="mini-row"><div><strong>Anti-spam 45 s</strong><span>Evita saturación en horas pico</span></div><span class="mini-chip tag-emerald">Ordenado</span></div>
+          </div>
+        </div>
+
+        <!-- TAB: MUNICIPIO -->
+        <div class="tab-panel" id="tab-municipio">
+          <div>
+            <span class="tab-tag tag-amber">Información local útil</span>
+            <h3>Municipio, Clima y Boletines</h3>
+            <p class="tab-desc">Información real del lugar donde estás parado ahora mismo: clima actualizado, alertas de tormenta y novedades del partido.</p>
+            <ul class="check-list">
+              <li><span class="badge-ico ico-good">✓</span><span><strong>Clima en vivo:</strong> temperatura, sensación térmica, mín/máx, humedad, viento y probabilidad de lluvia.</span></li>
+              <li><span class="badge-ico ico-good">✓</span><span><strong>Alerta de tormenta:</strong> si hay viento o lluvia fuerte, mandás en 1 toque <em>“Ojo la lluvia, ¿estás bajo techo?”</em> a tu familia.</span></li>
+              <li><span class="badge-ico ico-good">✓</span><span><strong>Boletines locales:</strong> noticias de clima, cortes de tránsito y comunicados oficiales.</span></li>
+              <li><span class="badge-ico ico-good">✓</span><span><strong>La Reja Cam:</strong> sección informativa de consulta sobre el proyecto local (en pausa).</span></li>
+            </ul>
+          </div>
+          <div class="tab-visual">
+            <div class="mini-row"><div><strong>Clima real GPS</strong><span>Actualizado según tu localidad</span></div><span class="mini-chip tag-sky">Tiempo real</span></div>
+            <div class="mini-row"><div><strong>Aviso lluvia a familia</strong><span>Envía alerta preventiva en 1 toque</span></div><span class="mini-chip tag-amber">Preventivo</span></div>
+            <div class="mini-row"><div><strong>Boletines del partido</strong><span>Tránsito, tormentas y avisos oficiales</span></div><span class="mini-chip tag-emerald">Local</span></div>
+          </div>
+        </div>
+
+        <!-- TAB: REPORTES -->
+        <div class="tab-panel" id="tab-reportes">
+          <div>
+            <span class="tab-tag tag-amber">Prevención colaborativa</span>
+            <h3>Feed de Reportes Vecinales</h3>
+            <p class="tab-desc">Sirve para avisar situaciones preventivas que no llegan a ser un pánico inmediato pero todos los vecinos necesitan saber para cuidarse.</p>
+            <ul class="check-list">
+              <li><span class="badge-ico ico-good">✓</span><span><strong>4 categorías claras:</strong> Actividad sospechosa, Robo ocurrido, Corte de luz / calle oscura e Incendio / Accidente / Corte.</span></li>
+              <li><span class="badge-ico ico-good">✓</span><span><strong>Foto opcional y segura:</strong> usa la cámara o el selector oficial de Android (Photo Picker) sin leer toda tu galería.</span></li>
+              <li><span class="badge-ico ico-good">✓</span><span><strong>Confirmación vecinal y comentarios:</strong> validá si el problema sigue ahí.</span></li>
+              <li><span class="badge-ico ico-good">✓</span><span><strong>Caducidad automática a las 24 hs:</strong> el mapa siempre muestra información actual, nunca noticias viejas.</span></li>
+            </ul>
+          </div>
+          <div class="tab-visual">
+            <div class="mini-row"><div><strong>Sospechoso / Robo</strong><span>Prevención rápida en tu cuadra</span></div><span class="mini-chip tag-red">Alerta</span></div>
+            <div class="mini-row"><div><strong>Calle oscura / Corte</strong><span>Avisa luminarias apagadas o fallas</span></div><span class="mini-chip tag-amber">Preventivo</span></div>
+            <div class="mini-row"><div><strong>Auto-limpieza 24 hs</strong><span>Se borra solo al vencer el plazo</span></div><span class="mini-chip tag-sky">Actual</span></div>
+          </div>
+        </div>
+
+        <!-- TAB: MI RED -->
+        <div class="tab-panel" id="tab-cuenta">
+          <div>
+            <span class="tab-tag tag-sky">Control total en tus manos</span>
+            <h3>Mi Red, Tutoriales y Ajustes</h3>
+            <p class="tab-desc">Tu perfil completo, preferencias visuales, estado de la Guardia 24/7, guías de emergencia paso a paso y herramientas para sostener la red.</p>
+            <ul class="check-list">
+              <li><span class="badge-ico ico-good">✓</span><span><strong>Perfil y ficha médica:</strong> editás teléfono, domicilio, contacto de confianza y notas médicas opcionales.</span></li>
+              <li><span class="badge-ico ico-good">✓</span><span><strong>Modo oscuro / claro y Guardia 24/7:</strong> encendés o apagás el monitoreo en segundo plano cuando quieras.</span></li>
+              <li><span class="badge-ico ico-good">✓</span><span><strong>Tutoriales cortos de emergencia:</strong> Incendio, RCP, Heimlich (atragantamiento) y Conducta PAS (videos de máx. 2 min en español + pasos).</span></li>
+              <li><span class="badge-ico ico-good">✓</span><span><strong>Plan Plus, Comercios Amigos y Privacidad:</strong> transparencia total y acceso directo a soporte por correo.</span></li>
+            </ul>
+          </div>
+          <div class="tab-visual">
+            <div class="mini-row"><div><strong>Tutoriales rápidos</strong><span>Incendio · RCP · Heimlich · PAS</span></div><span class="mini-chip tag-emerald">Máx. 2 min</span></div>
+            <div class="mini-row"><div><strong>Guardia 24/7</strong><span>Interruptor visible en cualquier momento</span></div><span class="mini-chip tag-sky">Controlable</span></div>
+            <div class="mini-row"><div><strong>Ley 25.326 Argentina</strong><span>Política integrada y baja de datos</span></div><span class="mini-chip tag-amber">Transparente</span></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- CÓMO SE USA -->
+    <section class="block" id="como-se-usa">
+      <div class="container">
+        <div class="section-head">
+          <span class="kicker">Sin manuales largos · Guía de la app</span>
+          <h2>Cómo se usa la app en tu celular (en 4 pasos)</h2>
+          <p>En esta web no tenés que registrarte ni iniciar sesión. Cuando instalás RedActiva en Android, así la usás:</p>
+        </div>
+
+        <div class="steps-grid">
+          <article class="step-card">
+            <div class="step-num">1</div>
+            <h3>Entrás en segundos</h3>
+            <p>En la app Android iniciás con Google en un toque (o recorrés la <strong>Vista Previa sin cuenta</strong>). En tablets Fire sin Google Play abre por navegador.</p>
+          </article>
+          <article class="step-card">
+            <div class="step-num">2</div>
+            <h3>Tu barrio se detecta solo</h3>
+            <p>Tocás el botón de GPS y RedActiva detecta tu provincia, municipio, barrio y calle. Podés cargar tu ficha médica opcional para emergencias.</p>
+          </article>
+          <article class="step-card">
+            <div class="step-num">3</div>
+            <h3>Sumás a tu familia</h3>
+            <p>Compartís tu código <strong>RA-XXXX</strong> o buscás por teléfono. Una vez que ambos aceptan, activás zonas seguras (Colegio, Trabajo, Casa) y dejás prendida la Guardia 24/7.</p>
+          </article>
+          <article class="step-card">
+            <div class="step-num">4</div>
+            <h3>La usás cuando importa</h3>
+            <p>Ante un peligro real, mantenés apretado <strong>2 segundos</strong>. Para el día a día, usás <strong>Regreso Seguro</strong>, <strong>“Ya llegué a casa”</strong> y reportes del barrio.</p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- PLANES Y COMERCIOS AMIGOS -->
+    <section class="block section-alt" id="planes">
+      <div class="container">
+        <div class="section-head">
+          <span class="kicker">La seguridad no debería depender de cuánto podés pagar</span>
+          <h2>Gratis para todos los vecinos. Sostenida por la comunidad.</h2>
+          <p>El corazón de RedActiva es gratuito. Quienes quieren ampliar su red familiar o sumar su comercio local ayudan a mantener los servidores funcionando 24/7.</p>
+        </div>
+
+        <div class="plans-grid">
+          <article class="plan-card">
+            <div>
+              <span class="tab-tag tag-emerald">Para cualquier vecino</span>
+              <h3>Plan Vecino</h3>
+              <div class="plan-price">$0 <small>siempre gratis</small></div>
+              <ul class="check-list" style="margin-top:14px;">
+                <li><span class="badge-ico ico-good">✓</span><span>Botón de pánico 2s y radio de 550 m</span></li>
+                <li><span class="badge-ico ico-good">✓</span><span>Guardia 24/7 y alarma con pantalla bloqueada</span></li>
+                <li><span class="badge-ico ico-good">✓</span><span>Mapa semáforo, chat, municipio y reportes</span></li>
+                <li><span class="badge-ico ico-good">✓</span><span>Hasta 2 familiares vinculados y tutoriales</span></li>
+              </ul>
+            </div>
+            <button class="btn btn-outline" type="button" onclick="openDownloadModal()">Empezar gratis</button>
+          </article>
+
+          <article class="plan-card plan-featured">
+            <div>
+              <span class="tab-tag tag-sky">Más tranquilidad familiar</span>
+              <h3>Plan Familia Plus</h3>
+              <div class="plan-price">$1.900 <small>ARS / mes</small></div>
+              <ul class="check-list" style="margin-top:14px;">
+                <li><span class="badge-ico ico-good">✓</span><span>Todo lo incluido en Plan Vecino</span></li>
+                <li><span class="badge-ico ico-good">✓</span><span><strong>Familiares ilimitados</strong> en tu red privada</span></li>
+                <li><span class="badge-ico ico-good">✓</span><span>Zonas habituales y GPS en vivo para toda la familia</span></li>
+                <li><span class="badge-ico ico-good">✓</span><span>Apoyás directamente a mantener el servicio activo</span></li>
+              </ul>
+            </div>
+            <button class="btn btn-primary" type="button" onclick="openDownloadModal()">Activar desde la app</button>
+          </article>
+
+          <article class="plan-card">
+            <div>
+              <span class="tab-tag tag-amber">Para negocios del barrio</span>
+              <h3>Comercio Amigo</h3>
+              <div class="plan-price">$5.000 <small>ARS / mes</small></div>
+              <ul class="check-list" style="margin-top:14px;">
+                <li><span class="badge-ico ico-good">✓</span><span>Un único banner compacto rotativo al azar</span></li>
+                <li><span class="badge-ico ico-good">✓</span><span>Etiqueta cercana: <strong>“Comercio Amigo”</strong></span></li>
+                <li><span class="badge-ico ico-good">✓</span><span>Botón directo a tu WhatsApp o teléfono</span></li>
+                <li><span class="badge-ico ico-good">✓</span><span>Nunca tapa contenido ni interrumpe alertas</span></li>
+              </ul>
+            </div>
+            <a class="btn btn-outline" href="mailto:larejacam@gmail.com?subject=Quiero%20sumar%20mi%20Comercio%20Amigo%20a%20RedActiva">Sumar mi comercio</a>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- PREGUNTAS FRECUENTES -->
+    <section class="block" id="faq">
+      <div class="container">
+        <div class="section-head">
+          <span class="kicker">Dudas reales, respuestas claras</span>
+          <h2>Preguntas frecuentes</h2>
+        </div>
+
+        <div class="faq-list">
+          <details class="faq-item">
+            <summary>¿Los demás vecinos pueden ver mi dirección exacta todo el tiempo?</summary>
+            <p><strong>No.</strong> Tu domicilio exacto y tu ficha médica opcional permanecen ocultos. Solo se comparten con los vecinos cercanos mientras una alerta de pánico real iniciada por vos está activa.</p>
+          </details>
+          <details class="faq-item">
+            <summary>¿La alarma suena si el teléfono está bloqueado o en el bolsillo?</summary>
+            <p>Sí. Con la <strong>Guardia Vecinal 24/7</strong> activada, RedActiva escucha alertas de tu zona en segundo plano, enciende la pantalla y reproduce la alarma. Para silenciarla al instante solo apretás cualquier botón de volumen.</p>
+          </details>
+          <details class="faq-item">
+            <summary>¿Puedo probar cómo suena sin asustar a todo el barrio?</summary>
+            <p>Sí. Desde el botón de <strong>Simulacro local</strong> podés probar la alarma y la pantalla de emergencia solo en tu propio celular, sin enviar ningún aviso a tus vecinos.</p>
+          </details>
+          <details class="faq-item">
+            <summary>¿Funciona en toda Argentina o solo en un barrio?</summary>
+            <p>Funciona en toda la República Argentina. Detecta tu provincia, municipio y localidad automáticamente por GPS y se actualiza si viajás a otra ciudad.</p>
+          </details>
+          <details class="faq-item">
+            <summary>¿Venden mis datos o mi ubicación GPS?</summary>
+            <p><strong>Nunca.</strong> Jamás vendemos ni cedemos datos personales, ubicaciones ni ficha médica. Podés leer el detalle completo y pedir la eliminación total de tu cuenta en nuestra <a href="index.html" style="color:#38bdf8;">Política de Privacidad</a>.</p>
+          </details>
+        </div>
+      </div>
+    </section>
+
+    <!-- CTA FINAL -->
+    <section class="block" style="padding-top: 20px;">
+      <div class="container">
+        <div class="cta-box">
+          <img src="emblem.jpg" alt="RedActiva" class="cta-emblem" />
+          <h2>La tranquilidad no se improvisa cuando pasa algo.<br />Se arma hoy, entre todos.</h2>
+          <p>Sumate en menos de un minuto, conectá a tu familia y empezá a cuidar tu cuadra en tiempo real con RedActiva.</p>
+          <div class="hero-actions" style="justify-content:center;margin-bottom:0;">
+            <button class="btn btn-crimson" type="button" onclick="openDownloadModal()">Quiero descargar RedActiva</button>
+            <a class="btn btn-outline" href="mailto:larejacam@gmail.com?subject=Consulta%20RedActiva">Escribir a soporte</a>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <div class="container footer-inner">
+      <div>
+        <strong style="color:#f8fafc;">RedActiva</strong> · Sitio meramente informativo y educativo (no requiere inicio de sesión) · Todos los derechos reservados "La Reja Cam" · Versión 0.1.3
+      </div>
+      <div class="footer-links">
+        <a href="#objetivo">¿Qué es?</a>
+        <a href="#secciones">Secciones</a>
+        <a href="index.html">Política de Privacidad</a>
+        <a href="mailto:larejacam@gmail.com">larejacam@gmail.com</a>
+      </div>
+    </div>
+  </footer>
+
+  <!-- MODAL DE DESCARGA -->
+  <div class="modal-backdrop" id="downloadModal" role="dialog" aria-modal="true" aria-labelledby="modalTitle" onclick="closeDownloadModal(event)">
+    <div class="modal-card" onclick="event.stopPropagation()">
+      <img src="emblem.jpg" alt="RedActiva" style="width:68px;height:68px;border-radius:50%;margin:0 auto 12px;border:1.5px solid #38bdf8;" />
+      <h3 id="modalTitle">RedActiva para Android (Gratis)</h3>
+      <p>
+        La versión oficial <strong>0.1.3</strong> está en revisión final en <strong>Amazon Appstore</strong>.
+        Escribinos si querés recibir el enlace oficial apenas se publique o pedir acceso directo para tu barrio.
+      </p>
+      <div style="display:grid;gap:10px;">
+        <a class="btn btn-primary" href="mailto:larejacam@gmail.com?subject=Quiero%20descargar%20RedActiva%20para%20mi%20barrio">Solicitar enlace oficial por correo</a>
+        <button class="btn btn-outline" type="button" onclick="closeDownloadModal()">Cerrar</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const trafficStates = {
+      green: { title: "Barrio Tranquilo", sub: "Sin alertas activas en tu sector", color: "#10b981" },
+      amber: { title: "Precaución Vecinal", sub: "Reportes preventivos recientes", color: "#f59e0b" },
+      red:   { title: "Alerta Activa", sub: "Emergencia en curso en 550 m", color: "#f43f5e" }
+    };
+
+    let currentEmergency = "Seguridad";
+    let holdTimer = null;
+    let holdStart = 0;
+
+    function setTraffic(level, btn) {
+      document.querySelectorAll(".tdot").forEach(b => b.classList.remove("active"));
+      btn.classList.add("active");
+      const s = trafficStates[level];
+      const title = document.getElementById("trafficTitle");
+      const sub = document.getElementById("trafficSub");
+      title.textContent = s.title;
+      title.style.color = s.color;
+      sub.textContent = s.sub;
+    }
+
+    function setEmergencyType(type, btn) {
+      currentEmergency = type;
+      document.querySelectorAll(".sim-type-btn").forEach(b => b.classList.remove("active"));
+      btn.classList.add("active");
+      document.getElementById("panicBtnText").textContent = "MANTENÉ 2s · PÁNICO " + type.toUpperCase();
+      document.getElementById("simAlertToast").classList.remove("show");
+    }
+
+    function startHold() {
+      cancelHold();
+      const progress = document.getElementById("panicProgress");
+      const label = document.getElementById("panicBtnText");
+      const toast = document.getElementById("simAlertToast");
+      toast.classList.remove("show");
+      holdStart = Date.now();
+      label.textContent = "SOLTÁ PARA CANCELAR...";
+      holdTimer = setInterval(() => {
+        const pct = Math.min(100, ((Date.now() - holdStart) / 2000) * 100);
+        progress.style.width = pct + "%";
+        if (pct >= 100) {
+          cancelHold(true);
+          toast.textContent = "✓ Simulacro activado (" + currentEmergency + "): en la app real sonaría en los celulares de tu barrio dentro de 550 m y se revelaría tu ubicación solo durante la emergencia.";
+          toast.classList.add("show");
+          const redDot = document.querySelector(".tdot-red");
+          if (redDot) setTraffic("red", redDot);
+        }
+      }, 40);
+    }
+
+    function cancelHold(completed) {
+      if (holdTimer) {
+        clearInterval(holdTimer);
+        holdTimer = null;
+      }
+      document.getElementById("panicProgress").style.width = completed ? "100%" : "0%";
+      setTimeout(() => {
+        document.getElementById("panicProgress").style.width = "0%";
+      }, completed ? 350 : 0);
+      document.getElementById("panicBtnText").textContent = "MANTENÉ 2s · PÁNICO " + currentEmergency.toUpperCase();
+    }
+
+    function openTab(name, btn) {
+      document.querySelectorAll(".tab-btn").forEach(b => b.classList.remove("active"));
+      document.querySelectorAll(".tab-panel").forEach(p => p.classList.remove("active"));
+      btn.classList.add("active");
+      const panel = document.getElementById("tab-" + name);
+      if (panel) panel.classList.add("active");
+    }
+
+    function openDownloadModal() {
+      document.getElementById("downloadModal").classList.add("open");
+    }
+
+    function closeDownloadModal(e) {
+      if (!e || e.target.id === "downloadModal") {
+        document.getElementById("downloadModal").classList.remove("open");
+      }
+    }
+  </script>
+</body>
+</html>
