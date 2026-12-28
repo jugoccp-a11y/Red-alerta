@@ -35,6 +35,7 @@ object AlertMonitorPrefs {
     private const val KEY_HOME_LNG = "monitor_home_lng"
     private const val KEY_SEEN_ALERTS = "monitor_seen_alerts"
     private const val KEY_SEEN_FAMILY_OVERDUE = "monitor_seen_family_overdue"
+    private const val KEY_NOTIFIED_VERSION_CODE = "notified_version_code"
 
     private val lock = Any()
 
@@ -147,6 +148,20 @@ object AlertMonitorPrefs {
     }
 
     fun markFamilyOverdueIfNew(context: Context, key: String): Boolean = markFamilyEventIfNew(context, key)
+
+    fun getNotifiedVersionCode(context: Context): Long {
+        return context.applicationContext
+            .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getLong(KEY_NOTIFIED_VERSION_CODE, 0L)
+    }
+
+    fun setNotifiedVersionCode(context: Context, versionCode: Long) {
+        context.applicationContext
+            .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putLong(KEY_NOTIFIED_VERSION_CODE, versionCode)
+            .apply()
+    }
 
     fun clearTarget(context: Context) {
         context.applicationContext

@@ -29,10 +29,13 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.DirectionsWalk
 import androidx.compose.material.icons.automirrored.filled.VolumeOff
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.EditLocationAlt
+import androidx.compose.material.icons.filled.FamilyRestroom
 import androidx.compose.material.icons.filled.Group
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.LocalFireDepartment
@@ -133,7 +136,10 @@ fun MapRadarScreen(
     onOpenAlert: (PanicAlert) -> Unit,
     municipalWeather: MunicipalWeatherInfo? = null,
     routePathPoints: List<Pair<Double, Double>> = emptyList(),
-    onSendWeatherAlertToFamily: () -> Unit = {}
+    onSendWeatherAlertToFamily: () -> Unit = {},
+    onOpenWalkSetup: () -> Unit = {},
+    onOpenFamilyTab: () -> Unit = {},
+    onMarkWalkArrived: (WalkSession) -> Unit = {}
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -728,6 +734,100 @@ fun MapRadarScreen(
                             }
                         }
                     }
+                }
+            }
+
+            // 2b. Accesos rápidos protagonistas: Regreso Seguro + Familia en vivo
+            val isWalkActive = activeWalkSession != null && activeWalkSession.status == "ACTIVE"
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                OutlinedButton(
+                    onClick = onOpenWalkSetup,
+                    border = BorderStroke(1.dp, CivicSky.copy(alpha = 0.7f)),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .defaultMinSize(minHeight = 48.dp)
+                        .testTag("radar_walk_setup_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.DirectionsWalk,
+                        contentDescription = null,
+                        tint = CivicSky,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = if (isWalkActive) "Ver viaje" else "Voy en camino",
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                OutlinedButton(
+                    onClick = onOpenFamilyTab,
+                    border = BorderStroke(1.dp, SafeEmerald.copy(alpha = 0.7f)),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .defaultMinSize(minHeight = 48.dp)
+                        .testTag("radar_open_family_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.FamilyRestroom,
+                        contentDescription = null,
+                        tint = SafeEmerald,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = "Familia en vivo",
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+
+            // Botón condicional compacto: visible ÚNICAMENTE cuando hay un viaje activo
+            if (isWalkActive && activeWalkSession != null) {
+                val waitingName = activeWalkSession.notifyTargetName.trim()
+                val arrivedLabel = if (waitingName.isNotBlank()) {
+                    "Ya llegué ✔ · Avisar a $waitingName"
+                } else {
+                    "Ya llegué ✔"
+                }
+                Button(
+                    onClick = { onMarkWalkArrived(activeWalkSession) },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = SafeEmerald,
+                        contentColor = NightCanvas
+                    ),
+                    shape = RoundedCornerShape(14.dp),
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .defaultMinSize(minHeight = 48.dp)
+                        .testTag("radar_arrived_safe_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.CheckCircle,
+                        contentDescription = "Confirmar que ya llegué bien",
+                        tint = NightCanvas,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = arrivedLabel,
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.ExtraBold),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
             }
 

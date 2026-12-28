@@ -598,6 +598,17 @@ fun PreviewMainContent(
                                         routePathPoints = routePoints,
                                         onSendWeatherAlertToFamily = {
                                             showPreviewNotice("Vista previa: 'Ojo la lluvia, ¿estás bajo techo?' listo para enviar al iniciar sesión.")
+                                        },
+                                        onOpenWalkSetup = {
+                                            showWalkSetupDialog = true
+                                            activeTab = PreviewTab.FAMILY
+                                        },
+                                        onOpenFamilyTab = {
+                                            activeTab = PreviewTab.FAMILY
+                                        },
+                                        onMarkWalkArrived = {
+                                            demoWalkSession = null
+                                            showPreviewNotice("Ya llegué ✔ (vista previa): solo se avisa al familiar que esperaba.")
                                         }
                                     )
 

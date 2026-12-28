@@ -14,6 +14,7 @@ import android.os.PowerManager
 import android.os.SystemClock
 import android.util.Log
 import androidx.core.content.ContextCompat
+import com.example.BuildConfig
 import com.example.R
 import com.example.data.BuenosAiresCatalog
 import com.example.data.FamilyLink
@@ -49,6 +50,7 @@ class RedActivaAlertMonitorService : Service() {
     private var alertListener: ListenerRegistration? = null
     private var familyListener: ListenerRegistration? = null
     private var familyLinksListener: ListenerRegistration? = null
+    private var releaseListener: ListenerRegistration? = null
     private val quickMessageListeners = mutableMapOf<String, ListenerRegistration>()
     private val latestQuickChatEpochs = mutableMapOf<String, Long>()
     private var presenceJob: Job? = null
@@ -155,6 +157,7 @@ class RedActivaAlertMonitorService : Service() {
         alertListener?.remove()
         familyListener?.remove()
         familyLinksListener?.remove()
+        releaseListener?.remove()
         quickMessageListeners.values.forEach { it.remove() }
         quickMessageListeners.clear()
         latestQuickChatEpochs.clear()
@@ -162,6 +165,28 @@ class RedActivaAlertMonitorService : Service() {
 
         val dbId = getString(R.string.firestore_database_id)
         val db = FirebaseFirestore.getInstance(dbId)
+
+        releaseListener = db.collection("app_config").document("android_release")
+            .addSnapshotListener { snapshot, error ->
+                if (error != null || snapshot == null || !snapshot.exists()) return@addSnapshotListener
+                runCatching {
+                    val latestVersionCode = snapshot.getLong("latestVersionCode") ?: 0L
+                    val latestVersionName = snapshot.getString("latestVersionName").orEmpty().trim()
+                    val apkUrl = snapshot.getString("apkUrl").orEmpty().trim()
+                    val alreadyNotified = AlertMonitorPrefs.getNotifiedVersionCode(this)
+                    if (latestVersionCode > BuildConfig.VERSION_CODE.toLong() &&
+                        latestVersionCode > alreadyNotified &&
+                        apkUrl.startsWith("https://", ignoreCase = true)
+                    ) {
+                        AlertMonitorPrefs.setNotifiedVersionCode(this, latestVersionCode)
+                        AlertNotificationHelper.showAppUpdateNotification(
+                            context = this,
+                            latestVersionCode = latestVersionCode,
+                            latestVersionName = latestVersionName
+                        )
+                    }
+                }
+            }
 
         if (municipality.length >= 2 && barrioId.length >= 2) {
             presenceJob = serviceScope.launch {
@@ -532,6 +557,7 @@ class RedActivaAlertMonitorService : Service() {
         alertListener?.remove()
         familyListener?.remove()
         familyLinksListener?.remove()
+        releaseListener?.remove()
         quickMessageListeners.values.forEach { it.remove() }
         quickMessageListeners.clear()
         localPlayer?.stop()

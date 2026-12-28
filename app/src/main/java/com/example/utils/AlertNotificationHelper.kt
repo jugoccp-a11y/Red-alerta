@@ -29,7 +29,10 @@ object AlertNotificationHelper {
     private const val FAMILY_CHANNEL_NAME = "Avisos urgentes de Familia"
     private const val FAMILY_NOTICES_CHANNEL_ID = "red_activa_family_notices_v2"
     private const val FAMILY_NOTICES_CHANNEL_NAME = "Mensajes y avisos entre familiares"
+    private const val UPDATES_CHANNEL_ID = "red_activa_app_updates"
+    private const val UPDATES_CHANNEL_NAME = "Actualizaciones de RedActiva"
     const val MONITOR_NOTIFICATION_ID = 7001
+    private const val APP_UPDATE_NOTIFICATION_ID = 7099
     const val EXTRA_ALERT_ID = "extra_open_alert_id"
     const val EXTRA_OPEN_FAMILY_TAB = "extra_open_family_tab"
 
@@ -93,6 +96,18 @@ object AlertNotificationHelper {
                     enableVibration(true)
                 }
                 manager.createNotificationChannel(noticesChannel)
+            }
+            if (manager.getNotificationChannel(UPDATES_CHANNEL_ID) == null) {
+                val updatesChannel = NotificationChannel(
+                    UPDATES_CHANNEL_ID,
+                    UPDATES_CHANNEL_NAME,
+                    NotificationManager.IMPORTANCE_DEFAULT
+                ).apply {
+                    description = "Avisos cuando hay una nueva versión disponible de RedActiva"
+                    setSound(defaultSound, soundAttrs)
+                    enableVibration(false)
+                }
+                manager.createNotificationChannel(updatesChannel)
             }
         }
     }
@@ -493,6 +508,38 @@ object AlertNotificationHelper {
 
         runCatching {
             NotificationManagerCompat.from(context).notify(("walk_warn_$sessionId").hashCode(), notification)
+        }
+    }
+
+    fun showAppUpdateNotification(
+        context: Context,
+        latestVersionCode: Long,
+        latestVersionName: String
+    ) {
+        if (!hasNotifyPermission(context)) return
+        ensureChannel(context)
+        val versionLabel = latestVersionName.trim().ifBlank { "$latestVersionCode" }
+        val openIntent = Intent(context, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        }
+        val pendingIntent = PendingIntent.getActivity(
+            context,
+            APP_UPDATE_NOTIFICATION_ID,
+            openIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val notification = NotificationCompat.Builder(context, UPDATES_CHANNEL_ID)
+            .setSmallIcon(R.mipmap.ic_launcher)
+            .setContentTitle("RedActiva tiene una nueva versión disponible")
+            .setContentText("Tocá para actualizar a la versión $versionLabel")
+            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+            .setColor(0xFF10B981.toInt())
+            .setAutoCancel(true)
+            .setContentIntent(pendingIntent)
+            .build()
+
+        runCatching {
+            NotificationManagerCompat.from(context).notify(APP_UPDATE_NOTIFICATION_ID, notification)
         }
     }
 

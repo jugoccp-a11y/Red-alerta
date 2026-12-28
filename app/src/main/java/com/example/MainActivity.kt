@@ -72,6 +72,7 @@ import androidx.compose.material.icons.outlined.AccountBalance
 import androidx.compose.material.icons.outlined.ChatBubbleOutline
 import androidx.compose.material.icons.outlined.FamilyRestroom
 import androidx.compose.material.icons.outlined.Map
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Button
@@ -89,6 +90,7 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -129,6 +131,7 @@ import com.example.auth.attemptAutoSignIn
 import com.example.auth.signOut
 import com.example.data.ActiveZoneInfo
 import com.example.data.ActivationCodeEntry
+import com.example.data.AndroidReleaseInfo
 import com.example.data.AppMonetizationConfig
 import com.example.data.BarrioStats
 import com.example.data.CameraInquiry
@@ -198,6 +201,7 @@ import com.google.firebase.firestore.FirebaseFirestore
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withTimeoutOrNull
 
 private enum class MainTab {
@@ -771,6 +775,30 @@ private fun RedActivaMainContent(
     var lastWalkLocationPushMs by remember { mutableLongStateOf(0L) }
     var autoArrivedSessionId by remember { mutableStateOf<String?>(null) }
     var dismissedUpdateVersion by rememberSaveable { mutableLongStateOf(0L) }
+    var androidReleaseInfo by remember { mutableStateOf<AndroidReleaseInfo?>(null) }
+    var dismissedReleaseDialogVersion by rememberSaveable { mutableLongStateOf(0L) }
+
+    LaunchedEffect(profile.userId) {
+        runCatching {
+            val dbId = context.getString(R.string.firestore_database_id)
+            val snap = FirebaseFirestore.getInstance(dbId)
+                .collection("app_config")
+                .document("android_release")
+                .get()
+                .await()
+            if (snap.exists()) {
+                val info = AndroidReleaseInfo(
+                    latestVersionCode = snap.getLong("latestVersionCode") ?: 0L,
+                    latestVersionName = snap.getString("latestVersionName").orEmpty().trim(),
+                    apkUrl = snap.getString("apkUrl").orEmpty().trim(),
+                    changelog = snap.getString("changelog").orEmpty().trim()
+                )
+                if (info.latestVersionCode > BuildConfig.VERSION_CODE.toLong() && info.hasValidHttpsApkUrl) {
+                    androidReleaseInfo = info
+                }
+            }
+        }
+    }
 
     val activeWalkSession = remember(walkSessions) {
         walkSessions.firstOrNull { it.status == "ACTIVE" }
@@ -1215,7 +1243,13 @@ private fun RedActivaMainContent(
         if (dist <= 60.0) {
             autoArrivedSessionId = session.id
             onPlayArrivalOkChime()
-            viewModel.markArrivedSafe(session.id)
+            viewModel.markArrivedSafe(
+                sessionId = session.id,
+                activeSession = session,
+                profile = profile,
+                familyLinks = familyLinks,
+                targetedOnly = true
+            )
             snackbarHostState.showSnackbar("✔ ¡Llegaste al encuentro con ${session.notifyTargetName}!")
         }
     }
@@ -1867,6 +1901,23 @@ private fun RedActivaMainContent(
                         routePathPoints = meetupRoutePathPoints,
                         onSendWeatherAlertToFamily = {
                             viewModel.sendWeatherAlertToFamily(profile, familyLinks)
+                        },
+                        onOpenWalkSetup = {
+                            showWalkSetupDialog = true
+                            activeTab = MainTab.FAMILY
+                        },
+                        onOpenFamilyTab = {
+                            activeTab = MainTab.FAMILY
+                        },
+                        onMarkWalkArrived = { session ->
+                            onPlayArrivalOkChime()
+                            viewModel.markArrivedSafe(
+                                sessionId = session.id,
+                                activeSession = session,
+                                profile = profile,
+                                familyLinks = familyLinks,
+                                targetedOnly = true
+                            )
                         }
                     )
 
@@ -1925,7 +1976,14 @@ private fun RedActivaMainContent(
                             },
                             onMarkWalkArrived = { id ->
                                 onPlayArrivalOkChime()
-                                viewModel.markArrivedSafe(id)
+                                val session = walkSessions.firstOrNull { it.id == id }
+                                viewModel.markArrivedSafe(
+                                    sessionId = id,
+                                    activeSession = session,
+                                    profile = profile,
+                                    familyLinks = familyLinks,
+                                    targetedOnly = session?.targetRelativeUid?.isNotBlank() == true
+                                )
                             },
                             onSendSafeCheckIn = { targetName ->
                                 onPlayArrivalOkChime()
@@ -2268,6 +2326,74 @@ private fun RedActivaMainContent(
     if (showEmergencyTutorialsSheet) {
         EmergencyTutorialsBottomSheet(
             onDismiss = { showEmergencyTutorialsSheet = false }
+        )
+    }
+
+    val pendingRelease = androidReleaseInfo
+    if (pendingRelease != null &&
+        pendingRelease.latestVersionCode > BuildConfig.VERSION_CODE.toLong() &&
+        pendingRelease.hasValidHttpsApkUrl &&
+        dismissedReleaseDialogVersion != pendingRelease.latestVersionCode
+    ) {
+        val versionLabel = pendingRelease.latestVersionName.ifBlank { "${pendingRelease.latestVersionCode}" }
+        AlertDialog(
+            onDismissRequest = { dismissedReleaseDialogVersion = pendingRelease.latestVersionCode },
+            icon = {
+                Icon(
+                    imageVector = Icons.Filled.SystemUpdate,
+                    contentDescription = "Actualización disponible",
+                    tint = SafeEmerald
+                )
+            },
+            title = {
+                Text(
+                    text = "Hay una mejora disponible de RedActiva",
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "Versión $versionLabel",
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                        color = SafeEmerald
+                    )
+                    Text(
+                        text = pendingRelease.changelog.ifBlank {
+                            "Incluye mejoras de estabilidad y seguridad para tu barrio y familia."
+                        },
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        dismissedReleaseDialogVersion = pendingRelease.latestVersionCode
+                        EmergencyActions.openUpdateUrl(context, pendingRelease.apkUrl)
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = SafeEmerald,
+                        contentColor = NightCanvas
+                    ),
+                    modifier = Modifier
+                        .defaultMinSize(minHeight = 48.dp)
+                        .testTag("android_release_update_now_button")
+                ) {
+                    Text("Actualizar ahora", fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { dismissedReleaseDialogVersion = pendingRelease.latestVersionCode },
+                    modifier = Modifier
+                        .defaultMinSize(minHeight = 48.dp)
+                        .testTag("android_release_later_button")
+                ) {
+                    Text("Más tarde")
+                }
+            }
         )
     }
 }

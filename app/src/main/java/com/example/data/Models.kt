@@ -362,6 +362,18 @@ data class AppMonetizationConfig(
 
 @Keep
 @IgnoreExtraProperties
+data class AndroidReleaseInfo(
+    val latestVersionCode: Long = 0L,
+    val latestVersionName: String = "",
+    val apkUrl: String = "",
+    val changelog: String = ""
+) {
+    val hasValidHttpsApkUrl: Boolean
+        get() = apkUrl.trim().startsWith("https://", ignoreCase = true)
+}
+
+@Keep
+@IgnoreExtraProperties
 data class FamilyCodeEntry(
     @DocumentId val id: String = "",
     val code: String = "",

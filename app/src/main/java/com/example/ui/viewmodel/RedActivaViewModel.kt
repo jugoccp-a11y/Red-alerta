@@ -92,6 +92,7 @@ class RedActivaViewModel(
 
     private val _followCurrentGps = MutableStateFlow(true)
     val followCurrentGps: StateFlow<Boolean> = _followCurrentGps.asStateFlow()
+    private val suppressedArrivalBroadcastIds = java.util.Collections.synchronizedSet(mutableSetOf<String>())
 
     val activeZoneState: StateFlow<ActiveZoneInfo?> =
         combine(profileState, _liveGpsFix, _followCurrentGps) { pUi, fix, followGps ->
@@ -573,7 +574,11 @@ class RedActivaViewModel(
 
                 val (status, sessionIdForEvent, eventAtMs) = when {
                     activeWalk != null -> Triple("ACTIVE", activeWalk.id, activeWalk.createdAt?.toDate()?.time ?: now)
-                    latestWalk?.status == "ARRIVED" && latestExpectedEndMs > 0L && (now - latestExpectedEndMs) in 0L..(15L * 60L * 1000L) ->
+                    latestWalk?.status == "ARRIVED" &&
+                        latestWalk.id !in suppressedArrivalBroadcastIds &&
+                        latestWalk.targetRelativeUid.isBlank() &&
+                        latestExpectedEndMs > 0L &&
+                        (now - latestExpectedEndMs) in 0L..(15L * 60L * 1000L) ->
                         Triple("ARRIVED", latestWalk.id, latestExpectedEndMs)
                     latestWalk?.status == "OVERDUE" && latestExpectedEndMs > 0L && (now - latestExpectedEndMs) in 0L..(15L * 60L * 1000L) ->
                         Triple("OVERDUE", latestWalk.id, latestExpectedEndMs)
@@ -1355,11 +1360,45 @@ class RedActivaViewModel(
         }
     }
 
-    fun markArrivedSafe(sessionId: String) {
+    fun markArrivedSafe(
+        sessionId: String,
+        activeSession: WalkSession? = null,
+        profile: UserProfile? = null,
+        familyLinks: List<FamilyLink> = emptyList(),
+        targetedOnly: Boolean = false
+    ) {
         _walkPreWarningSeconds.value = null
+        if (targetedOnly || activeSession?.targetRelativeUid?.isNotBlank() == true) {
+            suppressedArrivalBroadcastIds.add(sessionId)
+        }
         viewModelScope.launch {
             repository.updateWalkSessionStatus(sessionId, "ARRIVED")
-                .onSuccess { _actionMessage.value = "¡Genial! Confirmaste a tus familiares que llegaste bien." }
+                .onSuccess {
+                    val targetUid = activeSession?.targetRelativeUid.orEmpty().trim()
+                    val targetLink = if (profile != null && targetUid.isNotBlank()) {
+                        familyLinks.firstOrNull {
+                            it.isAccepted && it.relativeUid(profile.userId) == targetUid
+                        }
+                    } else {
+                        null
+                    }
+                    if (profile != null && targetLink != null) {
+                        val dest = activeSession?.destinationLabel?.trim().orEmpty().ifBlank { "casa" }
+                        repository.sendFamilyQuickMessage(
+                            link = targetLink,
+                            profile = profile,
+                            text = "Ya llegué bien ✔ ($dest)",
+                            isArrivedSafe = true
+                        )
+                        val targetName = activeSession?.notifyTargetName?.trim().orEmpty()
+                            .ifBlank { targetLink.relativeName(profile.userId) }
+                        _actionMessage.value = "Ya llegué ✔ Enviado solo a $targetName."
+                    } else if (targetedOnly) {
+                        _actionMessage.value = "Viaje cerrado como llegado ✔ (sin avisar a otros familiares)."
+                    } else {
+                        _actionMessage.value = "¡Genial! Confirmaste a tus familiares que llegaste bien."
+                    }
+                }
                 .onFailure { _actionMessage.value = it.localizedMessage ?: "Error al confirmar llegada" }
         }
     }
