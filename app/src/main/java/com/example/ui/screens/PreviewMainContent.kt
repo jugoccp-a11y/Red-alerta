@@ -99,13 +99,11 @@ import com.example.data.IncidentReport
 import com.example.data.MunicipalBulletinItem
 import com.example.data.MunicipalWeatherInfo
 import com.example.data.MunicipalityChatMessage
-import com.example.data.NeighborhoodSponsor
 import com.example.data.ReportCategory
 import com.example.data.TrafficLightStatus
 import com.example.data.UserProfile
 import com.example.data.WalkSession
 import com.example.ui.components.RedActivaAtmosphericBackground
-import com.example.ui.components.RotatingLocalSponsorBanner
 import com.example.ui.theme.CautionAmber
 import com.example.ui.theme.CivicSky
 import com.example.ui.theme.NightCanvas
@@ -300,20 +298,6 @@ fun PreviewMainContent(
     }
 
     var demoWalkRemainingSecs by remember { mutableLongStateOf(18L * 60L) }
-
-    val demoSponsors = remember {
-        listOf(
-            NeighborhoodSponsor(
-                id = "demo_sponsor_1",
-                businessName = "Panadería La Plaza (Demo)",
-                categoryLabel = "Panadería y Café",
-                description = "Ejemplo de Comercio Amigo adherido a la red.",
-                municipality = "Moreno",
-                active = true,
-                status = "APPROVED"
-            )
-        )
-    }
 
     val routePoints = remember(demoWalkSession) {
         val ws = demoWalkSession
@@ -725,7 +709,7 @@ fun PreviewMainContent(
                                         bulletins = previewBulletins,
                                         isLoadingBulletins = isLoadingBulletins,
                                         startIoAppId = "",
-                                        activeGlobalSponsors = demoSponsors,
+                                        activeGlobalSponsors = emptyList(),
                                         monetizationConfig = null,
                                         isBusy = false,
                                         onRefreshBulletins = {
@@ -797,13 +781,6 @@ fun PreviewMainContent(
                                     )
                                 }
                             }
-                        }
-
-                        if (!showPreviewAccount && demoSponsors.isNotEmpty()) {
-                            RotatingLocalSponsorBanner(
-                                sponsors = demoSponsors,
-                                sectionKey = activeTab.name
-                            )
                         }
                     }
                 }

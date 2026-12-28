@@ -159,7 +159,6 @@ import com.example.ui.components.FeatureGuideEntry
 import com.example.ui.components.HelpPillButton
 import com.example.ui.components.RedActivaAtmosphericBackground
 import com.example.ui.components.RotatingLocalSponsorBanner
-import com.example.ui.components.StartIoCompactBottomBanner
 import com.example.ui.screens.AccountNetworkScreen
 import com.example.ui.screens.ActiveAlertScreen
 import com.example.ui.screens.AuthScreen
@@ -220,7 +219,6 @@ class MainActivity : ComponentActivity() {
             statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
         )
-        MonetizationManager.initIfConfigured(this)
         handleLockScreenWake(intent)
         consumeIntentExtras(intent)
         setContent {
@@ -502,9 +500,6 @@ private fun AuthenticatedShell(
     val isBusy by viewModel.isBusy.collectAsStateWithLifecycle()
 
     val monetizationConfig = (monetizationConfigState as? UiState.Success)?.data
-    LaunchedEffect(monetizationConfig) {
-        MonetizationManager.updateRemoteConfig(context, monetizationConfig)
-    }
 
     val snackbarHostState = remember { SnackbarHostState() }
     LaunchedEffect(actionMessage) {
@@ -1628,10 +1623,6 @@ private fun RedActivaMainContent(
                                 )
                             }
                         }
-                        if (startIoAppId.isNotBlank() && (showAccountScreen || activeTab != MainTab.MUNICIPALITY)) {
-                            HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.28f))
-                            StartIoCompactBottomBanner(appId = startIoAppId, adTag = "bottom_bar")
-                        }
                         Text(
                             text = stringResource(R.string.footer_rights),
                             style = MaterialTheme.typography.labelSmall,
@@ -2110,9 +2101,19 @@ private fun RedActivaMainContent(
                 }
             }
         }
-                    if (!showAccountScreen && activeGlobalSponsors.isNotEmpty()) {
+                    val realActiveSponsors = remember(activeGlobalSponsors) {
+                        activeGlobalSponsors.filter {
+                            it.active &&
+                                !it.id.startsWith("demo_", ignoreCase = true) &&
+                                it.businessName.isNotBlank() &&
+                                it.phone.isNotBlank() &&
+                                (it.status.equals("ACTIVE", ignoreCase = true) ||
+                                    it.status.equals("APPROVED", ignoreCase = true))
+                        }
+                    }
+                    if (!showAccountScreen && realActiveSponsors.isNotEmpty()) {
                         RotatingLocalSponsorBanner(
-                            sponsors = activeGlobalSponsors,
+                            sponsors = realActiveSponsors,
                             sectionKey = activeTab.name
                         )
                     }
@@ -2198,7 +2199,7 @@ private fun RedActivaMainContent(
             )
             MainTab.MUNICIPALITY -> Triple(
                 "¿Cómo funciona la sección Municipio?",
-                "Clima local, boletines, teléfonos útiles y comercios amigos",
+                "Clima local, boletines oficiales y teléfonos de emergencia",
                 listOf(
                     FeatureGuideEntry(
                         icon = Icons.Filled.WbSunny,
@@ -2211,12 +2212,6 @@ private fun RedActivaMainContent(
                         accent = CivicSky,
                         title = "Teléfonos de Emergencia desplegables",
                         description = "Tocá el bloque de teléfonos para desplegar 911, SAME 107, Bomberos 100, Defensa Civil 103 y líneas locales."
-                    ),
-                    FeatureGuideEntry(
-                        icon = Icons.Filled.Storefront,
-                        accent = CautionAmber,
-                        title = "Comercio Amigo · Red Global",
-                        description = "Los comercios adheridos rotan en un banner compacto en todas las secciones para llegar a todos los vecinos."
                     )
                 )
             )

@@ -78,7 +78,6 @@ import com.example.data.MunicipalBulletinItem
 import com.example.data.MunicipalWeatherInfo
 import com.example.data.NeighborhoodSponsor
 import com.example.data.UserProfile
-import com.example.ui.components.StrategicSponsorBanner
 import com.example.ui.theme.CautionAmber
 import com.example.ui.theme.CivicSky
 import com.example.ui.theme.NightCanvas
@@ -247,16 +246,6 @@ fun MunicipioScreen(
                         weather?.sourceUrl ?: "https://www.smn.gob.ar/alertas"
                     )
                 }
-            )
-        }
-
-        // Convivencia simultánea: Start.io + Comercios Amigos globales (sin segmentación por zona)
-        item {
-            StrategicSponsorBanner(
-                municipality = activeZone.municipality,
-                startIoAppId = startIoAppId,
-                activeSponsors = activeGlobalSponsors,
-                onOpenSponsorFlow = { showSponsorDialog = true }
             )
         }
 
