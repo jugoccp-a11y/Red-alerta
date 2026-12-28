@@ -61,13 +61,23 @@ class RedActivaAlertMonitorService : Service() {
             when (intent?.action) {
                 Intent.ACTION_SCREEN_OFF -> {
                     if (EmergencyAudioController.shouldSilenceOnScreenOff()) {
-                        EmergencyAudioController.stopAll()
+                        val playingId = EmergencyAudioController.activeAlertId
+                        if (!playingId.isNullOrBlank()) {
+                            AlertMonitorPrefs.markAlertSilenced(this@RedActivaAlertMonitorService, playingId)
+                            AlertNotificationHelper.markEmergencyNotificationSilenced(this@RedActivaAlertMonitorService, playingId)
+                        }
+                        EmergencyAudioController.stopIfAlert(playingId)
                         localPlayer?.stopEmergencyOnly()
                     }
                 }
                 Intent.ACTION_SCREEN_ON -> {
                     if (EmergencyAudioController.shouldSilenceOnScreenToggle()) {
-                        EmergencyAudioController.stopAll()
+                        val playingId = EmergencyAudioController.activeAlertId
+                        if (!playingId.isNullOrBlank()) {
+                            AlertMonitorPrefs.markAlertSilenced(this@RedActivaAlertMonitorService, playingId)
+                            AlertNotificationHelper.markEmergencyNotificationSilenced(this@RedActivaAlertMonitorService, playingId)
+                        }
+                        EmergencyAudioController.stopIfAlert(playingId)
                         localPlayer?.stopEmergencyOnly()
                     }
                 }
@@ -76,7 +86,12 @@ class RedActivaAlertMonitorService : Service() {
                     val prevVol = intent.getIntExtra(EXTRA_VOLUME_STREAM_PREV_VALUE, -1)
                     val changed = newVol != -1 && prevVol != -1 && newVol != prevVol
                     if (changed && EmergencyAudioController.shouldSilenceOnVolumeChange()) {
-                        EmergencyAudioController.stopAll()
+                        val playingId = EmergencyAudioController.activeAlertId
+                        if (!playingId.isNullOrBlank()) {
+                            AlertMonitorPrefs.markAlertSilenced(this@RedActivaAlertMonitorService, playingId)
+                            AlertNotificationHelper.markEmergencyNotificationSilenced(this@RedActivaAlertMonitorService, playingId)
+                        }
+                        EmergencyAudioController.stopIfAlert(playingId)
                         localPlayer?.stopEmergencyOnly()
                     }
                 }
@@ -102,8 +117,21 @@ class RedActivaAlertMonitorService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_STOP_SIREN) {
-            EmergencyAudioController.stopAll()
-            localPlayer?.stopEmergencyOnly()
+            val alertId = intent.getStringExtra(AlertNotificationHelper.EXTRA_ALERT_ID)
+            if (!alertId.isNullOrBlank()) {
+                AlertMonitorPrefs.markAlertSilenced(this, alertId)
+                EmergencyAudioController.stopIfAlert(alertId)
+                if (EmergencyAudioController.activeAlertId == null) {
+                    localPlayer?.stopEmergencyOnly()
+                }
+            } else {
+                val playingId = EmergencyAudioController.activeAlertId
+                if (!playingId.isNullOrBlank()) {
+                    AlertMonitorPrefs.markAlertSilenced(this, playingId)
+                }
+                EmergencyAudioController.stopAll()
+                localPlayer?.stopEmergencyOnly()
+            }
             return START_STICKY
         }
 
@@ -290,22 +318,39 @@ class RedActivaAlertMonitorService : Service() {
                 val activeIds = alerts.filter { it.isCurrentlyActive(now) }.map { it.id }.toSet()
 
                 alerts.filter { !it.isCurrentlyActive(now) }.forEach {
+                    EmergencyAudioController.stopIfAlert(it.id)
                     AlertNotificationHelper.cancelEmergencyNotification(this, it.id)
                     AlertMonitorPrefs.unmarkAlert(this, it.id)
+                    AlertMonitorPrefs.clearSilencedAlert(this, it.id)
                 }
 
                 activeIncoming.forEach { alert ->
+                    val alreadySilenced = AlertMonitorPrefs.isAlertSilenced(this, alert.id)
                     if (AlertMonitorPrefs.markAlertNotifiedIfNew(this, alert.id)) {
                         acquireBriefWakeLock()
                         val dist = GeoUtils.distanceMeters(centerLat, centerLng, alert.latitude, alert.longitude)
                         val activatedMs = alert.createdAt?.toDate()?.time ?: now
-                        AlertNotificationHelper.showEmergencyNotification(this, alert, dist, activatedMs)
-                        if (!alert.silentMode) {
-                            localPlayer?.startSirenAndVibration(serviceScope, durationMillis = 600_000L)
+                        AlertNotificationHelper.showEmergencyNotification(
+                            context = this,
+                            alert = alert,
+                            distanceMeters = dist,
+                            activatedAtMs = activatedMs,
+                            silenced = alreadySilenced
+                        )
+                        if (!alert.silentMode && !alreadySilenced) {
+                            localPlayer?.startSirenAndVibration(
+                                scope = serviceScope,
+                                durationMillis = Long.MAX_VALUE,
+                                alertId = alert.id
+                            )
                         }
                     }
                 }
-                if (activeIds.isEmpty()) {
+                val currentPlayingId = EmergencyAudioController.activeAlertId
+                if (activeIds.isEmpty() &&
+                    (currentPlayingId.isNullOrBlank() ||
+                        (!currentPlayingId.startsWith("walk_overdue_") && !currentPlayingId.startsWith("simulacro_")))
+                ) {
                     localPlayer?.stopEmergencyOnly()
                 }
             }
@@ -491,6 +536,24 @@ class RedActivaAlertMonitorService : Service() {
                         }
                     }
 
+                    // Alerta automática de batería crítica (< 15% y sin cargar) — beneficio Familia Plus / Prueba
+                    if (AlertMonitorPrefs.isCachedPlusActive(this) &&
+                        loc.batteryLevel in 1..14 &&
+                        !loc.batteryCharging
+                    ) {
+                        val hourBucket = now / 3_600_000L
+                        val batKey = "bat_${loc.userId}_$hourBucket"
+                        if (AlertMonitorPrefs.markFamilyEventIfNew(this, batKey)) {
+                            acquireBriefWakeLock()
+                            AlertNotificationHelper.showFamilyStatusNotification(
+                                context = this,
+                                memberId = loc.userId,
+                                title = "🔋 Batería crítica de ${loc.displayName} (${loc.batteryLevel}%)",
+                                message = "El celular no está cargando. Conviene chequear cómo está."
+                            )
+                        }
+                    }
+
                     val sessionKey = loc.walkSessionId.takeIf { it.isNotBlank() } ?: return@forEach
                     val eventMs = loc.walkEventAtMs
                     if (eventMs <= 0L) return@forEach
@@ -508,7 +571,11 @@ class RedActivaAlertMonitorService : Service() {
                                     title = "\u2757 ${loc.displayName} no confirmó llegada",
                                     message = "Se cumplió el tiempo de 'Volviendo a Casa' (${loc.transportLabel}). Última zona: ${loc.locationLabel.ifBlank { loc.destinationLabel }}."
                                 )
-                                localPlayer?.startSirenAndVibration(serviceScope, durationMillis = 600_000L)
+                                localPlayer?.startSirenAndVibration(
+                                    scope = serviceScope,
+                                    durationMillis = Long.MAX_VALUE,
+                                    alertId = "walk_overdue_${loc.userId}_$sessionKey"
+                                )
                             }
                         }
 

@@ -841,10 +841,76 @@ class RedActivaRepository(
             db.collection("users").document(uid).update(
                 mapOf(
                     "planTier" to PlanTier.FREE.name,
+                    "planExpiresAtMs" to 0L,
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
             ).await()
             Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun downgradeExpiredPlanIfNeeded(
+        profile: UserProfile,
+        nowMs: Long = System.currentTimeMillis()
+    ): Result<Boolean> {
+        val status = resolveEffectivePlan(profile, nowMs)
+        if (!status.isExpired || profile.planTier == PlanTier.FREE.name) {
+            return Result.success(false)
+        }
+        val path = "users/${profile.userId}"
+        return try {
+            val uid = requireUserId()
+            if (uid != profile.userId && !isOwnerAdmin()) return Result.success(false)
+            db.collection("users").document(profile.userId).update(
+                mapOf(
+                    "planTier" to PlanTier.FREE.name,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(true)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun claimReferralTrialIfEligible(
+        profile: UserProfile,
+        linkId: String,
+        nowMs: Long = System.currentTimeMillis()
+    ): Result<Boolean> {
+        if (profile.referralTrialUsed || linkId.isBlank()) return Result.success(false)
+        val current = resolveEffectivePlan(profile, nowMs)
+        // Nunca pisar un Plan Plus pago/vigente con más de 7 días restantes
+        if (current.effectiveTier == PlanTier.PLUS &&
+            (current.expiresAtMs == 0L || current.expiresAtMs - nowMs > TRIAL_DURATION_MS)
+        ) {
+            return Result.success(false)
+        }
+        val path = "users/${profile.userId}"
+        return try {
+            val uid = requireUserId()
+            if (uid != profile.userId) return Result.success(false)
+            val expiresAtMs = nowMs + TRIAL_DURATION_MS
+            db.collection("users").document(uid).update(
+                mapOf(
+                    "planTier" to PlanTier.TRIAL.name,
+                    "planExpiresAtMs" to expiresAtMs,
+                    "planSource" to PlanSource.REFERRAL_TRIAL,
+                    "referralTrialUsed" to true,
+                    "referralTrialGrantedAtMs" to nowMs,
+                    "referralTrialLinkId" to linkId,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(true)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -991,10 +1057,13 @@ class RedActivaRepository(
                     "usedAt" to FieldValue.serverTimestamp()
                 )
             )
+            val expiresAtMs = System.currentTimeMillis() + 30L * DAY_MS
             batch.update(
                 userRef,
                 mapOf(
                     "planTier" to PlanTier.PLUS.name,
+                    "planExpiresAtMs" to expiresAtMs,
+                    "planSource" to PlanSource.CODE,
                     "redeemedCode" to cleanCode,
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
@@ -1094,10 +1163,13 @@ class RedActivaRepository(
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
             )
+            val expiresAtMs = System.currentTimeMillis() + 30L * DAY_MS
             batch.update(
                 db.collection("users").document(request.userId),
                 mapOf(
                     "planTier" to PlanTier.PLUS.name,
+                    "planExpiresAtMs" to expiresAtMs,
+                    "planSource" to PlanSource.PAYMENT,
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
             )
@@ -1131,14 +1203,35 @@ class RedActivaRepository(
         }
     }
 
-    suspend fun setUserPlanByAdmin(targetUid: String, tier: PlanTier): Result<Unit> {
+    suspend fun setUserPlanByAdmin(
+        targetUid: String,
+        tier: PlanTier,
+        durationDays: Int = 0,
+        source: String = PlanSource.MANUAL,
+        existingExpiresAtMs: Long = 0L
+    ): Result<Unit> {
         val path = "users/$targetUid"
         return try {
             requireUserId()
             requireAdmin()
+            val nowMs = System.currentTimeMillis()
+            val expiresAtMs = when {
+                tier == PlanTier.FREE -> 0L
+                durationDays > 0 -> {
+                    val baseMs = if (tier == PlanTier.PLUS && existingExpiresAtMs > nowMs) {
+                        existingExpiresAtMs
+                    } else {
+                        nowMs
+                    }
+                    baseMs + durationDays.toLong() * DAY_MS
+                }
+                else -> 0L
+            }
             db.collection("users").document(targetUid).update(
                 mapOf(
                     "planTier" to tier.name,
+                    "planExpiresAtMs" to expiresAtMs,
+                    "planSource" to source,
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
             ).await()
@@ -2038,9 +2131,10 @@ class RedActivaRepository(
             require(cleanCode.length >= 4 && cleanCode.matches(Regex("^[A-Z0-9_\\-]+$"))) {
                 "Ingresá un código familiar válido (ej. ${profile.inviteCode})."
             }
-            if (!profile.hasPlusAccess && currentLinkedCount >= MAX_FREE_FAMILY_LINKS) {
+            val effectivePlan = resolveEffectivePlan(profile)
+            if (!effectivePlan.isPlusOrTrial && currentLinkedCount >= MAX_FREE_FAMILY_LINKS) {
                 throw IllegalStateException(
-                    "En Plan Vecino gratis podés enlazar hasta $MAX_FREE_FAMILY_LINKS familiares. Pasá a Plan Familia Plus para agregar más."
+                    "En Plan Vecino gratis podés enlazar hasta $MAX_FREE_FAMILY_LINKS familiares. Tus vínculos actuales siguen activos; pasá a Plan Familia Plus para agregar más."
                 )
             }
 

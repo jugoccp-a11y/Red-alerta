@@ -42,7 +42,12 @@ service cloud.firestore {
              data.address is string && data.address.size() >= 4 && data.address.size() <= 120 &&
              data.latitude is number && data.latitude >= -90 && data.latitude <= 90 &&
              data.longitude is number && data.longitude >= -180 && data.longitude <= 180 &&
-             data.planTier in ['FREE', 'PLUS'] &&
+             data.planTier in ['FREE', 'TRIAL', 'PLUS'] &&
+             (!('planExpiresAtMs' in data) || (data.planExpiresAtMs is int && data.planExpiresAtMs >= 0)) &&
+             (!('planSource' in data) || (data.planSource is string && data.planSource in ['', 'MANUAL', 'REFERRAL_TRIAL', 'PAYMENT', 'CODE'])) &&
+             (!('referralTrialUsed' in data) || data.referralTrialUsed is bool) &&
+             (!('referralTrialGrantedAtMs' in data) || (data.referralTrialGrantedAtMs is int && data.referralTrialGrantedAtMs >= 0)) &&
+             (!('referralTrialLinkId' in data) || (data.referralTrialLinkId is string && data.referralTrialLinkId.size() <= 128)) &&
              (!('redeemedCode' in data) || (data.redeemedCode is string && data.redeemedCode.size() <= 40)) &&
              data.inviteCode is string && data.inviteCode.size() >= 4 && data.inviteCode.size() <= 16 &&
              (!('invitedByCode' in data) || (data.invitedByCode is string && data.invitedByCode.size() <= 16)) &&
@@ -377,7 +382,11 @@ service cloud.firestore {
                        isValidUserProfile(incoming()) &&
                        incoming().userId == existing().userId &&
                        incoming().createdAt == existing().createdAt &&
-                       incoming().diff(existing()).affectedKeys().hasOnly(['planTier', 'updatedAt'])
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'planTier', 'planExpiresAtMs', 'planSource',
+                         'referralTrialUsed', 'referralTrialGrantedAtMs', 'referralTrialLinkId',
+                         'updatedAt'
+                       ])
                      ) || (
                        isSignedIn() &&
                        request.auth.uid == userId &&
@@ -387,24 +396,63 @@ service cloud.firestore {
                        incoming().createdAt == existing().createdAt &&
                        incoming().diff(existing()).affectedKeys().hasOnly([
                          'fullName', 'phone', 'municipality', 'barrioId', 'barrioName',
-                         'address', 'latitude', 'longitude', 'planTier', 'redeemedCode',
+                         'address', 'latitude', 'longitude', 'planTier', 'planExpiresAtMs',
+                         'planSource', 'referralTrialUsed', 'referralTrialGrantedAtMs',
+                         'referralTrialLinkId', 'redeemedCode',
                          'invitedNeighborsCount', 'trustedContactName', 'trustedContactPhone',
                          'medicalConditions', 'medications', 'medicalNotes',
                          'updatedAt'
                        ]) &&
                        (
-                         (incoming().planTier == existing().planTier &&
-                          !('redeemedCode' in incoming().diff(existing()).affectedKeys())) ||
-                         (existing().planTier == 'PLUS' &&
-                          incoming().planTier == 'FREE' &&
-                          !('redeemedCode' in incoming().diff(existing()).affectedKeys())) ||
-                         (incoming().planTier == 'PLUS' &&
-                          incoming().redeemedCode is string &&
-                          isValidId(incoming().redeemedCode) &&
-                          exists(/databases/$(database)/documents/activation_codes/$(incoming().redeemedCode)) &&
-                          get(/databases/$(database)/documents/activation_codes/$(incoming().redeemedCode)).data.used == false &&
-                          getAfter(/databases/$(database)/documents/activation_codes/$(incoming().redeemedCode)).data.used == true &&
-                          getAfter(/databases/$(database)/documents/activation_codes/$(incoming().redeemedCode)).data.usedByUid == request.auth.uid)
+                         !incoming().diff(existing()).affectedKeys().hasAny([
+                           'planTier', 'planExpiresAtMs', 'planSource',
+                           'referralTrialUsed', 'referralTrialGrantedAtMs', 'referralTrialLinkId',
+                           'redeemedCode'
+                         ]) ||
+                         (
+                           existing().planTier in ['TRIAL', 'PLUS'] &&
+                           incoming().planTier == 'FREE' &&
+                           !incoming().diff(existing()).affectedKeys().hasAny([
+                             'planSource', 'referralTrialUsed', 'referralTrialGrantedAtMs',
+                             'referralTrialLinkId', 'redeemedCode'
+                           ]) &&
+                           (!('planExpiresAtMs' in incoming().diff(existing()).affectedKeys()) ||
+                            incoming().planExpiresAtMs == 0)
+                         ) ||
+                         (
+                           incoming().planTier == 'PLUS' &&
+                           !incoming().diff(existing()).affectedKeys().hasAny([
+                             'referralTrialUsed', 'referralTrialGrantedAtMs', 'referralTrialLinkId'
+                           ]) &&
+                           (!('planSource' in incoming().diff(existing()).affectedKeys()) ||
+                            incoming().planSource == 'CODE') &&
+                           (!('planExpiresAtMs' in incoming().diff(existing()).affectedKeys()) ||
+                            (incoming().planExpiresAtMs > request.time.toMillis() &&
+                             incoming().planExpiresAtMs <= request.time.toMillis() + 2678400000)) &&
+                           incoming().redeemedCode is string &&
+                           isValidId(incoming().redeemedCode) &&
+                           exists(/databases/$(database)/documents/activation_codes/$(incoming().redeemedCode)) &&
+                           get(/databases/$(database)/documents/activation_codes/$(incoming().redeemedCode)).data.used == false &&
+                           getAfter(/databases/$(database)/documents/activation_codes/$(incoming().redeemedCode)).data.used == true &&
+                           getAfter(/databases/$(database)/documents/activation_codes/$(incoming().redeemedCode)).data.usedByUid == request.auth.uid
+                         ) ||
+                         (
+                           (!('referralTrialUsed' in existing()) || existing().referralTrialUsed == false) &&
+                           incoming().referralTrialUsed == true &&
+                           incoming().planTier == 'TRIAL' &&
+                           incoming().planSource == 'REFERRAL_TRIAL' &&
+                           !('redeemedCode' in incoming().diff(existing()).affectedKeys()) &&
+                           incoming().planExpiresAtMs > request.time.toMillis() &&
+                           incoming().planExpiresAtMs <= request.time.toMillis() + 608400000 &&
+                           incoming().referralTrialGrantedAtMs >= request.time.toMillis() - 3600000 &&
+                           incoming().referralTrialGrantedAtMs <= request.time.toMillis() + 3600000 &&
+                           incoming().referralTrialLinkId is string &&
+                           isValidId(incoming().referralTrialLinkId) &&
+                           exists(/databases/$(database)/documents/family_links/$(incoming().referralTrialLinkId)) &&
+                           get(/databases/$(database)/documents/family_links/$(incoming().referralTrialLinkId)).data.status == 'ACTIVE' &&
+                           get(/databases/$(database)/documents/family_links/$(incoming().referralTrialLinkId)).data.targetUid == request.auth.uid &&
+                           get(/databases/$(database)/documents/family_links/$(incoming().referralTrialLinkId)).data.requesterUid != request.auth.uid
+                         )
                        )
                      );
 

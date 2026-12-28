@@ -117,17 +117,21 @@ import com.example.data.ActiveZoneInfo
 import com.example.data.FamilyLink
 import com.example.data.FamilyLiveLocation
 import com.example.data.FamilyQuickMessage
+import com.example.data.DEFAULT_PLUS_ARS
 import com.example.data.GeoUtils
 import com.example.data.HabitualSafeZone
 import com.example.data.MAX_FREE_FAMILY_LINKS
 import com.example.data.TrafficLightStatus
 import com.example.data.UserProfile
 import com.example.data.WalkSession
+import com.example.data.resolveEffectivePlan
 import com.example.ui.components.BarrioStreetMap
 import com.example.ui.components.FeatureGuideBottomSheet
 import com.example.ui.components.FeatureGuideEntry
 import com.example.ui.components.HelpPillButton
 import com.example.ui.components.MapPinItem
+import com.example.ui.components.PlusUpsellDialog
+import com.example.ui.components.PlusUpsellReason
 import com.example.ui.components.ShieldSectionCard
 import com.example.ui.theme.CautionAmber
 import com.example.ui.theme.CivicSky
@@ -217,6 +221,7 @@ fun FamiliaScreen(
     onAcknowledgeArrivalOkAndCloseChat: (FamilyLink) -> Unit,
     onGoToPlansTab: () -> Unit,
     updateUrl: String = "",
+    plusMonthlyArs: Long = DEFAULT_PLUS_ARS,
     onStartMeetupEnCamino: (link: FamilyLink, durationMinutes: Long, targetLat: Double?, targetLng: Double?) -> Unit = { _, _, _, _ -> }
 ) {
     val context = LocalContext.current
@@ -247,6 +252,7 @@ fun FamiliaScreen(
     var avatarTargetLinkId by remember { mutableStateOf<String?>(null) }
     var avatarVersion by remember { mutableIntStateOf(0) }
     var showFamilyGuideSheet by remember { mutableStateOf(false) }
+    var upsellReason by remember { mutableStateOf<PlusUpsellReason?>(null) }
 
     val familyGuideEntries = remember {
         listOf(
@@ -307,7 +313,8 @@ fun FamiliaScreen(
         avatarTargetLinkId = null
     }
 
-    val reachedFreeLimit = !profile.hasPlusAccess && familyLinks.size >= MAX_FREE_FAMILY_LINKS
+    val effectivePlan = remember(profile) { resolveEffectivePlan(profile) }
+    val reachedFreeLimit = !effectivePlan.isPlusOrTrial && familyLinks.size >= MAX_FREE_FAMILY_LINKS
 
     Box(modifier = Modifier.fillMaxSize()) {
         Column(
@@ -360,7 +367,13 @@ fun FamiliaScreen(
                     label = "?"
                 )
                 Button(
-                    onClick = { showAddFamilyDialog = true },
+                    onClick = {
+                        if (reachedFreeLimit) {
+                            upsellReason = PlusUpsellReason.THIRD_RELATIVE
+                        } else {
+                            showAddFamilyDialog = true
+                        }
+                    },
                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                     modifier = Modifier
                         .defaultMinSize(minHeight = 46.dp)
@@ -929,6 +942,8 @@ fun FamiliaScreen(
                                     onClick = {
                                         if (isEnCaminoWithThisRel) {
                                             onOpenLiveFamilyMap(link)
+                                        } else if (!effectivePlan.isPlusOrTrial) {
+                                            upsellReason = PlusUpsellReason.LIVE_GPS_TRACKING
                                         } else {
                                             meetupTargetLink = link
                                         }
@@ -1145,6 +1160,24 @@ fun FamiliaScreen(
         )
     }
 
+    // Diálogo suave de mejora a Plan Familia Plus (sin presiones ni bloqueos de emergencia)
+    upsellReason?.let { reason ->
+        PlusUpsellDialog(
+            reason = reason,
+            canClaimReferralTrial = !profile.referralTrialUsed,
+            plusMonthlyArs = plusMonthlyArs,
+            onInviteForTrial = {
+                upsellReason = null
+                EmergencyActions.shareFamilyCode(context, profile.inviteCode, profile.fullName)
+            },
+            onViewPlans = {
+                upsellReason = null
+                onGoToPlansTab()
+            },
+            onDismiss = { upsellReason = null }
+        )
+    }
+
     // Diálogo para crear zona habitual automática
     if (showAddZoneDialog) {
         AddHabitualZoneDialog(
@@ -1287,7 +1320,11 @@ fun FamiliaScreen(
             onDismiss = { actionSheetLinkId = null },
             onToggleShareLiveLocation = {
                 actionSheetLinkId = null
-                onToggleShareLiveLocation(sheetLink)
+                if (!iAmSharingToRel && !effectivePlan.isPlusOrTrial) {
+                    upsellReason = PlusUpsellReason.LIVE_GPS_TRACKING
+                } else {
+                    onToggleShareLiveLocation(sheetLink)
+                }
             },
             onRequestLiveLocation = {
                 actionSheetLinkId = null
@@ -1308,7 +1345,11 @@ fun FamiliaScreen(
             },
             onStartMeetupEnCamino = {
                 actionSheetLinkId = null
-                meetupTargetLink = sheetLink
+                if (!effectivePlan.isPlusOrTrial) {
+                    upsellReason = PlusUpsellReason.LIVE_GPS_TRACKING
+                } else {
+                    meetupTargetLink = sheetLink
+                }
             },
             onOpenQuickChat = {
                 actionSheetLinkId = null
@@ -1316,7 +1357,11 @@ fun FamiliaScreen(
             },
             onOpenRelativeZones = {
                 actionSheetLinkId = null
-                onOpenRelativeZones(sheetLink)
+                if (!effectivePlan.isPlusOrTrial) {
+                    upsellReason = PlusUpsellReason.RELATIVE_ZONES
+                } else {
+                    onOpenRelativeZones(sheetLink)
+                }
             },
             onCallPhone = {
                 actionSheetLinkId = null

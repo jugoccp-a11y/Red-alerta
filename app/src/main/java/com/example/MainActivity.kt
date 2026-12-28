@@ -270,34 +270,55 @@ class MainActivity : ComponentActivity() {
             keyCode == KeyEvent.KEYCODE_VOLUME_DOWN ||
             keyCode == KeyEvent.KEYCODE_VOLUME_MUTE
         ) {
-            silenceAllActiveSirens()
+            if (EmergencyAudioController.isEmergencyPlaying()) {
+                val activeId = EmergencyAudioController.activeAlertId
+                silenceAlertOnly(activeId)
+            }
         }
         return super.onKeyDown(keyCode, event)
     }
 
-    private fun silenceAllActiveSirens() {
-        EmergencyAudioController.stopAll()
+    private fun silenceAlertOnly(alertId: String?) {
+        if (!alertId.isNullOrBlank()) {
+            AlertMonitorPrefs.markAlertSilenced(this, alertId)
+            AlertNotificationHelper.markEmergencyNotificationSilenced(this, alertId)
+            EmergencyAudioController.stopIfAlert(alertId)
+        } else {
+            val currentId = EmergencyAudioController.activeAlertId
+            if (!currentId.isNullOrBlank()) {
+                AlertMonitorPrefs.markAlertSilenced(this, currentId)
+                AlertNotificationHelper.markEmergencyNotificationSilenced(this, currentId)
+            }
+            EmergencyAudioController.stopAll()
+        }
         activeStopSirenAction?.invoke()
         if (AlertMonitorPrefs.isEnabled(this)) {
             runCatching {
                 startService(
                     Intent(this, RedActivaAlertMonitorService::class.java).apply {
                         action = RedActivaAlertMonitorService.ACTION_STOP_SIREN
+                        if (!alertId.isNullOrBlank()) {
+                            putExtra(AlertNotificationHelper.EXTRA_ALERT_ID, alertId)
+                        }
                     }
                 )
             }
         }
     }
 
+    private fun silenceAllActiveSirens() {
+        silenceAlertOnly(EmergencyAudioController.activeAlertId)
+    }
+
     private fun consumeIntentExtras(intent: Intent?) {
         val alertId = intent?.getStringExtra(AlertNotificationHelper.EXTRA_ALERT_ID)
         pendingNotificationAlertId = alertId
         if (!alertId.isNullOrBlank()) {
-            silenceAllActiveSirens()
+            silenceAlertOnly(alertId)
         }
         if (intent?.getBooleanExtra(AlertNotificationHelper.EXTRA_OPEN_FAMILY_TAB, false) == true) {
             pendingOpenFamilyTab = true
-            silenceAllActiveSirens()
+            silenceAlertOnly(EmergencyAudioController.activeAlertId)
         }
     }
 
@@ -620,7 +641,9 @@ private fun AuthenticatedShell(
                     onConsumeNotificationAlertId = onConsumeNotificationAlertId,
                     onConsumeOpenFamilyTab = onConsumeOpenFamilyTab,
                     onOpenAlert = { alert ->
-                        onSilenceAllSirens()
+                        AlertMonitorPrefs.markAlertSilenced(context, alert.id)
+                        AlertNotificationHelper.markEmergencyNotificationSilenced(context, alert.id)
+                        EmergencyAudioController.stopIfAlert(alert.id)
                         localAlertPlayer.stopEmergencyOnly()
                         viewModel.selectAlert(alert.id)
                         if (!alert.silentMode) {
@@ -635,7 +658,12 @@ private fun AuthenticatedShell(
                     },
                     onStartSimulacro = {
                         viewModel.startLocalSimulacro(profile)
-                        localAlertPlayer.startSirenAndVibration(scope, durationMillis = 600_000L)
+                        AlertMonitorPrefs.clearSilencedAlert(context, "simulacro_local_1")
+                        localAlertPlayer.startSirenAndVibration(
+                            scope = scope,
+                            durationMillis = Long.MAX_VALUE,
+                            alertId = "simulacro_local_1"
+                        )
                         val sampleAlert = PanicAlert(
                             id = "simulacro_local_1",
                             userId = profile.userId,
@@ -659,11 +687,16 @@ private fun AuthenticatedShell(
                             context = context,
                             alert = sampleAlert,
                             distanceMeters = simDist,
-                            activatedAtMs = System.currentTimeMillis()
+                            activatedAtMs = System.currentTimeMillis(),
+                            silenced = false
                         )
                     },
-                    onPlayBalancedAlarm = {
-                        localAlertPlayer.startSirenAndVibration(scope, durationMillis = 600_000L)
+                    onPlayBalancedAlarm = { alertId ->
+                        localAlertPlayer.startSirenAndVibration(
+                            scope = scope,
+                            durationMillis = Long.MAX_VALUE,
+                            alertId = alertId
+                        )
                     },
                     onPlayArrivalOkChime = {
                         localAlertPlayer.playArrivalOkChime(scope)
@@ -744,7 +777,7 @@ private fun RedActivaMainContent(
     onOpenAlert: (PanicAlert) -> Unit,
     onCloseAlertScreen: () -> Unit,
     onStartSimulacro: () -> Unit,
-    onPlayBalancedAlarm: () -> Unit,
+    onPlayBalancedAlarm: (alertId: String?) -> Unit,
     onPlayArrivalOkChime: () -> Unit,
     onStopSiren: () -> Unit,
     viewModel: RedActivaViewModel,
@@ -755,6 +788,7 @@ private fun RedActivaMainContent(
 
     var activeTab by rememberSaveable { mutableStateOf(MainTab.RADAR) }
     var showAccountScreen by rememberSaveable { mutableStateOf(false) }
+    var openPlansDirectly by rememberSaveable { mutableStateOf(false) }
     var showPrivacyPolicy by rememberSaveable { mutableStateOf(false) }
     var showCreateReportDialog by remember { mutableStateOf(false) }
     var showWalkSetupDialog by remember { mutableStateOf(false) }
@@ -1000,6 +1034,26 @@ private fun RedActivaMainContent(
         }
     }
 
+    // Única fuente de verdad para vencimientos, prueba automática por referido y caché de alertas de batería crítica (<15%)
+    LaunchedEffect(
+        profile.userId,
+        profile.planTier,
+        profile.planExpiresAtMs,
+        profile.referralTrialUsed,
+        familyLinks
+    ) {
+        val effective = com.example.data.resolveEffectivePlan(profile)
+        AlertMonitorPrefs.setCachedPlusActive(context, effective.isPlusOrTrial)
+        viewModel.checkAndHandlePlanLifecycle(profile, familyLinks)
+    }
+
+    // Auto-limpieza silenciosa cuando el administrador carga la lista de usuarios
+    LaunchedEffect(isOwnerAdmin, adminUsers) {
+        if (isOwnerAdmin && adminUsers.isNotEmpty()) {
+            viewModel.cleanupExpiredUsersAdmin(adminUsers)
+        }
+    }
+
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner, activeZone.barrioId, activeZone.municipality) {
         val observer = LifecycleEventObserver { _, event ->
@@ -1023,8 +1077,10 @@ private fun RedActivaMainContent(
         val activeIds = activeAlertsInBarrio.map { it.id }.toSet()
 
         alerts.filter { it.id !in activeIds }.forEach {
+            EmergencyAudioController.stopIfAlert(it.id)
             AlertNotificationHelper.cancelEmergencyNotification(context, it.id)
             AlertMonitorPrefs.unmarkAlert(context, it.id)
+            AlertMonitorPrefs.clearSilencedAlert(context, it.id)
         }
 
         val missingTimes = activeAlertsInBarrio.filter { it.id !in alertFirstSeenMs }
@@ -1041,11 +1097,12 @@ private fun RedActivaMainContent(
         val freshToRing = barrioIncoming.filter { AlertMonitorPrefs.markAlertNotifiedIfNew(context, it.id) }
         if (freshToRing.isNotEmpty()) {
             val top = freshToRing.first()
+            val alreadySilenced = AlertMonitorPrefs.isAlertSilenced(context, top.id)
             val dist = GeoUtils.distanceMeters(activeZone.centerLat, activeZone.centerLng, top.latitude, top.longitude)
             val activatedMs = top.createdAt?.toDate()?.time ?: updatedFirstSeen[top.id] ?: now
-            AlertNotificationHelper.showEmergencyNotification(context, top, dist, activatedMs)
-            if (!top.silentMode) {
-                onPlayBalancedAlarm()
+            AlertNotificationHelper.showEmergencyNotification(context, top, dist, activatedMs, silenced = alreadySilenced)
+            if (!top.silentMode && !alreadySilenced) {
+                onPlayBalancedAlarm(top.id)
             }
         }
     }
@@ -1204,7 +1261,7 @@ private fun RedActivaMainContent(
                             title = "\u2757 ${loc.displayName} no confirmó llegada",
                             message = "Se cumplió el tiempo de 'Volviendo a Casa' (${loc.transportLabel}). Última zona: ${loc.locationLabel.ifBlank { loc.destinationLabel }}."
                         )
-                        onPlayBalancedAlarm()
+                        onPlayBalancedAlarm("walk_overdue_${loc.userId}_$sessionKey")
                     }
                 }
                 "ARRIVED" -> {
@@ -1302,7 +1359,11 @@ private fun RedActivaMainContent(
             isSimulacro = isSim,
             activatedAtMs = activatedMs,
             onBack = onCloseAlertScreen,
-            onStopSiren = onStopSiren,
+            onStopSiren = {
+                AlertMonitorPrefs.markAlertSilenced(context, openedAlert.id)
+                AlertNotificationHelper.markEmergencyNotificationSilenced(context, openedAlert.id)
+                onStopSiren()
+            },
             onMarkCalled911 = { viewModel.markCalled911(openedAlert.id, profile.fullName) },
             onResolveAlert = {
                 onStopSiren()
@@ -1757,7 +1818,9 @@ private fun RedActivaMainContent(
                     onDowngradeToFree = { viewModel.downgradeToFreePlan() },
                     onApprovePlusRequestAdmin = { req -> viewModel.approvePlusRequestAdmin(req) },
                     onRejectPlusRequestAdmin = { id -> viewModel.rejectPlusRequestAdmin(id) },
-                    onSetUserPlanAdmin = { uid, name, tier -> viewModel.setUserPlanAdmin(uid, name, tier) },
+                    onSetUserPlanAdmin = { uid, name, tier, durationDays, existingExpiresAtMs ->
+                        viewModel.setUserPlanAdmin(uid, name, tier, durationDays, com.example.data.PlanSource.MANUAL, existingExpiresAtMs)
+                    },
                     onDeleteUserAdmin = { uid, name, code -> viewModel.deleteUserAdmin(uid, name, code) },
                     onGenerateActivationCodeAdmin = { note, onCreated -> viewModel.generateActivationCodeAdmin(note, onCreated) },
                     onUpdateSponsorStatusAdmin = { id, active, status -> viewModel.updateSponsorStatusAdmin(id, active, status) },
@@ -1788,6 +1851,8 @@ private fun RedActivaMainContent(
                     darkThemeEnabled = darkThemeEnabled,
                     onToggleDarkTheme = onToggleDarkTheme,
                     onOpenPrivacyPolicy = { showPrivacyPolicy = true },
+                    openPlansDirectly = openPlansDirectly,
+                    onConsumeOpenPlans = { openPlansDirectly = false },
                     onSignOut = onSignOut
                 )
             } else {
@@ -2000,8 +2065,12 @@ private fun RedActivaMainContent(
                                     viewModel.selectQuickChatLink(null)
                                 }
                             },
-                            onGoToPlansTab = { showAccountScreen = true },
+                            onGoToPlansTab = {
+                                openPlansDirectly = true
+                                showAccountScreen = true
+                            },
                             updateUrl = effectiveUpdateUrl,
+                            plusMonthlyArs = monetizationConfig?.plusMonthlyArs?.takeIf { it > 0L } ?: com.example.data.DEFAULT_PLUS_ARS,
                             onStartMeetupEnCamino = { link, durationMins, targetLat, targetLng ->
                                 val origLat = liveGpsFix?.latitude ?: activeZone.centerLat
                                 val origLng = liveGpsFix?.longitude ?: activeZone.centerLng

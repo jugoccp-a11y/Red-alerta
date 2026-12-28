@@ -23,6 +23,7 @@ import com.example.data.MunicipalityChatMessage
 import com.example.data.NeighborhoodSponsor
 import com.example.data.PANIC_RADIUS_METERS
 import com.example.data.PanicAlert
+import com.example.data.PlanSource
 import com.example.data.PlanTier
 import com.example.data.PlusRequest
 import com.example.data.REPORT_MAP_TTL_MS
@@ -33,6 +34,7 @@ import com.example.data.ReportComment
 import com.example.data.TrafficLightStatus
 import com.example.data.UserProfile
 import com.example.data.WalkSession
+import com.example.data.resolveEffectivePlan
 import com.example.utils.GpsFixResult
 import com.example.utils.MunicipalBulletinFetcher
 import com.google.firebase.firestore.FirebaseFirestoreException
@@ -1572,13 +1574,89 @@ class RedActivaViewModel(
         }
     }
 
-    fun setUserPlanAdmin(targetUid: String, targetName: String, tier: PlanTier) {
+    private val attemptedLifecycleKeys = mutableSetOf<String>()
+
+    fun checkAndHandlePlanLifecycle(profile: UserProfile, familyLinks: List<FamilyLink>) {
+        if (profile.userId.isBlank()) return
+        val nowMs = System.currentTimeMillis()
+        val effective = resolveEffectivePlan(profile, nowMs)
+
+        // 1. Auto-degradación silenciosa si el plan o prueba venció
+        if (effective.isExpired && profile.planTier != PlanTier.FREE.name) {
+            val expKey = "exp_${profile.userId}_${profile.planExpiresAtMs}_${profile.planTier}"
+            if (attemptedLifecycleKeys.add(expKey)) {
+                viewModelScope.launch {
+                    repository.downgradeExpiredPlanIfNeeded(profile, nowMs)
+                }
+            }
+            return
+        }
+
+        // 2. Prueba gratis automática de 7 días al vincular realmente un familiar con tu código RA-XXXX
+        if (!profile.referralTrialUsed) {
+            val realAcceptedLink = familyLinks.firstOrNull { link ->
+                link.isAccepted &&
+                    link.targetUid == profile.userId &&
+                    link.requesterUid.isNotBlank() &&
+                    link.requesterUid != profile.userId &&
+                    link.id.isNotBlank()
+            }
+            if (realAcceptedLink != null) {
+                val refKey = "ref_${profile.userId}_${realAcceptedLink.id}"
+                if (attemptedLifecycleKeys.add(refKey)) {
+                    viewModelScope.launch {
+                        repository.claimReferralTrialIfEligible(profile, realAcceptedLink.id, nowMs)
+                            .onSuccess { granted ->
+                                if (granted) {
+                                    _actionMessage.value = "¡Tu familiar se sumó con tu código! Se activaron tus 7 días gratis de Familia Plus."
+                                }
+                            }
+                    }
+                }
+            }
+        }
+    }
+
+    fun cleanupExpiredUsersAdmin(users: List<UserProfile>) {
+        val nowMs = System.currentTimeMillis()
+        val expiredUsers = users.filter { user ->
+            user.planTier != PlanTier.FREE.name && resolveEffectivePlan(user, nowMs).isExpired
+        }
+        expiredUsers.forEach { user ->
+            val key = "adm_exp_${user.userId}_${user.planExpiresAtMs}_${user.planTier}"
+            if (attemptedLifecycleKeys.add(key)) {
+                viewModelScope.launch {
+                    repository.downgradeExpiredPlanIfNeeded(user, nowMs)
+                }
+            }
+        }
+    }
+
+    fun setUserPlanAdmin(
+        targetUid: String,
+        targetName: String,
+        tier: PlanTier,
+        durationDays: Int = 0,
+        source: String = PlanSource.MANUAL,
+        existingExpiresAtMs: Long = 0L
+    ) {
         viewModelScope.launch {
             _isBusy.value = true
-            val res = repository.setUserPlanByAdmin(targetUid, tier)
+            val res = repository.setUserPlanByAdmin(
+                targetUid = targetUid,
+                tier = tier,
+                durationDays = durationDays,
+                source = source,
+                existingExpiresAtMs = existingExpiresAtMs
+            )
             _isBusy.value = false
             res.onSuccess {
-                _actionMessage.value = "Plan de $targetName actualizado a ${tier.label}."
+                _actionMessage.value = when {
+                    tier == PlanTier.TRIAL -> "Prueba de $durationDays días activada para $targetName."
+                    tier == PlanTier.PLUS && durationDays > 0 -> "Plan Plus ($durationDays días) actualizado para $targetName."
+                    tier == PlanTier.FREE -> "$targetName pasó a Plan Vecino (Gratis)."
+                    else -> "Plan de $targetName actualizado a ${tier.label}."
+                }
             }.onFailure {
                 _actionMessage.value = it.localizedMessage ?: "No se pudo actualizar el plan"
             }

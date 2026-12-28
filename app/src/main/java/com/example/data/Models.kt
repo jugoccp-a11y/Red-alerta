@@ -25,7 +25,104 @@ const val DEFAULT_SPONSOR_ARS = 5000L
 
 enum class PlanTier(val label: String) {
     FREE("Plan Vecino (Gratis)"),
+    TRIAL("Prueba Familia Plus (7 días gratis)"),
     PLUS("Plan Familia Plus ($1.900 ARS/mes)")
+}
+
+object PlanSource {
+    const val MANUAL = "MANUAL"
+    const val REFERRAL_TRIAL = "REFERRAL_TRIAL"
+    const val PAYMENT = "PAYMENT"
+    const val CODE = "CODE"
+}
+
+const val TRIAL_DURATION_MS = 7L * 24L * 60L * 60L * 1000L
+const val DAY_MS = 24L * 60L * 60L * 1000L
+
+data class EffectivePlanStatus(
+    val effectiveTier: PlanTier,
+    val rawTier: PlanTier,
+    val isExpired: Boolean,
+    val expiresAtMs: Long,
+    val remainingDays: Int,
+    val remainingHours: Int,
+    val source: String,
+    val isPlusOrTrial: Boolean
+) {
+    val sourceLabel: String
+        get() = when (source) {
+            PlanSource.REFERRAL_TRIAL -> "Referido"
+            PlanSource.PAYMENT -> "Pago"
+            PlanSource.CODE -> "Código"
+            PlanSource.MANUAL -> "Manual"
+            else -> ""
+        }
+}
+
+fun resolveEffectivePlan(
+    user: UserProfile,
+    nowMs: Long = System.currentTimeMillis()
+): EffectivePlanStatus {
+    val rawTier = enumValues<PlanTier>().firstOrNull { it.name == user.planTier } ?: PlanTier.FREE
+    val expiresAtMs = user.planExpiresAtMs
+    return when {
+        expiresAtMs > 0L && nowMs >= expiresAtMs -> EffectivePlanStatus(
+            effectiveTier = PlanTier.FREE,
+            rawTier = rawTier,
+            isExpired = rawTier != PlanTier.FREE,
+            expiresAtMs = expiresAtMs,
+            remainingDays = 0,
+            remainingHours = 0,
+            source = user.planSource,
+            isPlusOrTrial = false
+        )
+        expiresAtMs > nowMs -> {
+            val diffMs = expiresAtMs - nowMs
+            val hours = ((diffMs + 3_599_999L) / 3_600_000L).toInt().coerceAtLeast(1)
+            val days = ((diffMs + 86_399_999L) / 86_400_000L).toInt().coerceAtLeast(1)
+            val eff = if (rawTier == PlanTier.TRIAL) PlanTier.TRIAL else PlanTier.PLUS
+            EffectivePlanStatus(
+                effectiveTier = eff,
+                rawTier = rawTier,
+                isExpired = false,
+                expiresAtMs = expiresAtMs,
+                remainingDays = days,
+                remainingHours = hours,
+                source = user.planSource,
+                isPlusOrTrial = true
+            )
+        }
+        rawTier == PlanTier.TRIAL -> EffectivePlanStatus(
+            effectiveTier = PlanTier.FREE,
+            rawTier = rawTier,
+            isExpired = true,
+            expiresAtMs = 0L,
+            remainingDays = 0,
+            remainingHours = 0,
+            source = user.planSource,
+            isPlusOrTrial = false
+        )
+        rawTier == PlanTier.PLUS -> EffectivePlanStatus(
+            effectiveTier = PlanTier.PLUS,
+            rawTier = rawTier,
+            isExpired = false,
+            expiresAtMs = 0L,
+            remainingDays = 0,
+            remainingHours = 0,
+            source = user.planSource,
+            isPlusOrTrial = true
+        )
+        else -> EffectivePlanStatus(
+            effectiveTier = PlanTier.FREE,
+            rawTier = rawTier,
+            isExpired = false,
+            expiresAtMs = 0L,
+            remainingDays = 0,
+            remainingHours = 0,
+            source = user.planSource,
+            isPlusOrTrial = false
+        )
+    }
 }
 
 enum class EmergencyType(val label: String, val shortLabel: String, val incidentPhrase: String) {
@@ -61,6 +158,11 @@ data class UserProfile(
     val latitude: Double = -34.6037,
     val longitude: Double = -58.3816,
     val planTier: String = PlanTier.FREE.name,
+    val planExpiresAtMs: Long = 0L,
+    val planSource: String = "",
+    val referralTrialUsed: Boolean = false,
+    val referralTrialGrantedAtMs: Long = 0L,
+    val referralTrialLinkId: String = "",
     val redeemedCode: String = "",
     val inviteCode: String = "",
     val invitedByCode: String = "",
@@ -74,10 +176,10 @@ data class UserProfile(
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
     val tierEnum: PlanTier
-        get() = enumValues<PlanTier>().firstOrNull { it.name == planTier } ?: PlanTier.FREE
+        get() = resolveEffectivePlan(this).effectiveTier
 
     val hasPlusAccess: Boolean
-        get() = tierEnum == PlanTier.PLUS
+        get() = resolveEffectivePlan(this).isPlusOrTrial
 
     val hasMedicalInfo: Boolean
         get() = medicalConditions.isNotBlank() || medications.isNotBlank() || medicalNotes.isNotBlank()

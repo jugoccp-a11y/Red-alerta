@@ -62,6 +62,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -89,6 +90,7 @@ import com.example.data.NeighborhoodSponsor
 import com.example.data.PlanTier
 import com.example.data.PlusRequest
 import com.example.data.UserProfile
+import com.example.data.resolveEffectivePlan
 import com.example.service.RedActivaAlertMonitorService
 import com.example.ui.components.EmergencyTutorialsAccordionList
 import com.example.ui.components.OwnerAdminPanelContent
@@ -100,6 +102,9 @@ import com.example.ui.theme.PanicCrimson
 import com.example.ui.theme.SafeEmerald
 import com.example.utils.AlertMonitorPrefs
 import com.example.utils.EmergencyActions
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 private val MEDICAL_CONDITION_PRESETS = listOf(
     "Hipertensión",
@@ -133,7 +138,7 @@ fun AccountNetworkScreen(
     onDowngradeToFree: () -> Unit,
     onApprovePlusRequestAdmin: (PlusRequest) -> Unit,
     onRejectPlusRequestAdmin: (String) -> Unit,
-    onSetUserPlanAdmin: (uid: String, name: String, tier: PlanTier) -> Unit,
+    onSetUserPlanAdmin: (uid: String, name: String, tier: PlanTier, durationDays: Int, existingExpiresAtMs: Long) -> Unit,
     onDeleteUserAdmin: (uid: String, name: String, inviteCode: String) -> Unit = { _, _, _ -> },
     onGenerateActivationCodeAdmin: (note: String, onCreated: (String) -> Unit) -> Unit,
     onUpdateSponsorStatusAdmin: (sponsorId: String, active: Boolean, status: String) -> Unit,
@@ -174,6 +179,8 @@ fun AccountNetworkScreen(
     darkThemeEnabled: Boolean = true,
     onToggleDarkTheme: (Boolean) -> Unit = {},
     onOpenPrivacyPolicy: () -> Unit = {},
+    openPlansDirectly: Boolean = false,
+    onConsumeOpenPlans: () -> Unit = {},
     onSignOut: () -> Unit
 ) {
     val context = LocalContext.current
@@ -195,12 +202,20 @@ fun AccountNetworkScreen(
 
     var guardExpanded by remember { mutableStateOf(false) }
     var medicalExpanded by remember { mutableStateOf(false) }
-    var planExpanded by remember { mutableStateOf(false) }
+    var planExpanded by remember(openPlansDirectly) { mutableStateOf(openPlansDirectly) }
     var adminExpanded by remember { mutableStateOf(false) }
     var inviteExpanded by remember { mutableStateOf(false) }
     var cameraExpanded by remember { mutableStateOf(false) }
     var tutorialsExpanded by remember { mutableStateOf(false) }
-    var moreToolsExpanded by remember { mutableStateOf(false) }
+    var moreToolsExpanded by remember(openPlansDirectly) { mutableStateOf(openPlansDirectly) }
+
+    LaunchedEffect(openPlansDirectly) {
+        if (openPlansDirectly) {
+            moreToolsExpanded = true
+            planExpanded = true
+            onConsumeOpenPlans()
+        }
+    }
 
     val mpAlias = monetizationConfig?.mpAlias?.takeIf { it.isNotBlank() } ?: DEFAULT_MP_ALIAS
     val plusMonthlyArs = monetizationConfig?.plusMonthlyArs?.takeIf { it > 0L } ?: DEFAULT_PLUS_ARS
@@ -482,14 +497,31 @@ fun AccountNetworkScreen(
 
         // 6. Más herramientas (agrupa secciones secundarias sin eliminar nada)
         item {
-            val isPlus = profile.hasPlusAccess
+            val effectivePlan = remember(profile) { resolveEffectivePlan(profile) }
+            val isPlus = effectivePlan.isPlusOrTrial
+            val isTrial = effectivePlan.effectiveTier == PlanTier.TRIAL
+            val dateFormatter = remember { SimpleDateFormat("dd/MM/yyyy", Locale("es", "AR")) }
+            val planStatusBadge = when {
+                isTrial -> "Prueba · ${effectivePlan.remainingDays}d"
+                isPlus && effectivePlan.expiresAtMs > 0L -> "Plus · ${effectivePlan.remainingDays}d"
+                isPlus -> "Plus ✔"
+                effectivePlan.isExpired -> "Vencido"
+                else -> "Gratis"
+            }
+            val planSubtitle = when {
+                isTrial -> "Te quedan ${effectivePlan.remainingDays} ${if (effectivePlan.remainingDays == 1) "día" else "días"} gratis de Familia Plus"
+                isPlus && effectivePlan.expiresAtMs > 0L -> "Activo hasta el ${dateFormatter.format(Date(effectivePlan.expiresAtMs))}"
+                isPlus -> "Cuidado completo activo para toda tu familia"
+                effectivePlan.isExpired -> "Tu prueba terminó · seguís con Plan Vecino gratis y tus vínculos intactos"
+                else -> "$$plusMonthlyArs ARS/mes cubre el cuidado del grupo familiar"
+            }
             val latestRequest = myPlusRequests.firstOrNull()
             CollapsibleAccountSection(
                 icon = Icons.Filled.Apps,
                 accent = CivicSky,
                 title = "Más herramientas",
                 subtitle = "Planes, tutoriales en video y consultas",
-                statusBadge = if (isPlus) "Plus ✔" else "3 opciones",
+                statusBadge = if (isPlus) planStatusBadge else "3 opciones",
                 statusBadgeColor = if (isPlus) SafeEmerald else CivicSky,
                 expanded = moreToolsExpanded,
                 onToggle = { moreToolsExpanded = !moreToolsExpanded }
@@ -497,21 +529,58 @@ fun AccountNetworkScreen(
                 // Plan Vecino vs Plan Familia Plus
                 CollapsibleAccountSection(
                     icon = Icons.Filled.Star,
-                    accent = if (isPlus) SafeEmerald else CautionAmber,
-                    title = profile.tierEnum.label,
-                    subtitle = if (isPlus) "Familiares ilimitados y monitoreo prioritario" else "Activación verificada vía Mercado Pago o código único",
-                    statusBadge = if (isPlus) "Plus ✔" else "Gratis",
-                    statusBadgeColor = if (isPlus) SafeEmerald else CivicSky,
+                    accent = if (isTrial) CautionAmber else if (isPlus) SafeEmerald else CautionAmber,
+                    title = effectivePlan.effectiveTier.label,
+                    subtitle = planSubtitle,
+                    statusBadge = planStatusBadge,
+                    statusBadgeColor = when {
+                        isTrial -> CautionAmber
+                        isPlus -> SafeEmerald
+                        effectivePlan.isExpired -> PanicCrimson
+                        else -> CivicSky
+                    },
                     expanded = planExpanded,
                     onToggle = { planExpanded = !planExpanded }
                 ) {
+                    Surface(
+                        color = SafeEmerald.copy(alpha = 0.12f),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = "$$plusMonthlyArs ARS/mes cubre el cuidado del grupo familiar, no solo una persona. Y ante una emergencia real, nada se bloquea jamás.",
+                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                            color = SafeEmerald,
+                            modifier = Modifier.padding(12.dp)
+                        )
+                    }
                     Text(
-                        text = "• Plan Vecino ($0 GRATIS): Botón de Pánico, Mapa Semáforo en vivo (500m donde vayas), Reportes, Chat Municipal, Regreso Seguro y hasta 2 familiares vinculados.\n• Plan Familia Plus ($$plusMonthlyArs ARS/mes): Familiares ilimitados enlazados y monitoreo prioritario.",
+                        text = "• Plan Vecino ($0 — Gratis para siempre):\n" +
+                            "  Pánico 550 m, alertas vecinales, alarma persistente, pantalla de alerta activa, accesos 911/100/107, ficha médica en emergencia, chat vecinal, reportes 24 hs, clima y alertas municipales, hasta 2 familiares vinculados, \"Estoy bien ✔\", \"Ya llegué ✔\", chat rápido, Regreso Seguro básico y zona local \"Casa\".\n\n" +
+                            "• Plan Familia Plus ($$plusMonthlyArs ARS/mes — Paz mental para toda la familia):\n" +
+                            "  Familiares ilimitados, zonas habituales compartidas ilimitadas con aviso automático de llegada/salida, seguimiento GPS en vivo en el mapa durante viajes y Modo Encuentro, y alerta automática de batería crítica (<15% sin cargar) para toda la red familiar.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
 
                     if (!isPlus) {
+                        if (!profile.referralTrialUsed) {
+                            Button(
+                                onClick = {
+                                    EmergencyActions.shareFamilyCode(context, profile.inviteCode, profile.fullName)
+                                    onNotifyMessage("Cuando tu familiar ingrese y se vincule con tu código ${profile.inviteCode}, se activan tus 7 días gratis.")
+                                },
+                                colors = ButtonDefaults.buttonColors(containerColor = CivicSky, contentColor = NightCanvas),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .defaultMinSize(minHeight = 48.dp)
+                                    .testTag("plan_invite_for_trial_button")
+                            ) {
+                                Icon(Icons.Filled.Share, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text("Probar 7 días gratis invitando a un familiar", fontWeight = FontWeight.Bold)
+                            }
+                        }
                         Surface(
                             color = MaterialTheme.colorScheme.surfaceVariant,
                             shape = RoundedCornerShape(12.dp),
@@ -626,9 +695,15 @@ fun AccountNetworkScreen(
                         }
                     } else {
                         Text(
-                            text = "Tu suscripción Plan Familia Plus está verificada y activa.",
+                            text = if (isTrial) {
+                                "Tu prueba gratis de Familia Plus está activa (${effectivePlan.remainingDays} ${if (effectivePlan.remainingDays == 1) "día" else "días"} restantes). ¡Disfrutá todos los beneficios con tu familia!"
+                            } else if (effectivePlan.expiresAtMs > 0L) {
+                                "Tu Plan Familia Plus está activo hasta el ${dateFormatter.format(Date(effectivePlan.expiresAtMs))} (quedan ${effectivePlan.remainingDays} ${if (effectivePlan.remainingDays == 1) "día" else "días"})."
+                            } else {
+                                "Tu suscripción Plan Familia Plus está verificada y activa."
+                            },
                             style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                            color = SafeEmerald
+                            color = if (isTrial) CautionAmber else SafeEmerald
                         )
                         OutlinedButton(
                             onClick = onDowngradeToFree,

@@ -12,6 +12,7 @@ import android.media.AudioFocusRequest
 import android.media.AudioFormat
 import android.media.AudioManager
 import android.media.AudioTrack
+import android.media.MediaPlayer
 import android.media.ToneGenerator
 import android.net.Uri
 import android.os.BatteryManager
@@ -23,6 +24,7 @@ import android.os.Vibrator
 import android.os.VibratorManager
 import android.util.Base64
 import androidx.core.content.FileProvider
+import com.example.R
 import com.example.data.WalkSession
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -417,16 +419,25 @@ object EmergencyAudioController {
     private var emergencyActive: Boolean = false
 
     @Volatile
+    var activeAlertId: String? = null
+        private set
+
+    @Volatile
     private var activeEmergencyPlayer: LocalAlertPlayer? = null
 
     fun isEmergencyPlaying(): Boolean = emergencyActive
 
-    fun registerEmergencyStart(player: LocalAlertPlayer) {
+    fun isPlayingAlert(alertId: String): Boolean {
+        return emergencyActive && activeAlertId == alertId
+    }
+
+    fun registerEmergencyStart(player: LocalAlertPlayer, alertId: String? = null) {
         val previous = activeEmergencyPlayer
         if (previous != null && previous !== player) {
             previous.stopEmergencyOnly()
         }
         activeEmergencyPlayer = player
+        activeAlertId = alertId?.takeIf { it.isNotBlank() }
         emergencyActive = true
         sirenStartedElapsedMs = SystemClock.elapsedRealtime()
     }
@@ -446,13 +457,29 @@ object EmergencyAudioController {
     fun clearIfPlayer(player: LocalAlertPlayer) {
         if (activeEmergencyPlayer === player) {
             emergencyActive = false
+            activeAlertId = null
             activeEmergencyPlayer = null
         }
+    }
+
+    /**
+     * Silencia únicamente la alerta indicada. Si está sonando otra alerta más nueva
+     * con un alertId distinto, NO la interrumpe.
+     */
+    fun stopIfAlert(alertId: String?) {
+        if (!alertId.isNullOrBlank()) {
+            val currentId = activeAlertId
+            if (!currentId.isNullOrBlank() && currentId != alertId) {
+                return
+            }
+        }
+        stopAll()
     }
 
     fun stopAll() {
         val current = activeEmergencyPlayer
         emergencyActive = false
+        activeAlertId = null
         activeEmergencyPlayer = null
         current?.stopEmergencyOnly()
     }
@@ -460,6 +487,7 @@ object EmergencyAudioController {
 
 class LocalAlertPlayer(private val context: Context) {
     private var alarmJob: Job? = null
+    private var activeMediaPlayer: MediaPlayer? = null
     private var activeTrack: AudioTrack? = null
     private var chimeJob: Job? = null
     private var chimeTrack: AudioTrack? = null
@@ -468,73 +496,143 @@ class LocalAlertPlayer(private val context: Context) {
     private var focusChangeListener: AudioManager.OnAudioFocusChangeListener? = null
     private var wakeLock: PowerManager.WakeLock? = null
 
-    fun startSirenAndVibration(scope: CoroutineScope, durationMillis: Long = 600_000L) {
+    fun startSirenAndVibration(
+        scope: CoroutineScope,
+        durationMillis: Long = Long.MAX_VALUE,
+        alertId: String? = null
+    ) {
+        val cleanId = alertId?.takeIf { it.isNotBlank() }
+        if (cleanId != null && AlertMonitorPrefs.isAlertSilenced(context, cleanId)) {
+            return
+        }
+        // Si ya está sonando exactamente esta misma alerta, no reiniciar ni duplicar MediaPlayer
+        if (cleanId != null && EmergencyAudioController.isPlayingAlert(cleanId)) {
+            return
+        }
+
         EmergencyAudioController.stopAll()
-        stop()
-        EmergencyAudioController.registerEmergencyStart(this)
-        acquireEmergencyWakeLock(durationMillis + 5_000L)
+        stopEmergencyOnly()
+        EmergencyAudioController.registerEmergencyStart(this, cleanId)
+        acquireEmergencyWakeLock(540_000L) // 9 min inicial; se renueva mientras siga activa
 
         alarmJob = scope.launch(Dispatchers.IO) {
             requestEmergencyAudioFocus()
-            triggerAlertVibration()
-            val sampleRate = 22_050
-            val pcmCycle = buildUrgentAlarmCycle(sampleRate = sampleRate)
-            val minBufBytes = AudioTrack.getMinBufferSize(
-                sampleRate,
-                AudioFormat.CHANNEL_OUT_MONO,
-                AudioFormat.ENCODING_PCM_16BIT
-            ).coerceAtLeast(sampleRate)
-            val bufferBytes = maxOf(minBufBytes, pcmCycle.size * 2)
+            val startElapsed = SystemClock.elapsedRealtime()
+            var lastWakeRefresh = startElapsed
 
-            val track = runCatching {
-                AudioTrack.Builder()
-                    .setAudioAttributes(
-                        AudioAttributes.Builder()
-                            .setUsage(AudioAttributes.USAGE_ALARM)
-                            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                            .build()
-                    )
-                    .setAudioFormat(
-                        AudioFormat.Builder()
-                            .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
-                            .setSampleRate(sampleRate)
-                            .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
-                            .build()
-                    )
-                    .setBufferSizeInBytes(bufferBytes)
-                    .setTransferMode(AudioTrack.MODE_STREAM)
-                    .build()
-            }.getOrNull()
-
-            if (track != null && track.state == AudioTrack.STATE_INITIALIZED) {
-                activeTrack = track
-                runCatching {
-                    track.setVolume(0.84f)
-                    track.play()
-                }
-                val startElapsed = SystemClock.elapsedRealtime()
-                var cycleCount = 0
-                while (isActive && SystemClock.elapsedRealtime() - startElapsed < durationMillis) {
-                    if (cycleCount > 0 && cycleCount % 3 == 0) {
+            val startedMediaPlayer = startCivicLoopMediaPlayer()
+            if (startedMediaPlayer) {
+                var cycle = 0
+                while (isActive && (durationMillis == Long.MAX_VALUE || SystemClock.elapsedRealtime() - startElapsed < durationMillis)) {
+                    if (cleanId != null && AlertMonitorPrefs.isAlertSilenced(context, cleanId)) break
+                    val now = SystemClock.elapsedRealtime()
+                    if (now - lastWakeRefresh >= 480_000L) {
+                        acquireEmergencyWakeLock(540_000L)
+                        lastWakeRefresh = now
+                    }
+                    if (cycle % 2 == 0) {
                         triggerAlertVibration()
                     }
-                    val written = runCatching {
-                        track.write(pcmCycle, 0, pcmCycle.size, AudioTrack.WRITE_BLOCKING)
-                    }.getOrDefault(-1)
-                    if (written < 0) break
-                    cycleCount += 1
+                    delay(2_280L)
+                    cycle += 1
                 }
             } else {
-                val generator = runCatching { ToneGenerator(AudioManager.STREAM_ALARM, 90) }.getOrNull()
-                fallbackToneGenerator = generator
-                val startElapsed = SystemClock.elapsedRealtime()
-                while (isActive && SystemClock.elapsedRealtime() - startElapsed < durationMillis) {
-                    runCatching { generator?.startTone(ToneGenerator.TONE_CDMA_SOFT_ERROR_LITE, 550) }
-                    delay(1_350L)
+                // Fallback limpio con AudioTrack (Fire OS / dispositivos sin MediaPlayer disponible)
+                val sampleRate = 22_050
+                val pcmCycle = buildUrgentAlarmCycle(sampleRate = sampleRate)
+                val minBufBytes = AudioTrack.getMinBufferSize(
+                    sampleRate,
+                    AudioFormat.CHANNEL_OUT_MONO,
+                    AudioFormat.ENCODING_PCM_16BIT
+                ).coerceAtLeast(sampleRate)
+                val bufferBytes = maxOf(minBufBytes, pcmCycle.size * 2)
+
+                val track = runCatching {
+                    AudioTrack.Builder()
+                        .setAudioAttributes(
+                            AudioAttributes.Builder()
+                                .setUsage(AudioAttributes.USAGE_ALARM)
+                                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                                .build()
+                        )
+                        .setAudioFormat(
+                            AudioFormat.Builder()
+                                .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                                .setSampleRate(sampleRate)
+                                .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+                                .build()
+                        )
+                        .setBufferSizeInBytes(bufferBytes)
+                        .setTransferMode(AudioTrack.MODE_STREAM)
+                        .build()
+                }.getOrNull()
+
+                if (track != null && track.state == AudioTrack.STATE_INITIALIZED) {
+                    activeTrack = track
+                    runCatching {
+                        track.setVolume(0.84f)
+                        track.play()
+                    }
+                    var cycleCount = 0
+                    while (isActive && (durationMillis == Long.MAX_VALUE || SystemClock.elapsedRealtime() - startElapsed < durationMillis)) {
+                        if (cleanId != null && AlertMonitorPrefs.isAlertSilenced(context, cleanId)) break
+                        val now = SystemClock.elapsedRealtime()
+                        if (now - lastWakeRefresh >= 480_000L) {
+                            acquireEmergencyWakeLock(540_000L)
+                            lastWakeRefresh = now
+                        }
+                        if (cycleCount % 2 == 0) {
+                            triggerAlertVibration()
+                        }
+                        val written = runCatching {
+                            track.write(pcmCycle, 0, pcmCycle.size, AudioTrack.WRITE_BLOCKING)
+                        }.getOrDefault(-1)
+                        if (written < 0) break
+                        cycleCount += 1
+                    }
+                } else {
+                    val generator = runCatching { ToneGenerator(AudioManager.STREAM_ALARM, 82) }.getOrNull()
+                    fallbackToneGenerator = generator
+                    while (isActive && (durationMillis == Long.MAX_VALUE || SystemClock.elapsedRealtime() - startElapsed < durationMillis)) {
+                        if (cleanId != null && AlertMonitorPrefs.isAlertSilenced(context, cleanId)) break
+                        triggerAlertVibration()
+                        runCatching { generator?.startTone(ToneGenerator.TONE_CDMA_SOFT_ERROR_LITE, 480) }
+                        delay(2_200L)
+                    }
                 }
             }
-            stop()
+            stopEmergencyOnly()
         }
+    }
+
+    private fun startCivicLoopMediaPlayer(): Boolean {
+        return runCatching {
+            val afd = context.resources.openRawResourceFd(R.raw.civic_alert_pulse) ?: return false
+            val mp = MediaPlayer()
+            try {
+                mp.setAudioAttributes(
+                    AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_ALARM)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                        .build()
+                )
+                mp.setDataSource(afd.fileDescriptor, afd.startOffset, afd.length)
+                afd.close()
+                mp.isLooping = true
+                mp.setVolume(0.92f, 0.92f)
+                mp.setOnErrorListener { _, _, _ ->
+                    true
+                }
+                mp.prepare()
+                mp.start()
+                activeMediaPlayer = mp
+                true
+            } catch (e: Exception) {
+                runCatching { afd.close() }
+                runCatching { mp.release() }
+                false
+            }
+        }.getOrDefault(false)
     }
 
     /**
@@ -625,9 +723,9 @@ class LocalAlertPlayer(private val context: Context) {
      */
     private fun buildUrgentAlarmCycle(sampleRate: Int): ShortArray {
         val note1Samples = (sampleRate * 0.24).toInt()
-        val gapSamples = (sampleRate * 0.08).toInt()
-        val note2Samples = (sampleRate * 0.28).toInt()
-        val cyclePauseSamples = (sampleRate * 0.95).toInt()
+        val gapSamples = (sampleRate * 0.09).toInt()
+        val note2Samples = (sampleRate * 0.30).toInt()
+        val cyclePauseSamples = (sampleRate * 1.65).toInt()
         val total = note1Samples + gapSamples + note2Samples + cyclePauseSamples
         val out = ShortArray(total)
 
@@ -765,6 +863,14 @@ class LocalAlertPlayer(private val context: Context) {
         EmergencyAudioController.clearIfPlayer(this)
         alarmJob?.cancel()
         alarmJob = null
+        runCatching {
+            activeMediaPlayer?.let { mp ->
+                if (mp.isPlaying) mp.stop()
+                mp.reset()
+                mp.release()
+            }
+        }
+        activeMediaPlayer = null
         runCatching { activeTrack?.pause() }
         runCatching { activeTrack?.flush() }
         runCatching { activeTrack?.stop() }

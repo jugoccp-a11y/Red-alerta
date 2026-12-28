@@ -1,4 +1,4 @@
-name: Build Red Activa Release APK
+name: Build RedActiva_0.1.6 Release APK
 
 on:
   push:
@@ -87,7 +87,7 @@ jobs:
           EOF
           fi
 
-      - name: Cache fallback release keystore (only used if GitHub Secrets are not set)
+      - name: Restore existing persistent release keystore cache (never rotate)
         uses: actions/cache@v4
         with:
           path: |
@@ -95,7 +95,7 @@ jobs:
             .ci-release-signing.env
           key: red-activa-release-keystore-v1
 
-      - name: Prepare persistent Release Keystore (upload alias)
+      - name: Prepare fixed Release Keystore (upload alias, no silent rotation)
         env:
           RELEASE_KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
           RELEASE_STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD }}
@@ -106,20 +106,16 @@ jobs:
             echo "$RELEASE_KEYSTORE_BASE64" | tr -d '\n\r ' | base64 -d > my-upload-key.jks
             STORE_PASS="$RELEASE_STORE_PASSWORD"
             KEY_PASS="${RELEASE_KEY_PASSWORD:-$RELEASE_STORE_PASSWORD}"
-            KEYSTORE_SOURCE="GitHub Secrets permanentes (recomendado para distribuir actualizaciones)"
-          else
-            if [ ! -f my-upload-key.jks ] || [ ! -f .ci-release-signing.env ]; then
-              GEN_PASS=$(openssl rand -hex 16)
-              echo "CI_STORE_PASS=$GEN_PASS" > .ci-release-signing.env
-              keytool -genkeypair -v -keystore my-upload-key.jks \
-                -storepass "$GEN_PASS" -alias upload -keypass "$GEN_PASS" \
-                -keyalg RSA -keysize 2048 -validity 10000 \
-                -dname "CN=RedActiva Release,O=La Reja Cam,L=Moreno,C=AR"
-            fi
+            KEYSTORE_SOURCE="GitHub Secrets permanentes (RELEASE_KEYSTORE_BASE64)"
+          elif [ -f my-upload-key.jks ] && [ -f .ci-release-signing.env ]; then
             source .ci-release-signing.env
             STORE_PASS="$CI_STORE_PASS"
             KEY_PASS="$CI_STORE_PASS"
-            KEYSTORE_SOURCE="Caché temporal de GitHub Actions (configurá Secrets para permanencia definitiva)"
+            KEYSTORE_SOURCE="Cache persistente existente (red-activa-release-keystore-v1)"
+          else
+            echo "::error::No se encontró la keystore fija de release (my-upload-key.jks). Abortando para evitar generar una firma nueva que rompa actualizaciones sin borrar datos."
+            echo "::error::Configurá los Secrets RELEASE_KEYSTORE_BASE64, RELEASE_STORE_PASSWORD y RELEASE_KEY_PASSWORD con la misma llave usada en v0.1.5."
+            exit 1
           fi
 
           echo "::add-mask::$STORE_PASS"
@@ -130,33 +126,18 @@ jobs:
 
           SHA1=$(keytool -list -v -keystore my-upload-key.jks -alias upload -storepass "$STORE_PASS" -keypass "$KEY_PASS" | awk '/SHA1:/ {print $2; exit}')
           SHA256=$(keytool -list -v -keystore my-upload-key.jks -alias upload -storepass "$STORE_PASS" -keypass "$KEY_PASS" | awk '/SHA256:/ {print $2; exit}')
+          echo "Release Keystore Source: $KEYSTORE_SOURCE"
           echo "Release SHA1: $SHA1"
           echo "Release SHA256: $SHA256"
           {
-            echo "## APK lista para distribuir (RedActiva)"
+            echo "## Build fijo RedActiva_0.1.6 (versionCode 16)"
             echo ""
-            echo "### Pasos rapidos (solo la primera vez)"
-            echo "1. Copia el **SHA-1** tocando el icono de copiar:"
-            echo "\`\`\`text"
-            echo "$SHA1"
-            echo "\`\`\`"
-            echo "2. Abri tu proyecto en Firebase: [Ir directo a Configuracion de Firebase](https://console.firebase.google.com/project/gen-lang-client-0527414009/settings/general)"
-            echo "3. Baja hasta **Tus apps** -> **com.aistudio.redactiva.mqtbrx** -> **Agregar huella digital**, pega el SHA-1 y guarda."
-            echo "4. Abajo de esta pagina, en **Artifacts**, descarga **RedActiva-release-apk** y subilo a **GitHub Releases** para actualizar la app."
-            echo ""
-            echo "<details>"
-            echo "<summary>Datos tecnicos (opcional)</summary>"
-            echo ""
+            echo "- **Archivo de salida:** \`RedActiva_0.1.6.apk\`"
             echo "- **Package Name:** \`com.aistudio.redactiva.mqtbrx\`"
+            echo "- **Alias:** \`upload\`"
             echo "- **Origen de firma:** $KEYSTORE_SOURCE"
-            echo "- **SHA-256 (opcional):**"
-            echo "\`\`\`text"
-            echo "$SHA256"
-            echo "\`\`\`"
-            if [ "$KEYSTORE_SOURCE" != "GitHub Secrets permanentes (recomendado para distribuir actualizaciones)" ]; then
-              echo "- **Nota de firma:** GitHub ya guardo tu firma automaticamente en cache. Solo si pasan muchos dias sin compilar y queres respaldo permanente, podes configurar \`RELEASE_KEYSTORE_BASE64\`, \`RELEASE_STORE_PASSWORD\` y \`RELEASE_KEY_PASSWORD\` en Secrets."
-            fi
-            echo "</details>"
+            echo "- **SHA-1:** \`$SHA1\`"
+            echo "- **SHA-256:** \`$SHA256\`"
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Accept Android SDK licenses
@@ -177,12 +158,23 @@ jobs:
             echo "START_IO_APP_ID no definido en Secrets; se usará el valor remoto de Firestore (app_config/monetization)."
           fi
 
-      - name: Build Signed Release APK
+      - name: Build Signed Release APK (RedActiva_0.1.6)
         run: gradle :app:assembleRelease --no-daemon
 
-      - name: Upload RedActiva-release-apk
+      - name: Prepare named APK copy and verify signing fingerprint
+        run: |
+          mkdir -p dist
+          cp app/build/outputs/apk/release/app-release.apk dist/RedActiva_0.1.6.apk
+          APKSIGNER=$(find "${ANDROID_HOME}/build-tools" -name apksigner 2>/dev/null | sort -V | tail -n 1)
+          if [ -n "$APKSIGNER" ]; then
+            "$APKSIGNER" verify --print-certs dist/RedActiva_0.1.6.apk | tee -a "$GITHUB_STEP_SUMMARY"
+          else
+            keytool -printcert -jarfile dist/RedActiva_0.1.6.apk | grep -E "SHA1:|SHA256:" | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Upload RedActiva_0.1.6
         uses: actions/upload-artifact@v4
         with:
-          name: RedActiva-release-apk
-          path: app/build/outputs/apk/release/app-release.apk
+          name: RedActiva_0.1.6
+          path: dist/RedActiva_0.1.6.apk
           retention-days: 90

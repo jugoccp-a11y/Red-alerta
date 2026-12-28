@@ -38,11 +38,15 @@ object AlertMonitorPrefs {
     private const val KEY_HOME_LAT = "monitor_home_lat"
     private const val KEY_HOME_LNG = "monitor_home_lng"
     private const val KEY_SEEN_ALERTS = "monitor_seen_alerts"
+    private const val KEY_SILENCED_ALERTS = "monitor_silenced_alerts"
     private const val KEY_SEEN_FAMILY_OVERDUE = "monitor_seen_family_overdue"
     private const val KEY_NOTIFIED_VERSION_CODE = "notified_version_code"
     private const val KEY_DISMISSED_RELEASE_VERSION_CODE = "dismissed_release_version_code"
+    private const val KEY_CACHED_PLUS_ACTIVE = "cached_plus_active"
 
     private val lock = Any()
+    @Volatile
+    private var cachedSilencedAlerts: Set<String>? = null
 
     fun isEnabled(context: Context): Boolean {
         return context.applicationContext
@@ -139,6 +143,53 @@ object AlertMonitorPrefs {
         }
     }
 
+    private fun loadSilencedAlertsLocked(context: Context): MutableSet<String> {
+        val current = cachedSilencedAlerts
+        if (current != null) return current.toMutableSet()
+        val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val loaded = prefs.getStringSet(KEY_SILENCED_ALERTS, emptySet()).orEmpty().toMutableSet()
+        cachedSilencedAlerts = loaded.toSet()
+        return loaded
+    }
+
+    fun isAlertSilenced(context: Context, alertId: String): Boolean {
+        if (alertId.isBlank()) return false
+        val cached = cachedSilencedAlerts
+        if (cached != null) return alertId in cached
+        synchronized(lock) {
+            return alertId in loadSilencedAlertsLocked(context)
+        }
+    }
+
+    fun markAlertSilenced(context: Context, alertId: String) {
+        if (alertId.isBlank()) return
+        synchronized(lock) {
+            val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            val updated = loadSilencedAlertsLocked(context)
+            updated.remove(alertId)
+            updated.add(alertId)
+            val trimmed = if (updated.size > 60) updated.drop(updated.size - 60).toSet() else updated.toSet()
+            cachedSilencedAlerts = trimmed
+            prefs.edit().putStringSet(KEY_SILENCED_ALERTS, trimmed).commit()
+        }
+    }
+
+    fun clearSilencedAlert(context: Context, alertId: String) {
+        if (alertId.isBlank()) return
+        synchronized(lock) {
+            val updated = loadSilencedAlertsLocked(context)
+            if (updated.remove(alertId)) {
+                val next = updated.toSet()
+                cachedSilencedAlerts = next
+                context.applicationContext
+                    .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                    .edit()
+                    .putStringSet(KEY_SILENCED_ALERTS, next)
+                    .commit()
+            }
+        }
+    }
+
     fun markFamilyEventIfNew(context: Context, key: String): Boolean {
         if (key.isBlank()) return false
         synchronized(lock) {
@@ -179,6 +230,20 @@ object AlertMonitorPrefs {
             .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .edit()
             .putLong(KEY_DISMISSED_RELEASE_VERSION_CODE, versionCode)
+            .apply()
+    }
+
+    fun isCachedPlusActive(context: Context): Boolean {
+        return context.applicationContext
+            .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getBoolean(KEY_CACHED_PLUS_ACTIVE, false)
+    }
+
+    fun setCachedPlusActive(context: Context, active: Boolean) {
+        context.applicationContext
+            .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(KEY_CACHED_PLUS_ACTIVE, active)
             .apply()
     }
 

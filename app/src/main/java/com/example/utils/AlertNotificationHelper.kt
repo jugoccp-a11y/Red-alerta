@@ -16,9 +16,11 @@ import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import com.example.MainActivity
 import com.example.R
+import com.example.data.EmergencyType
 import com.example.data.GeoUtils
 import com.example.data.PanicAlert
-import com.example.service.RedActivaAlertMonitorService
+import com.example.service.AlertSilenceReceiver
+import java.util.concurrent.ConcurrentHashMap
 
 object AlertNotificationHelper {
     private const val CHANNEL_ID = "red_activa_emergency_alerts"
@@ -34,7 +36,20 @@ object AlertNotificationHelper {
     const val MONITOR_NOTIFICATION_ID = 7001
     private const val APP_UPDATE_NOTIFICATION_ID = 7099
     const val EXTRA_ALERT_ID = "extra_open_alert_id"
+    const val EXTRA_ALERT_TITLE = "extra_alert_title"
+    const val EXTRA_ALERT_BODY = "extra_alert_body"
+    const val EXTRA_ALERT_BIG_TEXT = "extra_alert_big_text"
+    const val EXTRA_ALERT_ACTIVATED_MS = "extra_alert_activated_ms"
     const val EXTRA_OPEN_FAMILY_TAB = "extra_open_family_tab"
+
+    private data class EmergencyNotifSnapshot(
+        val title: String,
+        val body: String,
+        val bigText: String,
+        val activatedAtMs: Long
+    )
+
+    private val emergencySnapshots = ConcurrentHashMap<String, EmergencyNotifSnapshot>()
 
     fun ensureChannel(context: Context) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -156,62 +171,162 @@ object AlertNotificationHelper {
         context: Context,
         alert: PanicAlert,
         distanceMeters: Double,
-        activatedAtMs: Long = alert.createdAt?.toDate()?.time ?: System.currentTimeMillis()
+        activatedAtMs: Long = alert.createdAt?.toDate()?.time ?: System.currentTimeMillis(),
+        silenced: Boolean = AlertMonitorPrefs.isAlertSilenced(context, alert.id)
     ) {
         if (!hasNotifyPermission(context)) return
 
         ensureChannel(context)
         val blocksText = GeoUtils.formatBlocksOnly(distanceMeters)
-        val title = "\u2757 Siniestro en ${alert.barrioName} (a $blocksText)"
-        val baseLine = "\u26A0\uFE0F ${alert.senderName} está sufriendo ${alert.typeEnum.incidentPhrase}."
+        val typeHeader = when (alert.typeEnum) {
+            EmergencyType.SECURITY -> "Alerta de Seguridad"
+            EmergencyType.FIRE -> "Alerta de Incendio"
+            EmergencyType.MEDICAL -> "Alerta Médica"
+        }
+        val title = "$typeHeader · ${alert.senderName}"
+        val locationRef = buildString {
+            val addr = alert.senderAddress.trim()
+            val barrio = alert.barrioName.trim()
+            if (addr.isNotBlank()) append(addr)
+            if (barrio.isNotBlank() && !addr.contains(barrio, ignoreCase = true)) {
+                if (isNotEmpty()) append(", ")
+                append(barrio)
+            }
+            if (isEmpty()) append("tu zona")
+        }
+        val baseLine = "En $locationRef ($blocksText). Tocá para ver y coordinar ayuda o llamar al 911."
         val bigText = buildString {
             append(baseLine)
-            append("\nUbicación: ${alert.senderAddress} · ${alert.barrioName}, ${alert.municipality}")
+            if (alert.municipality.isNotBlank()) {
+                append("\nLocalidad: ${alert.municipality}")
+            }
             if (alert.hasMedicalInfo) {
                 append("\nFicha médica: ${alert.formattedMedicalSummary}")
             }
+            if (silenced) {
+                append("\nSonido silenciado para esta alerta. Seguís viendo ubicación y chat.")
+            }
         }
 
-        val tapIntent = Intent(context, MainActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
-            putExtra(EXTRA_ALERT_ID, alert.id)
-        }
-        val pendingIntent = PendingIntent.getActivity(
-            context,
-            alert.id.hashCode(),
-            tapIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        emergencySnapshots[alert.id] = EmergencyNotifSnapshot(
+            title = title,
+            body = baseLine,
+            bigText = bigText,
+            activatedAtMs = activatedAtMs
         )
 
-        val silenceIntent = Intent(context, RedActivaAlertMonitorService::class.java).apply {
-            action = RedActivaAlertMonitorService.ACTION_STOP_SIREN
+        postEmergencyNotification(
+            context = context,
+            alertId = alert.id,
+            title = title,
+            body = baseLine,
+            bigText = bigText,
+            activatedAtMs = activatedAtMs,
+            silenced = silenced
+        )
+    }
+
+    fun markEmergencyNotificationSilenced(
+        context: Context,
+        alertId: String,
+        titleFallback: String = "",
+        bodyFallback: String = "",
+        bigTextFallback: String = "",
+        activatedAtMsFallback: Long = 0L
+    ) {
+        if (alertId.isBlank() || !hasNotifyPermission(context)) return
+        val snap = emergencySnapshots[alertId]
+        val title = snap?.title?.takeIf { it.isNotBlank() }
+            ?: titleFallback.takeIf { it.isNotBlank() }
+            ?: "Alerta activa (silenciada)"
+        val body = snap?.body?.takeIf { it.isNotBlank() }
+            ?: bodyFallback.takeIf { it.isNotBlank() }
+            ?: "Sonido silenciado para esta alerta. Tocá para seguir viendo ubicación y chat."
+        val rawBig = snap?.bigText?.takeIf { it.isNotBlank() }
+            ?: bigTextFallback.takeIf { it.isNotBlank() }
+            ?: body
+        val bigText = if (rawBig.contains("Sonido silenciado", ignoreCase = true)) {
+            rawBig
+        } else {
+            "$rawBig\nSonido silenciado para esta alerta. Seguís viendo ubicación y chat."
         }
-        val silencePendingIntent = PendingIntent.getService(
+        val activatedMs = snap?.activatedAtMs?.takeIf { it > 0L }
+            ?: activatedAtMsFallback.takeIf { it > 0L }
+            ?: System.currentTimeMillis()
+
+        postEmergencyNotification(
+            context = context,
+            alertId = alertId,
+            title = title,
+            body = body,
+            bigText = bigText,
+            activatedAtMs = activatedMs,
+            silenced = true
+        )
+    }
+
+    private fun postEmergencyNotification(
+        context: Context,
+        alertId: String,
+        title: String,
+        body: String,
+        bigText: String,
+        activatedAtMs: Long,
+        silenced: Boolean
+    ) {
+        ensureChannel(context)
+        val viewIntent = Intent(context, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            putExtra(EXTRA_ALERT_ID, alertId)
+        }
+        val viewPendingIntent = PendingIntent.getActivity(
             context,
-            ("silence_${alert.id}").hashCode(),
-            silenceIntent,
+            alertId.hashCode(),
+            viewIntent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
         val builder = NotificationCompat.Builder(context, CHANNEL_ID)
             .setSmallIcon(R.mipmap.ic_launcher)
-            .setContentTitle(title)
-            .setContentText(baseLine)
+            .setContentTitle(if (silenced) "$title · Silenciada" else title)
+            .setContentText(body)
             .setStyle(NotificationCompat.BigTextStyle().bigText(bigText))
-            .setPriority(NotificationCompat.PRIORITY_MAX)
+            .setPriority(if (silenced) NotificationCompat.PRIORITY_HIGH else NotificationCompat.PRIORITY_MAX)
             .setCategory(NotificationCompat.CATEGORY_ALARM)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
-            .setColor(0xFFD32F2F.toInt())
+            .setColor(if (silenced) 0xFF64748B.toInt() else 0xFFD32F2F.toInt())
             .setWhen(activatedAtMs)
             .setShowWhen(true)
             .setUsesChronometer(true)
+            .setOngoing(!silenced)
+            .setSilent(silenced)
+            .setOnlyAlertOnce(silenced)
             .setAutoCancel(false)
-            .addAction(0, "Silenciar sonido", silencePendingIntent)
-            .setContentIntent(pendingIntent)
-            .setFullScreenIntent(pendingIntent, true)
+            .setContentIntent(viewPendingIntent)
+
+        if (!silenced) {
+            val silenceIntent = Intent(context, AlertSilenceReceiver::class.java).apply {
+                action = AlertSilenceReceiver.ACTION_SILENCE_ALERT
+                putExtra(EXTRA_ALERT_ID, alertId)
+                putExtra(EXTRA_ALERT_TITLE, title)
+                putExtra(EXTRA_ALERT_BODY, body)
+                putExtra(EXTRA_ALERT_BIG_TEXT, bigText)
+                putExtra(EXTRA_ALERT_ACTIVATED_MS, activatedAtMs)
+            }
+            val silencePendingIntent = PendingIntent.getBroadcast(
+                context,
+                ("silence_$alertId").hashCode(),
+                silenceIntent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+            builder.addAction(0, "Silenciar esta alerta", silencePendingIntent)
+            builder.setFullScreenIntent(viewPendingIntent, true)
+        }
+
+        builder.addAction(0, "Ver alerta", viewPendingIntent)
 
         runCatching {
-            NotificationManagerCompat.from(context).notify(alert.id.hashCode(), builder.build())
+            NotificationManagerCompat.from(context).notify(alertId.hashCode(), builder.build())
         }
     }
 
@@ -544,6 +659,7 @@ object AlertNotificationHelper {
     }
 
     fun cancelEmergencyNotification(context: Context, alertId: String) {
+        emergencySnapshots.remove(alertId)
         runCatching {
             NotificationManagerCompat.from(context).cancel(alertId.hashCode())
         }

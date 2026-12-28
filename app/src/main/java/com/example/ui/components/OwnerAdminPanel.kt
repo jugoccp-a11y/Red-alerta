@@ -60,9 +60,11 @@ import com.example.data.DEFAULT_MP_ALIAS
 import com.example.data.DEFAULT_PLUS_ARS
 import com.example.data.DEFAULT_SPONSOR_ARS
 import com.example.data.NeighborhoodSponsor
+import com.example.data.PlanSource
 import com.example.data.PlanTier
 import com.example.data.PlusRequest
 import com.example.data.UserProfile
+import com.example.data.resolveEffectivePlan
 import com.example.ui.theme.CautionAmber
 import com.example.ui.theme.CivicSky
 import com.example.ui.theme.NightCanvas
@@ -70,6 +72,9 @@ import com.example.ui.theme.PanicCrimson
 import com.example.ui.theme.SafeEmerald
 import com.example.utils.AlertMonitorPrefs
 import com.example.utils.EmergencyActions
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -83,7 +88,7 @@ fun OwnerAdminPanelContent(
     isBusy: Boolean,
     onApprovePlusRequest: (PlusRequest) -> Unit,
     onRejectPlusRequest: (String) -> Unit,
-    onSetUserPlan: (uid: String, name: String, tier: PlanTier) -> Unit,
+    onSetUserPlan: (uid: String, name: String, tier: PlanTier, durationDays: Int, existingExpiresAtMs: Long) -> Unit,
     onDeleteUserAdmin: (uid: String, name: String, inviteCode: String) -> Unit = { _, _, _ -> },
     onGenerateActivationCode: (note: String, onCreated: (String) -> Unit) -> Unit,
     onUpdateSponsorStatus: (sponsorId: String, active: Boolean, status: String) -> Unit,
@@ -393,15 +398,41 @@ private fun AdminActivationCodesSection(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun AdminUsersAuditSection(
     users: List<UserProfile>,
     isBusy: Boolean,
-    onSetUserPlan: (uid: String, name: String, tier: PlanTier) -> Unit,
+    onSetUserPlan: (uid: String, name: String, tier: PlanTier, durationDays: Int, existingExpiresAtMs: Long) -> Unit,
     onDeleteUser: (uid: String, name: String, inviteCode: String) -> Unit
 ) {
     var query by remember { mutableStateOf("") }
     var userToDelete by remember { mutableStateOf<UserProfile?>(null) }
+    val nowMs = remember(users) { System.currentTimeMillis() }
+    val dateFormatter = remember { SimpleDateFormat("dd/MM/yyyy", Locale("es", "AR")) }
+
+    val counters = remember(users, nowMs) {
+        var freeCount = 0
+        var trialCount = 0
+        var plusCount = 0
+        var expiredCount = 0
+        users.forEach { user ->
+            val status = resolveEffectivePlan(user, nowMs)
+            when {
+                status.isExpired -> expiredCount++
+                status.effectiveTier == PlanTier.TRIAL -> trialCount++
+                status.effectiveTier == PlanTier.PLUS -> plusCount++
+                else -> freeCount++
+            }
+        }
+        listOf(
+            Triple("Gratis", freeCount, CivicSky),
+            Triple("Prueba activa", trialCount, CautionAmber),
+            Triple("Plus activo", plusCount, SafeEmerald),
+            Triple("Vencidos", expiredCount, PanicCrimson)
+        )
+    }
+
     val filtered = remember(users, query) {
         val q = query.trim().lowercase()
         if (q.isEmpty()) users else users.filter {
@@ -412,7 +443,41 @@ private fun AdminUsersAuditSection(
         }
     }
 
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        // Contadores rápidos de 1 vistazo
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            counters.forEach { (label, count, color) ->
+                Surface(
+                    color = color.copy(alpha = 0.14f),
+                    shape = RoundedCornerShape(10.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .border(1.dp, color.copy(alpha = 0.35f), RoundedCornerShape(10.dp))
+                ) {
+                    Column(
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 8.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Text(
+                            text = count.toString(),
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                            color = color
+                        )
+                        Text(
+                            text = label,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+        }
+
         OutlinedTextField(
             value = query,
             onValueChange = { query = it },
@@ -421,52 +486,59 @@ private fun AdminUsersAuditSection(
             modifier = Modifier.fillMaxWidth()
         )
 
-        filtered.take(25).forEach { user ->
-            val targetTier = if (user.hasPlusAccess) PlanTier.FREE else PlanTier.PLUS
+        filtered.take(30).forEach { user ->
+            val status = resolveEffectivePlan(user, nowMs)
+            val badgeText = when {
+                status.isExpired && status.rawTier == PlanTier.TRIAL -> "Prueba vencida → Gratis"
+                status.isExpired -> "Plus vencido → Gratis"
+                status.effectiveTier == PlanTier.TRIAL -> "PRUEBA (quedan ${status.remainingDays} ${if (status.remainingDays == 1) "día" else "días"})"
+                status.effectiveTier == PlanTier.PLUS && status.expiresAtMs > 0L -> {
+                    val formattedDate = dateFormatter.format(Date(status.expiresAtMs))
+                    "PLUS (vence $formattedDate · quedan ${status.remainingDays} ${if (status.remainingDays == 1) "día" else "días"})"
+                }
+                status.effectiveTier == PlanTier.PLUS -> "PLUS (activo manual)"
+                else -> "VECINO (Gratis)"
+            }
+            val badgeColor = when {
+                status.isExpired -> PanicCrimson
+                status.effectiveTier == PlanTier.TRIAL -> CautionAmber
+                status.effectiveTier == PlanTier.PLUS -> SafeEmerald
+                else -> CivicSky
+            }
+            val originLabel = status.sourceLabel.takeIf { it.isNotBlank() }
+
             Surface(
                 color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
-                shape = RoundedCornerShape(10.dp),
-                modifier = Modifier.fillMaxWidth()
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .border(1.dp, badgeColor.copy(alpha = 0.35f), RoundedCornerShape(12.dp))
             ) {
-                Row(
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(10.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+                        .padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Column(modifier = Modifier.weight(1f).padding(end = 6.dp)) {
-                        Text(
-                            text = user.fullName,
-                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Text(
-                            text = "${user.barrioName}, ${user.municipality} · ${user.phone}",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Text(
-                            text = if (user.hasPlusAccess) "PLAN PLUS ACTIVO" else "PLAN VECINO (GRATIS)",
-                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                            color = if (user.hasPlusAccess) SafeEmerald else CivicSky
-                        )
-                    }
                     Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(2.dp)
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        OutlinedButton(
-                            onClick = { onSetUserPlan(user.userId, user.fullName, targetTier) },
-                            enabled = !isBusy,
-                            modifier = Modifier.height(44.dp)
-                        ) {
-                            Icon(Icons.Filled.VerifiedUser, contentDescription = null, modifier = Modifier.size(15.dp))
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text(if (user.hasPlusAccess) "Pasar Gratis" else "Dar Plus", maxLines = 1, softWrap = false)
+                        Column(modifier = Modifier.weight(1f).padding(end = 6.dp)) {
+                            Text(
+                                text = user.fullName,
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = "${user.barrioName}, ${user.municipality} · ${user.phone}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
                         }
                         IconButton(
                             onClick = { userToDelete = user },
@@ -478,6 +550,84 @@ private fun AdminUsersAuditSection(
                                 contentDescription = "Eliminar usuario ${user.fullName}",
                                 tint = PanicCrimson
                             )
+                        }
+                    }
+
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Surface(
+                            color = badgeColor.copy(alpha = 0.16f),
+                            shape = RoundedCornerShape(8.dp)
+                        ) {
+                            Text(
+                                text = badgeText,
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                color = badgeColor,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                            )
+                        }
+                        if (originLabel != null) {
+                            Surface(
+                                color = MaterialTheme.colorScheme.surface,
+                                shape = RoundedCornerShape(8.dp)
+                            ) {
+                                Text(
+                                    text = originLabel,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp)
+                                )
+                            }
+                        }
+                    }
+
+                    // 3 botones rápidos (48.dp touch target)
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = {
+                                onSetUserPlan(user.userId, user.fullName, PlanTier.TRIAL, 7, user.planExpiresAtMs)
+                            },
+                            enabled = !isBusy,
+                            modifier = Modifier
+                                .defaultMinSize(minHeight = 48.dp)
+                                .testTag("admin_trial_7d_${user.userId}")
+                        ) {
+                            Text("+7 días Prueba", maxLines = 1, softWrap = false)
+                        }
+                        Button(
+                            onClick = {
+                                onSetUserPlan(user.userId, user.fullName, PlanTier.PLUS, 30, user.planExpiresAtMs)
+                            },
+                            enabled = !isBusy,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = SafeEmerald,
+                                contentColor = NightCanvas
+                            ),
+                            modifier = Modifier
+                                .defaultMinSize(minHeight = 48.dp)
+                                .testTag("admin_plus_30d_${user.userId}")
+                        ) {
+                            Icon(Icons.Filled.VerifiedUser, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("+30 días Plus", maxLines = 1, softWrap = false, fontWeight = FontWeight.Bold)
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                onSetUserPlan(user.userId, user.fullName, PlanTier.FREE, 0, 0L)
+                            },
+                            enabled = !isBusy && (status.isPlusOrTrial || status.isExpired || user.planTier != PlanTier.FREE.name),
+                            modifier = Modifier
+                                .defaultMinSize(minHeight = 48.dp)
+                                .testTag("admin_set_free_${user.userId}")
+                        ) {
+                            Text("Pasar a Gratis", maxLines = 1, softWrap = false)
                         }
                     }
                 }

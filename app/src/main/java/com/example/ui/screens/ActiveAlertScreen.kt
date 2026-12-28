@@ -170,10 +170,15 @@ fun ActiveAlertScreen(
                         color = if (isSimulacro) NightCanvas else Color.White,
                         modifier = Modifier.weight(1f)
                     )
-                    IconButton(onClick = onStopSiren, modifier = Modifier.size(48.dp)) {
+                    IconButton(
+                        onClick = onStopSiren,
+                        modifier = Modifier
+                            .size(48.dp)
+                            .testTag("silence_alert_button")
+                    ) {
                         Icon(
                             imageVector = Icons.Filled.NotificationsOff,
-                            contentDescription = "Silenciar sirena local",
+                            contentDescription = "Silenciar esta alerta",
                             tint = if (isSimulacro) NightCanvas else Color.White
                         )
                     }
