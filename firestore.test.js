@@ -1233,9 +1233,9 @@ test("v0.1.2: Admin deletion, app update config, and En Camino two-person meetup
       paymentVerifyUrl: "",
       sponsorMonthlyArs: 5000,
       plusMonthlyArs: 1900,
-      latestVersionCode: 12,
-      latestVersionName: "0.1.2",
-      updateUrl: "https://redactiva.uptodown.com/android",
+      latestVersionCode: 15,
+      latestVersionName: "0.1.5",
+      updateUrl: "https://github.com/jugoccp-a11y/Red-alerta/releases",
       updatedAt: t,
     })
   );

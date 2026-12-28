@@ -59,7 +59,6 @@ import com.example.data.CameraInquiry
 import com.example.data.DEFAULT_MP_ALIAS
 import com.example.data.DEFAULT_PLUS_ARS
 import com.example.data.DEFAULT_SPONSOR_ARS
-import com.example.data.DEFAULT_UPTODOWN_URL
 import com.example.data.NeighborhoodSponsor
 import com.example.data.PlanTier
 import com.example.data.PlusRequest
@@ -69,6 +68,7 @@ import com.example.ui.theme.CivicSky
 import com.example.ui.theme.NightCanvas
 import com.example.ui.theme.PanicCrimson
 import com.example.ui.theme.SafeEmerald
+import com.example.utils.AlertMonitorPrefs
 import com.example.utils.EmergencyActions
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -704,16 +704,19 @@ private fun AdminConfigSection(
     var sponsorArsText by remember(config?.sponsorMonthlyArs) {
         mutableStateOf((config?.sponsorMonthlyArs?.takeIf { it > 0L } ?: DEFAULT_SPONSOR_ARS).toString())
     }
-    var latestVersionCodeText by remember(config?.latestVersionCode) {
+    val context = LocalContext.current
+    val installedVersionCode = remember(context) { AlertMonitorPrefs.getInstalledVersionCode(context) }
+    val installedVersionName = remember(context) { AlertMonitorPrefs.getInstalledVersionName(context) }
+    var latestVersionCodeText by remember(config?.latestVersionCode, installedVersionCode) {
         mutableStateOf(
-            (config?.latestVersionCode?.takeIf { it > 0L } ?: BuildConfig.VERSION_CODE.toLong()).toString()
+            (config?.latestVersionCode?.takeIf { it > 0L } ?: installedVersionCode).toString()
         )
     }
-    var latestVersionName by remember(config?.latestVersionName) {
-        mutableStateOf(config?.latestVersionName?.ifBlank { BuildConfig.VERSION_NAME } ?: BuildConfig.VERSION_NAME)
+    var latestVersionName by remember(config?.latestVersionName, installedVersionName) {
+        mutableStateOf(config?.latestVersionName?.ifBlank { installedVersionName } ?: installedVersionName)
     }
     var updateUrl by remember(config?.updateUrl) {
-        mutableStateOf(config?.updateUrl?.ifBlank { DEFAULT_UPTODOWN_URL } ?: DEFAULT_UPTODOWN_URL)
+        mutableStateOf(config?.updateUrl.orEmpty())
     }
 
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -750,12 +753,12 @@ private fun AdminConfigSection(
         )
         HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
         Text(
-            text = "Aviso de actualización en vivo (Uptodown)",
+            text = "Aviso de actualización remota (app_config/android_release)",
             style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
             color = SafeEmerald
         )
         Text(
-            text = "Versión instalada actual: v${BuildConfig.VERSION_NAME} (Código ${BuildConfig.VERSION_CODE}). Subí el código acá cuando publiques una nueva APK en Uptodown.",
+            text = "Versión instalada actual: v$installedVersionName (Código $installedVersionCode). Cargá los 4 campos en Firebase Console cuando publiques un nuevo APK en GitHub Releases.",
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
@@ -770,7 +773,7 @@ private fun AdminConfigSection(
             OutlinedTextField(
                 value = latestVersionName,
                 onValueChange = { if (it.length <= 24) latestVersionName = it },
-                label = { Text("Última versión (ej. 0.1.3)") },
+                label = { Text("Última versión (ej. 0.1.5)") },
                 singleLine = true,
                 modifier = Modifier.weight(1f)
             )
@@ -778,8 +781,8 @@ private fun AdminConfigSection(
         OutlinedTextField(
             value = updateUrl,
             onValueChange = { if (it.length <= 240) updateUrl = it },
-            label = { Text("Enlace de actualización (Uptodown HTTPS)") },
-            placeholder = { Text(DEFAULT_UPTODOWN_URL) },
+            label = { Text("Enlace de actualización (HTTPS opcional)") },
+            placeholder = { Text("https://github.com/jugoccp-a11y/Red-alerta/releases") },
             singleLine = true,
             modifier = Modifier.fillMaxWidth()
         )

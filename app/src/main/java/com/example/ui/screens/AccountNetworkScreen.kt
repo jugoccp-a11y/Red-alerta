@@ -77,15 +77,14 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.example.BuildConfig
 import com.example.R
 import com.example.data.ActivationCodeEntry
+import com.example.data.AndroidReleaseInfo
 import com.example.data.AppMonetizationConfig
 import com.example.data.BarrioStats
 import com.example.data.CameraInquiry
 import com.example.data.DEFAULT_MP_ALIAS
 import com.example.data.DEFAULT_PLUS_ARS
-import com.example.data.DEFAULT_UPTODOWN_URL
 import com.example.data.NeighborhoodSponsor
 import com.example.data.PlanTier
 import com.example.data.PlusRequest
@@ -121,6 +120,7 @@ fun AccountNetworkScreen(
     cameraInquiries: List<CameraInquiry>,
     myPlusRequests: List<PlusRequest>,
     monetizationConfig: AppMonetizationConfig?,
+    androidReleaseInfo: AndroidReleaseInfo? = null,
     isOwnerAdmin: Boolean,
     adminPlusRequests: List<PlusRequest>,
     adminUsers: List<UserProfile>,
@@ -793,12 +793,14 @@ fun AccountNetworkScreen(
 
                     HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.35f))
 
-                    val remoteCode = monetizationConfig?.latestVersionCode ?: 0L
-                    val hasNewVersion = remoteCode > BuildConfig.VERSION_CODE.toLong()
-                    val remoteLabel = monetizationConfig?.latestVersionName?.takeIf { it.isNotBlank() }
-                        ?: BuildConfig.VERSION_NAME
-                    val targetUpdateUrl = monetizationConfig?.updateUrl?.takeIf { it.isNotBlank() }
-                        ?: DEFAULT_UPTODOWN_URL
+                    val installedVersionCode = remember(context) { AlertMonitorPrefs.getInstalledVersionCode(context) }
+                    val installedVersionName = remember(context) { AlertMonitorPrefs.getInstalledVersionName(context) }
+                    val remoteCode = androidReleaseInfo?.latestVersionCode ?: 0L
+                    val remoteApkUrl = androidReleaseInfo?.apkUrl?.trim().orEmpty()
+                    val hasValidApkUrl = androidReleaseInfo?.hasValidHttpsApkUrl == true
+                    val hasNewVersion = remoteCode > installedVersionCode && hasValidApkUrl
+                    val remoteLabel = androidReleaseInfo?.latestVersionName?.takeIf { it.isNotBlank() }
+                        ?: "$remoteCode"
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -806,14 +808,14 @@ fun AccountNetworkScreen(
                     ) {
                         Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
                             Text(
-                                text = "RedActiva v${BuildConfig.VERSION_NAME} (Compilación ${BuildConfig.VERSION_CODE})",
+                                text = "RedActiva v$installedVersionName (Compilación $installedVersionCode)",
                                 style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold)
                             )
                             Text(
                                 text = if (hasNewVersion) {
-                                    "Nueva versión $remoteLabel disponible en Uptodown"
+                                    "Nueva versión $remoteLabel disponible"
                                 } else {
-                                    "Comprobá si hay una actualización en Uptodown"
+                                    "Tenés la última versión instalada"
                                 },
                                 style = MaterialTheme.typography.labelSmall,
                                 color = if (hasNewVersion) SafeEmerald else MaterialTheme.colorScheme.onSurfaceVariant
@@ -835,24 +837,14 @@ fun AccountNetworkScreen(
                     }
                     if (hasNewVersion) {
                         Button(
-                            onClick = { EmergencyActions.openUpdateUrl(context, targetUpdateUrl) },
+                            onClick = { EmergencyActions.openUpdateUrl(context, remoteApkUrl) },
                             colors = ButtonDefaults.buttonColors(containerColor = SafeEmerald, contentColor = NightCanvas),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(48.dp)
                                 .testTag("account_check_update_button")
                         ) {
-                            Text("Instalar actualización v$remoteLabel (Uptodown)", fontWeight = FontWeight.Bold)
-                        }
-                    } else {
-                        OutlinedButton(
-                            onClick = { EmergencyActions.openUpdateUrl(context, targetUpdateUrl) },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(48.dp)
-                                .testTag("account_check_update_button")
-                        ) {
-                            Text("Buscar / Actualizar en Uptodown")
+                            Text("Descargar actualización v$remoteLabel", fontWeight = FontWeight.Bold)
                         }
                     }
                 }

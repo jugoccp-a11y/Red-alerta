@@ -114,7 +114,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.ActiveZoneInfo
-import com.example.data.DEFAULT_UPTODOWN_URL
 import com.example.data.FamilyLink
 import com.example.data.FamilyLiveLocation
 import com.example.data.FamilyQuickMessage
@@ -217,7 +216,7 @@ fun FamiliaScreen(
     relativeHabitualZonesCountByLink: Map<String, Int> = emptyMap(),
     onAcknowledgeArrivalOkAndCloseChat: (FamilyLink) -> Unit,
     onGoToPlansTab: () -> Unit,
-    updateUrl: String = DEFAULT_UPTODOWN_URL,
+    updateUrl: String = "",
     onStartMeetupEnCamino: (link: FamilyLink, durationMinutes: Long, targetLat: Double?, targetLng: Double?) -> Unit = { _, _, _, _ -> }
 ) {
     val context = LocalContext.current
@@ -507,7 +506,7 @@ fun FamiliaScreen(
                             }
                             OutlinedButton(
                                 onClick = {
-                                    EmergencyActions.shareTripInviteToUptodown(
+                                    EmergencyActions.shareTripInvite(
                                         context = context,
                                         userName = profile.fullName,
                                         destinationLabel = activeWalkSession.destinationLabel,
@@ -517,7 +516,7 @@ fun FamiliaScreen(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .defaultMinSize(minHeight = 48.dp)
-                                    .testTag("share_trip_uptodown_button")
+                                    .testTag("share_trip_invite_button")
                             ) {
                                 Icon(Icons.Filled.Share, contentDescription = null, tint = CivicSky, modifier = Modifier.size(16.dp))
                                 Spacer(modifier = Modifier.width(6.dp))
@@ -956,7 +955,7 @@ fun FamiliaScreen(
                                 }
                                 OutlinedButton(
                                     onClick = {
-                                        EmergencyActions.shareTripInviteToUptodown(
+                                        EmergencyActions.shareTripInvite(
                                             context = context,
                                             userName = profile.fullName,
                                             destinationLabel = "Encuentro con $relName",

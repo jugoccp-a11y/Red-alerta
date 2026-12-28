@@ -1305,7 +1305,7 @@ class RedActivaRepository(
             }
             val cleanUpdateUrl = updateUrl.trim().take(240)
             if (cleanUpdateUrl.isNotEmpty() && !isSafePublicHttpsUrl(cleanUpdateUrl)) {
-                throw IllegalArgumentException("El enlace de actualización debe comenzar con https:// y apuntar a un sitio público (ej. Uptodown).")
+                throw IllegalArgumentException("El enlace de actualización debe comenzar con https:// y apuntar a un sitio público.")
             }
             db.collection("app_config").document("monetization").set(
                 mapOf(
@@ -1316,7 +1316,7 @@ class RedActivaRepository(
                     "plusMonthlyArs" to plusMonthlyArs.coerceIn(0L, 1_000_000L),
                     "latestVersionCode" to latestVersionCode.coerceIn(0L, 1_000_000L),
                     "latestVersionName" to latestVersionName.trim().take(24),
-                    "updateUrl" to cleanUpdateUrl.ifBlank { DEFAULT_UPTODOWN_URL },
+                    "updateUrl" to cleanUpdateUrl,
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
             ).await()

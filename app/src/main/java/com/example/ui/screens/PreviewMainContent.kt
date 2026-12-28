@@ -91,7 +91,6 @@ import androidx.compose.ui.unit.sp
 import com.example.BuildConfig
 import com.example.R
 import com.example.data.ActiveZoneInfo
-import com.example.data.DEFAULT_UPTODOWN_URL
 import com.example.data.FamilyLink
 import com.example.data.FamilyLiveLocation
 import com.example.data.HabitualSafeZone
@@ -662,7 +661,7 @@ fun PreviewMainContent(
                                         onOpenLiveFamilyMap = { showPreviewNotice("Mapa familiar en vivo disponible al iniciar sesión.") },
                                         onAcknowledgeArrivalOkAndCloseChat = {},
                                         onGoToPlansTab = { showPreviewAccount = true },
-                                        updateUrl = DEFAULT_UPTODOWN_URL,
+                                        updateUrl = "",
                                         onStartMeetupEnCamino = { _, mins, tLat, tLng ->
                                             demoWalkSession = WalkSession(
                                                 id = "demo_walk_1",

@@ -22,7 +22,6 @@ const val ADMIN_OWNER_EMAIL = "larejacam@gmail.com"
 const val DEFAULT_MP_ALIAS = "red-activa"
 const val DEFAULT_PLUS_ARS = 1900L
 const val DEFAULT_SPONSOR_ARS = 5000L
-const val DEFAULT_UPTODOWN_URL = "https://redactiva.uptodown.com/android"
 
 enum class PlanTier(val label: String) {
     FREE("Plan Vecino (Gratis)"),

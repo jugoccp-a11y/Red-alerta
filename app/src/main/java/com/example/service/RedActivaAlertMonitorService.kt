@@ -14,7 +14,6 @@ import android.os.PowerManager
 import android.os.SystemClock
 import android.util.Log
 import androidx.core.content.ContextCompat
-import com.example.BuildConfig
 import com.example.R
 import com.example.data.BuenosAiresCatalog
 import com.example.data.FamilyLink
@@ -170,12 +169,17 @@ class RedActivaAlertMonitorService : Service() {
             .addSnapshotListener { snapshot, error ->
                 if (error != null || snapshot == null || !snapshot.exists()) return@addSnapshotListener
                 runCatching {
-                    val latestVersionCode = snapshot.getLong("latestVersionCode") ?: 0L
+                    val latestVersionCode = snapshot.getLong("latestVersionCode")
+                        ?: (snapshot.get("latestVersionCode") as? Number)?.toLong()
+                        ?: 0L
                     val latestVersionName = snapshot.getString("latestVersionName").orEmpty().trim()
                     val apkUrl = snapshot.getString("apkUrl").orEmpty().trim()
+                    val installedVersionCode = AlertMonitorPrefs.getInstalledVersionCode(this)
                     val alreadyNotified = AlertMonitorPrefs.getNotifiedVersionCode(this)
-                    if (latestVersionCode > BuildConfig.VERSION_CODE.toLong() &&
+                    val alreadyDismissed = AlertMonitorPrefs.getDismissedReleaseVersionCode(this)
+                    if (latestVersionCode > installedVersionCode &&
                         latestVersionCode > alreadyNotified &&
+                        latestVersionCode > alreadyDismissed &&
                         apkUrl.startsWith("https://", ignoreCase = true)
                     ) {
                         AlertMonitorPrefs.setNotifiedVersionCode(this, latestVersionCode)

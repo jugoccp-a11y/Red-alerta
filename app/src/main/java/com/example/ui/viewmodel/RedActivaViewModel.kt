@@ -1683,7 +1683,7 @@ class RedActivaViewModel(
             )
             _isBusy.value = false
             res.onSuccess {
-                _actionMessage.value = "Configuración global, Start.io y actualizaciones guardadas."
+                _actionMessage.value = "Configuración global y actualizaciones guardadas."
             }.onFailure {
                 _actionMessage.value = it.localizedMessage ?: "No se pudo guardar la configuración"
             }

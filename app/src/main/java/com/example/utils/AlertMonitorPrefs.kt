@@ -1,6 +1,10 @@
 package com.example.utils
 
 import android.content.Context
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.core.content.pm.PackageInfoCompat
+import com.example.BuildConfig
 
 data class MonitorTarget(
     val enabled: Boolean,
@@ -36,6 +40,7 @@ object AlertMonitorPrefs {
     private const val KEY_SEEN_ALERTS = "monitor_seen_alerts"
     private const val KEY_SEEN_FAMILY_OVERDUE = "monitor_seen_family_overdue"
     private const val KEY_NOTIFIED_VERSION_CODE = "notified_version_code"
+    private const val KEY_DISMISSED_RELEASE_VERSION_CODE = "dismissed_release_version_code"
 
     private val lock = Any()
 
@@ -161,6 +166,46 @@ object AlertMonitorPrefs {
             .edit()
             .putLong(KEY_NOTIFIED_VERSION_CODE, versionCode)
             .apply()
+    }
+
+    fun getDismissedReleaseVersionCode(context: Context): Long {
+        return context.applicationContext
+            .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getLong(KEY_DISMISSED_RELEASE_VERSION_CODE, 0L)
+    }
+
+    fun setDismissedReleaseVersionCode(context: Context, versionCode: Long) {
+        context.applicationContext
+            .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putLong(KEY_DISMISSED_RELEASE_VERSION_CODE, versionCode)
+            .apply()
+    }
+
+    fun getInstalledVersionCode(context: Context): Long {
+        return runCatching {
+            val pm = context.packageManager
+            val pkgInfo = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                pm.getPackageInfo(context.packageName, PackageManager.PackageInfoFlags.of(0))
+            } else {
+                @Suppress("DEPRECATION")
+                pm.getPackageInfo(context.packageName, 0)
+            }
+            PackageInfoCompat.getLongVersionCode(pkgInfo)
+        }.getOrElse { BuildConfig.VERSION_CODE.toLong() }
+    }
+
+    fun getInstalledVersionName(context: Context): String {
+        return runCatching {
+            val pm = context.packageManager
+            val pkgInfo = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                pm.getPackageInfo(context.packageName, PackageManager.PackageInfoFlags.of(0))
+            } else {
+                @Suppress("DEPRECATION")
+                pm.getPackageInfo(context.packageName, 0)
+            }
+            pkgInfo.versionName?.takeIf { it.isNotBlank() } ?: BuildConfig.VERSION_NAME
+        }.getOrElse { BuildConfig.VERSION_NAME }
     }
 
     fun clearTarget(context: Context) {

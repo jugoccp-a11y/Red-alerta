@@ -106,7 +106,7 @@ jobs:
             echo "$RELEASE_KEYSTORE_BASE64" | tr -d '\n\r ' | base64 -d > my-upload-key.jks
             STORE_PASS="$RELEASE_STORE_PASSWORD"
             KEY_PASS="${RELEASE_KEY_PASSWORD:-$RELEASE_STORE_PASSWORD}"
-            KEYSTORE_SOURCE="GitHub Secrets permanentes (recomendado para Uptodown)"
+            KEYSTORE_SOURCE="GitHub Secrets permanentes (recomendado para distribuir actualizaciones)"
           else
             if [ ! -f my-upload-key.jks ] || [ ! -f .ci-release-signing.env ]; then
               GEN_PASS=$(openssl rand -hex 16)
@@ -133,7 +133,7 @@ jobs:
           echo "Release SHA1: $SHA1"
           echo "Release SHA256: $SHA256"
           {
-            echo "## APK lista para Uptodown (RedActiva)"
+            echo "## APK lista para distribuir (RedActiva)"
             echo ""
             echo "### Pasos rapidos (solo la primera vez)"
             echo "1. Copia el **SHA-1** tocando el icono de copiar:"
@@ -142,7 +142,7 @@ jobs:
             echo "\`\`\`"
             echo "2. Abri tu proyecto en Firebase: [Ir directo a Configuracion de Firebase](https://console.firebase.google.com/project/gen-lang-client-0527414009/settings/general)"
             echo "3. Baja hasta **Tus apps** -> **com.aistudio.redactiva.mqtbrx** -> **Agregar huella digital**, pega el SHA-1 y guarda."
-            echo "4. Abajo de esta pagina, en **Artifacts**, descarga **RedActiva-release-apk** y subilo a [Uptodown Developers](https://uptodown.dev/)."
+            echo "4. Abajo de esta pagina, en **Artifacts**, descarga **RedActiva-release-apk** y subilo a **GitHub Releases** para actualizar la app."
             echo ""
             echo "<details>"
             echo "<summary>Datos tecnicos (opcional)</summary>"
@@ -153,7 +153,7 @@ jobs:
             echo "\`\`\`text"
             echo "$SHA256"
             echo "\`\`\`"
-            if [ "$KEYSTORE_SOURCE" != "GitHub Secrets permanentes (recomendado para Uptodown)" ]; then
+            if [ "$KEYSTORE_SOURCE" != "GitHub Secrets permanentes (recomendado para distribuir actualizaciones)" ]; then
               echo "- **Nota de firma:** GitHub ya guardo tu firma automaticamente en cache. Solo si pasan muchos dias sin compilar y queres respaldo permanente, podes configurar \`RELEASE_KEYSTORE_BASE64\`, \`RELEASE_STORE_PASSWORD\` y \`RELEASE_KEY_PASSWORD\` en Secrets."
             fi
             echo "</details>"

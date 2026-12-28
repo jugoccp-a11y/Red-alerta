@@ -283,19 +283,20 @@ object EmergencyActions {
         runCatching { context.startActivity(chooser) }
     }
 
-    fun shareTripInviteToUptodown(
+    fun shareTripInvite(
         context: Context,
         userName: String,
         destinationLabel: String,
-        updateUrl: String
+        updateUrl: String = ""
     ) {
         val safeUrl = updateUrl.trim().takeIf { it.startsWith("https://", ignoreCase = true) }
-            ?: com.example.data.DEFAULT_UPTODOWN_URL
         val msg = buildString {
             append("Seguime en este viaje con RedActiva")
             if (userName.isNotBlank()) append(" ($userName)")
             if (destinationLabel.isNotBlank()) append(" · Destino: $destinationLabel")
-            append("\nDescargá RedActiva gratis en Uptodown para seguir mi recorrido en vivo:\n$safeUrl")
+            if (safeUrl != null) {
+                append("\nDescargá RedActiva para seguir mi recorrido en vivo:\n$safeUrl")
+            }
         }
         val intent = Intent(Intent.ACTION_SEND).apply {
             type = "text/plain"
@@ -309,7 +310,7 @@ object EmergencyActions {
 
     fun openUpdateUrl(context: Context, updateUrl: String): Boolean {
         val clean = updateUrl.trim().takeIf { it.startsWith("https://", ignoreCase = true) }
-            ?: com.example.data.DEFAULT_UPTODOWN_URL
+            ?: return false
         val intent = Intent(Intent.ACTION_VIEW, Uri.parse(clean)).apply {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }

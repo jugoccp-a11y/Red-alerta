@@ -135,7 +135,6 @@ import com.example.data.AndroidReleaseInfo
 import com.example.data.AppMonetizationConfig
 import com.example.data.BarrioStats
 import com.example.data.CameraInquiry
-import com.example.data.DEFAULT_UPTODOWN_URL
 import com.example.data.EmergencyType
 import com.example.data.FamilyLink
 import com.example.data.FamilyLiveLocation
@@ -774,11 +773,15 @@ private fun RedActivaMainContent(
     var alertFirstSeenMs by remember { mutableStateOf(emptyMap<String, Long>()) }
     var lastWalkLocationPushMs by remember { mutableLongStateOf(0L) }
     var autoArrivedSessionId by remember { mutableStateOf<String?>(null) }
-    var dismissedUpdateVersion by rememberSaveable { mutableLongStateOf(0L) }
+    val installedVersionCode = remember(context) {
+        AlertMonitorPrefs.getInstalledVersionCode(context)
+    }
     var androidReleaseInfo by remember { mutableStateOf<AndroidReleaseInfo?>(null) }
-    var dismissedReleaseDialogVersion by rememberSaveable { mutableLongStateOf(0L) }
+    var dismissedReleaseDialogVersion by remember {
+        mutableLongStateOf(AlertMonitorPrefs.getDismissedReleaseVersionCode(context))
+    }
 
-    LaunchedEffect(profile.userId) {
+    LaunchedEffect(profile.userId, installedVersionCode) {
         runCatching {
             val dbId = context.getString(R.string.firestore_database_id)
             val snap = FirebaseFirestore.getInstance(dbId)
@@ -787,15 +790,22 @@ private fun RedActivaMainContent(
                 .get()
                 .await()
             if (snap.exists()) {
+                val remoteCode = snap.getLong("latestVersionCode")
+                    ?: (snap.get("latestVersionCode") as? Number)?.toLong()
+                    ?: 0L
                 val info = AndroidReleaseInfo(
-                    latestVersionCode = snap.getLong("latestVersionCode") ?: 0L,
+                    latestVersionCode = remoteCode,
                     latestVersionName = snap.getString("latestVersionName").orEmpty().trim(),
                     apkUrl = snap.getString("apkUrl").orEmpty().trim(),
                     changelog = snap.getString("changelog").orEmpty().trim()
                 )
-                if (info.latestVersionCode > BuildConfig.VERSION_CODE.toLong() && info.hasValidHttpsApkUrl) {
-                    androidReleaseInfo = info
+                androidReleaseInfo = if (info.latestVersionCode > installedVersionCode && info.hasValidHttpsApkUrl) {
+                    info
+                } else {
+                    null
                 }
+            } else {
+                androidReleaseInfo = null
             }
         }
     }
@@ -803,9 +813,8 @@ private fun RedActivaMainContent(
     val activeWalkSession = remember(walkSessions) {
         walkSessions.firstOrNull { it.status == "ACTIVE" }
     }
-    val effectiveUpdateUrl = remember(monetizationConfig?.updateUrl) {
-        monetizationConfig?.updateUrl?.trim()?.takeIf { it.startsWith("https://", ignoreCase = true) }
-            ?: DEFAULT_UPTODOWN_URL
+    val effectiveUpdateUrl = remember(androidReleaseInfo?.apkUrl) {
+        androidReleaseInfo?.apkUrl?.trim()?.takeIf { it.startsWith("https://", ignoreCase = true) }.orEmpty()
     }
     val meetupRoutePathPoints = remember(activeWalkSession, liveGpsFix, familyLiveLocations, activeZone) {
         val session = activeWalkSession
@@ -1727,63 +1736,6 @@ private fun RedActivaMainContent(
                     }
                 }
                 Column(modifier = Modifier.weight(1f).fillMaxHeight()) {
-                    val remoteVersionCode = monetizationConfig?.latestVersionCode ?: 0L
-                    val hasNewAppUpdate = remoteVersionCode > BuildConfig.VERSION_CODE.toLong() &&
-                        dismissedUpdateVersion != remoteVersionCode
-                    if (!showAccountScreen && hasNewAppUpdate) {
-                        val verLabel = monetizationConfig?.latestVersionName?.takeIf { it.isNotBlank() }
-                            ?: "v$remoteVersionCode"
-                        Surface(
-                            color = SafeEmerald.copy(alpha = 0.14f),
-                            border = BorderStroke(1.dp, SafeEmerald.copy(alpha = 0.65f)),
-                            shape = RoundedCornerShape(14.dp),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 12.dp, vertical = 6.dp)
-                                .testTag("in_app_update_banner")
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 10.dp, vertical = 6.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Filled.SystemUpdate,
-                                    contentDescription = null,
-                                    tint = SafeEmerald,
-                                    modifier = Modifier.size(20.dp)
-                                )
-                                Text(
-                                    text = "Nueva versión $verLabel disponible",
-                                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f)
-                                )
-                                Button(
-                                    onClick = { EmergencyActions.openUpdateUrl(context, effectiveUpdateUrl) },
-                                    colors = ButtonDefaults.buttonColors(containerColor = SafeEmerald, contentColor = NightCanvas),
-                                    modifier = Modifier.defaultMinSize(minHeight = 48.dp)
-                                ) {
-                                    Text("Actualizar", maxLines = 1, softWrap = false)
-                                }
-                                IconButton(
-                                    onClick = { dismissedUpdateVersion = remoteVersionCode },
-                                    modifier = Modifier.size(48.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Filled.Close,
-                                        contentDescription = "Cerrar aviso de actualización",
-                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                }
-                            }
-                        }
-                    }
                     Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
             if (showAccountScreen) {
                 AccountNetworkScreen(
@@ -1792,6 +1744,7 @@ private fun RedActivaMainContent(
                     cameraInquiries = cameraInquiries,
                     myPlusRequests = myPlusRequests,
                     monetizationConfig = monetizationConfig,
+                    androidReleaseInfo = androidReleaseInfo,
                     isOwnerAdmin = isOwnerAdmin,
                     adminPlusRequests = adminPlusRequests,
                     adminUsers = adminUsers,
@@ -2331,13 +2284,17 @@ private fun RedActivaMainContent(
 
     val pendingRelease = androidReleaseInfo
     if (pendingRelease != null &&
-        pendingRelease.latestVersionCode > BuildConfig.VERSION_CODE.toLong() &&
-        pendingRelease.hasValidHttpsApkUrl &&
-        dismissedReleaseDialogVersion != pendingRelease.latestVersionCode
+        pendingRelease.latestVersionCode > installedVersionCode &&
+        pendingRelease.latestVersionCode > dismissedReleaseDialogVersion &&
+        pendingRelease.hasValidHttpsApkUrl
     ) {
         val versionLabel = pendingRelease.latestVersionName.ifBlank { "${pendingRelease.latestVersionCode}" }
+        val markDismissed = {
+            dismissedReleaseDialogVersion = pendingRelease.latestVersionCode
+            AlertMonitorPrefs.setDismissedReleaseVersionCode(context, pendingRelease.latestVersionCode)
+        }
         AlertDialog(
-            onDismissRequest = { dismissedReleaseDialogVersion = pendingRelease.latestVersionCode },
+            onDismissRequest = markDismissed,
             icon = {
                 Icon(
                     imageVector = Icons.Filled.SystemUpdate,
@@ -2370,7 +2327,7 @@ private fun RedActivaMainContent(
             confirmButton = {
                 Button(
                     onClick = {
-                        dismissedReleaseDialogVersion = pendingRelease.latestVersionCode
+                        markDismissed()
                         EmergencyActions.openUpdateUrl(context, pendingRelease.apkUrl)
                     },
                     colors = ButtonDefaults.buttonColors(
@@ -2386,7 +2343,7 @@ private fun RedActivaMainContent(
             },
             dismissButton = {
                 TextButton(
-                    onClick = { dismissedReleaseDialogVersion = pendingRelease.latestVersionCode },
+                    onClick = markDismissed,
                     modifier = Modifier
                         .defaultMinSize(minHeight = 48.dp)
                         .testTag("android_release_later_button")
