@@ -11,6 +11,7 @@ import android.content.pm.PackageManager
 import android.media.AudioAttributes
 import android.media.RingtoneManager
 import android.os.Build
+import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
@@ -174,7 +175,10 @@ object AlertNotificationHelper {
         activatedAtMs: Long = alert.createdAt?.toDate()?.time ?: System.currentTimeMillis(),
         silenced: Boolean = AlertMonitorPrefs.isAlertSilenced(context, alert.id)
     ) {
-        if (!hasNotifyPermission(context)) return
+        if (!hasNotifyPermission(context)) {
+            Log.e("AlertNotif", "Permiso POST_NOTIFICATIONS denegado: no se puede mostrar notificación de emergencia para alertId=${alert.id}")
+            return
+        }
 
         ensureChannel(context)
         val blocksText = GeoUtils.formatBlocksOnly(distanceMeters)
@@ -234,7 +238,11 @@ object AlertNotificationHelper {
         bigTextFallback: String = "",
         activatedAtMsFallback: Long = 0L
     ) {
-        if (alertId.isBlank() || !hasNotifyPermission(context)) return
+        if (alertId.isBlank()) return
+        if (!hasNotifyPermission(context)) {
+            Log.w("AlertNotif", "Permiso POST_NOTIFICATIONS denegado al marcar silenciada alertId=$alertId")
+            return
+        }
         val snap = emergencySnapshots[alertId]
         val title = snap?.title?.takeIf { it.isNotBlank() }
             ?: titleFallback.takeIf { it.isNotBlank() }

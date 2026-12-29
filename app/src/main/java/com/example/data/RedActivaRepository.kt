@@ -1,6 +1,7 @@
 package com.example.data
 
 import android.content.Context
+import android.util.Log
 import com.example.R
 import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
@@ -108,10 +109,11 @@ class RedActivaRepository(
 
     fun observeBarrioAlerts(barrioId: String): Flow<List<PanicAlert>> = flow {
         val uid = requireUserId()
+        val cleanBarrioId = barrioId.trim().take(64)
         val path = "alerts"
         emitAll(
             db.collection("alerts")
-                .whereEqualTo("barrioId", barrioId)
+                .whereEqualTo("barrioId", cleanBarrioId)
                 .snapshots()
                 .map { snapshot ->
                     snapshot.toObjects(PanicAlert::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
@@ -167,10 +169,13 @@ class RedActivaRepository(
 
     fun observeMunicipalityAlerts(municipality: String): Flow<List<PanicAlert>> = flow {
         val uid = requireUserId()
+        val cleanMuni = BuenosAiresCatalog.canonicalMunicipalityLabel(municipality)
+            .ifBlank { municipality.trim() }
+            .take(60)
         val path = "alerts"
         emitAll(
             db.collection("alerts")
-                .whereEqualTo("municipality", municipality)
+                .whereEqualTo("municipality", cleanMuni)
                 .snapshots()
                 .map { snapshot ->
                     snapshot.toObjects(PanicAlert::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
@@ -197,10 +202,11 @@ class RedActivaRepository(
 
     fun observeBarrioMembers(barrioId: String): Flow<List<BarrioMember>> = flow {
         val uid = requireUserId()
+        val cleanBarrioId = barrioId.trim().take(64)
         val path = "barrio_members"
         emitAll(
             db.collection("barrio_members")
-                .whereEqualTo("barrioId", barrioId)
+                .whereEqualTo("barrioId", cleanBarrioId)
                 .snapshots()
                 .map { snapshot ->
                     snapshot.toObjects(BarrioMember::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
@@ -211,10 +217,13 @@ class RedActivaRepository(
 
     fun observeMunicipalityMembers(municipality: String): Flow<List<BarrioMember>> = flow {
         val uid = requireUserId()
+        val cleanMuni = BuenosAiresCatalog.canonicalMunicipalityLabel(municipality)
+            .ifBlank { municipality.trim() }
+            .take(60)
         val path = "barrio_members"
         emitAll(
             db.collection("barrio_members")
-                .whereEqualTo("municipality", municipality)
+                .whereEqualTo("municipality", cleanMuni)
                 .snapshots()
                 .map { snapshot ->
                     snapshot.toObjects(BarrioMember::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
@@ -1474,16 +1483,29 @@ class RedActivaRepository(
             val alertId = "alert_${UUID.randomUUID().toString().replace("-", "").take(16)}"
             val docRef = db.collection("alerts").document(alertId)
             path = docRef.path
+            val cleanBarrioId = targetBarrioId.trim().take(64).ifBlank { profile.barrioId.trim().take(64) }
+            val cleanBarrioName = targetBarrioName.trim().take(60)
+                .ifBlank { profile.barrioName.trim().take(60) }
+                .ifBlank { "Barrio" }
+                .let { if (it.length < 2) "Barrio" else it }
+            val cleanMunicipality = BuenosAiresCatalog.canonicalMunicipalityLabel(targetMunicipality)
+                .ifBlank { targetMunicipality.trim() }
+                .ifBlank { BuenosAiresCatalog.canonicalMunicipalityLabel(profile.municipality) }
+                .ifBlank { profile.municipality.trim() }
+                .take(60)
+                .let { if (it.length < 2) "Moreno" else it }
+            val cleanSenderName = profile.fullName.trim().take(60).let { if (it.length < 2) "Vecino" else it }
+            val cleanAddress = locationAddress.trim().take(120)
+                .ifBlank { profile.address.trim().take(120) }
+                .let { addr -> if (addr.length < 4) "Ubicación actual ($cleanBarrioName)" else addr }
+                .take(120)
             val payload = mutableMapOf<String, Any?>(
                 "userId" to uid,
-                "senderName" to profile.fullName.take(60),
-                "senderAddress" to locationAddress.trim().take(120).ifBlank { profile.address.take(120) },
-                "barrioId" to targetBarrioId.take(64).ifBlank { profile.barrioId },
-                "barrioName" to targetBarrioName.take(60).ifBlank { profile.barrioName.take(60) },
-                "municipality" to BuenosAiresCatalog.canonicalMunicipalityLabel(targetMunicipality)
-                    .ifBlank { targetMunicipality }
-                    .take(60)
-                    .ifBlank { profile.municipality.take(60) },
+                "senderName" to cleanSenderName,
+                "senderAddress" to cleanAddress,
+                "barrioId" to cleanBarrioId,
+                "barrioName" to cleanBarrioName,
+                "municipality" to cleanMunicipality,
                 "emergencyType" to emergencyType.name,
                 "latitude" to latitude,
                 "longitude" to longitude,
@@ -1503,10 +1525,12 @@ class RedActivaRepository(
                 payload["medicalNotes"] = profile.medicalNotes.trim().take(200)
             }
             docRef.set(payload.filterValues { it != null }).await()
+            Log.i("RedActivaPanic", "Alerta creada OK: $alertId barrio=$cleanBarrioId muni=$cleanMunicipality silent=$silentMode")
             Result.success(alertId)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
+            Log.e("RedActivaPanic", "Error al crear alerta en $path: ${e.message}", e)
             handleFirestoreError(e, OperationType.CREATE, path)
             Result.failure(e)
         }
@@ -2127,7 +2151,11 @@ class RedActivaRepository(
         var path = "family_codes"
         return try {
             val uid = requireUserId()
-            val cleanCode = rawCode.trim().uppercase().take(16)
+            val cleanCode = rawCode
+                .replace(Regex("[\\u2010-\\u2015\\u2212]"), "-")
+                .replace(Regex("\\s+"), "")
+                .uppercase()
+                .take(16)
             require(cleanCode.length >= 4 && cleanCode.matches(Regex("^[A-Z0-9_\\-]+$"))) {
                 "Ingresá un código familiar válido (ej. ${profile.inviteCode})."
             }

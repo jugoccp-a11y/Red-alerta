@@ -41,7 +41,9 @@ import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -76,7 +78,7 @@ class RedActivaViewModel(
                     .firstOrNull()
                 if (firestoreError == null && error is CancellationException) throw error
                 val rootError = firestoreError ?: error
-                Log.w(TAG, errorFallback, rootError)
+                Log.e(TAG, errorFallback, rootError)
                 emit(UiState.Error(rootError.message ?: errorFallback))
             }
             .stateIn(
@@ -140,10 +142,9 @@ class RedActivaViewModel(
         activeZoneState.flatMapLatest { zone ->
             if (zone == null) {
                 flowOf(emptyList())
-            } else if (!zone.awayFromHome) {
-                repository.observeBarrioAlerts(zone.barrioId)
             } else {
-                // Si está en otra localidad (ej. CABA), muestra lo que ocurre en ese barrio O en sus 550m reales
+                // Escucha todo el municipio y filtra por barrio O dentro de 550m (+100m margen GPS)
+                // para que dos teléfonos en Moreno con distinto barrioId no pierdan alertas cercanas.
                 repository.observeMunicipalityAlerts(zone.municipality).map { muniAlerts ->
                     muniAlerts.filter { alert ->
                         alert.barrioId == zone.barrioId ||
@@ -201,6 +202,9 @@ class RedActivaViewModel(
             _tickerNowMs
         ) { members, activeBarrioId, nowMs ->
             val liveIds = members.filter { it.isCurrentlyLive(nowMs) }.map { it.userId }.toMutableSet()
+            if (members.size > liveIds.size) {
+                Log.d(TAG, "barrio_members($activeBarrioId): total=${members.size}, live=${liveIds.size}, filtrados=${members.size - liveIds.size}")
+            }
             if (!activeBarrioId.isNullOrBlank()) {
                 liveIds.add(currentUserId)
             }
@@ -216,6 +220,9 @@ class RedActivaViewModel(
             _tickerNowMs
         ) { members, activeMuni, nowMs ->
             val liveIds = members.filter { it.isCurrentlyLive(nowMs) }.map { it.userId }.toMutableSet()
+            if (members.size > liveIds.size) {
+                Log.d(TAG, "muni_members($activeMuni): total=${members.size}, live=${liveIds.size}, filtrados=${members.size - liveIds.size}")
+            }
             if (!activeMuni.isNullOrBlank()) {
                 liveIds.add(currentUserId)
             }
@@ -399,6 +406,24 @@ class RedActivaViewModel(
     private val _isBusy = MutableStateFlow(false)
     val isBusy: StateFlow<Boolean> = _isBusy.asStateFlow()
 
+    private val _isSendingFamilyRequest = MutableStateFlow(false)
+    val isSendingFamilyRequest: StateFlow<Boolean> = _isSendingFamilyRequest.asStateFlow()
+
+    private var activeBusyCount = 0
+
+    private inline fun launchBusy(crossinline block: suspend () -> Unit) {
+        viewModelScope.launch {
+            activeBusyCount += 1
+            _isBusy.value = true
+            try {
+                block()
+            } finally {
+                activeBusyCount = (activeBusyCount - 1).coerceAtLeast(0)
+                _isBusy.value = activeBusyCount > 0
+            }
+        }
+    }
+
     private var syncedProfileSignature: String? = null
     private var syncedActiveZoneSignature: String? = null
     private var lastLoadedBulletinKey: String? = null
@@ -424,6 +449,9 @@ class RedActivaViewModel(
                     val targetMuni = zone?.municipality ?: profile.municipality
                     if (targetBarrioId.isNotBlank() && targetMuni.isNotBlank()) {
                         repository.sendPresenceHeartbeat(targetBarrioId, targetMuni, isOnline = true)
+                            .onFailure { err ->
+                                Log.e(TAG, "Fallo heartbeat foreground barrio_members ($targetBarrioId / $targetMuni): ${err.message}", err)
+                            }
                     }
                 }
                 delay(40_000L)
@@ -453,8 +481,12 @@ class RedActivaViewModel(
                 if (profile != null && profile.barrioId.isNotBlank()) {
                     val sig = "${profile.userId}|${profile.fullName}|${profile.inviteCode}|${profile.phone}"
                     if (syncedProfileSignature != sig) {
-                        syncedProfileSignature = sig
-                        repository.syncFamilyCode(profile)
+                        val res = repository.syncFamilyCode(profile)
+                        if (res.isSuccess) {
+                            syncedProfileSignature = sig
+                        } else {
+                            Log.e(TAG, "No se pudo sincronizar family_codes/${profile.inviteCode}: ${res.exceptionOrNull()?.message}", res.exceptionOrNull())
+                        }
                     }
                 }
             }
@@ -486,14 +518,18 @@ class RedActivaViewModel(
                 val targetLng = zone?.centerLng ?: profile.longitude
                 val sig = "$currentUserId|$targetBarrioId|$targetMuni"
                 if (targetBarrioId.isNotBlank() && syncedActiveZoneSignature != sig) {
-                    syncedActiveZoneSignature = sig
-                    repository.syncBarrioMembershipForZone(
+                    val res = repository.syncBarrioMembershipForZone(
                         barrioId = targetBarrioId,
                         barrioName = targetBarrioName,
                         municipality = targetMuni,
                         centerLat = targetLat,
                         centerLng = targetLng
                     )
+                    if (res.isSuccess) {
+                        syncedActiveZoneSignature = sig
+                    } else {
+                        Log.e(TAG, "No se pudo sincronizar barrio_members ($targetBarrioId / $targetMuni): ${res.exceptionOrNull()?.message}", res.exceptionOrNull())
+                    }
                 }
             }
         }
@@ -775,8 +811,7 @@ class RedActivaViewModel(
         radiusMeters: Double,
         onSaved: () -> Unit = {}
     ) {
-        viewModelScope.launch {
-            _isBusy.value = true
+        launchBusy {
             val res = repository.saveRelativeHabitualZone(
                 link = link,
                 profile = profile,
@@ -788,7 +823,6 @@ class RedActivaViewModel(
                 longitude = longitude,
                 radiusMeters = radiusMeters
             )
-            _isBusy.value = false
             res.onSuccess {
                 _actionMessage.value = "Zona '${name.trim()}' guardada para $targetName."
                 onSaved()
@@ -869,8 +903,7 @@ class RedActivaViewModel(
         medications: String = "",
         medicalNotes: String = ""
     ) {
-        viewModelScope.launch {
-            _isBusy.value = true
+        launchBusy {
             val result = repository.registerNeighborProfile(
                 fullName = fullName,
                 phone = phone,
@@ -887,7 +920,6 @@ class RedActivaViewModel(
                 medications = medications,
                 medicalNotes = medicalNotes
             )
-            _isBusy.value = false
             result.onFailure { _actionMessage.value = it.localizedMessage ?: "No se pudo guardar el registro" }
                 .onSuccess { _actionMessage.value = "¡Bienvenido a Red Activa en $barrioName!" }
         }
@@ -904,8 +936,7 @@ class RedActivaViewModel(
         targetMunicipality: String = profile.municipality,
         locationAddress: String = profile.address
     ) {
-        viewModelScope.launch {
-            _isBusy.value = true
+        launchBusy {
             val result = repository.triggerPanicAlert(
                 profile = profile,
                 emergencyType = emergencyType,
@@ -917,7 +948,6 @@ class RedActivaViewModel(
                 targetMunicipality = targetMunicipality,
                 locationAddress = locationAddress
             )
-            _isBusy.value = false
             result.onSuccess { alertId ->
                 _selectedAlertId.value = alertId
                 _actionMessage.value = "Alerta enviada a vecinos de $targetBarrioName ($targetMunicipality)."
@@ -963,10 +993,8 @@ class RedActivaViewModel(
             stopSimulacro()
             return
         }
-        viewModelScope.launch {
-            _isBusy.value = true
+        launchBusy {
             val res = repository.deleteAlert(alertId)
-            _isBusy.value = false
             res.onSuccess {
                 if (_selectedAlertId.value == alertId) _selectedAlertId.value = null
                 _actionMessage.value = "Alerta eliminada."
@@ -998,17 +1026,29 @@ class RedActivaViewModel(
 
     fun requestFamilyLink(profile: UserProfile, targetCode: String, relationLabel: String) {
         val links = (familyLinksState.value as? UiState.Success)?.data.orEmpty()
+        if (_isSendingFamilyRequest.value) return
         viewModelScope.launch {
-            _isBusy.value = true
-            val res = repository.requestFamilyLinkByCode(
-                profile = profile,
-                rawCode = targetCode,
-                relationLabel = relationLabel,
-                currentLinkedCount = links.size
-            )
-            _isBusy.value = false
-            res.onSuccess { msg -> _actionMessage.value = msg }
-                .onFailure { _actionMessage.value = it.localizedMessage ?: "No se pudo vincular al familiar" }
+            _isSendingFamilyRequest.value = true
+            try {
+                val res = withTimeout(15_000L) {
+                    repository.requestFamilyLinkByCode(
+                        profile = profile,
+                        rawCode = targetCode,
+                        relationLabel = relationLabel,
+                        currentLinkedCount = links.size
+                    )
+                }
+                res.onSuccess { msg -> _actionMessage.value = msg }
+                    .onFailure {
+                        Log.e(TAG, "Error requestFamilyLink('$targetCode'): ${it.message}", it)
+                        _actionMessage.value = it.localizedMessage ?: "No se pudo vincular al familiar"
+                    }
+            } catch (e: TimeoutCancellationException) {
+                Log.e(TAG, "Timeout al enviar solicitud familiar para código '$targetCode'", e)
+                _actionMessage.value = "Sin respuesta del servidor. Verificá tu conexión e intentá de nuevo."
+            } finally {
+                _isSendingFamilyRequest.value = false
+            }
         }
     }
 
@@ -1180,8 +1220,7 @@ class RedActivaViewModel(
         targetBarrioName: String = profile.barrioName,
         targetMunicipality: String = profile.municipality
     ) {
-        viewModelScope.launch {
-            _isBusy.value = true
+        launchBusy {
             val result = repository.submitReport(
                 profile = profile,
                 category = category,
@@ -1194,7 +1233,6 @@ class RedActivaViewModel(
                 targetBarrioName = targetBarrioName,
                 targetMunicipality = targetMunicipality
             )
-            _isBusy.value = false
             result.onSuccess { _actionMessage.value = "Reporte publicado en $targetBarrioName." }
                 .onFailure { _actionMessage.value = it.localizedMessage ?: "No se pudo publicar el reporte" }
         }
@@ -1216,10 +1254,8 @@ class RedActivaViewModel(
     }
 
     fun deleteReport(reportId: String) {
-        viewModelScope.launch {
-            _isBusy.value = true
+        launchBusy {
             val res = repository.deleteReport(reportId)
-            _isBusy.value = false
             res.onSuccess {
                 if (_selectedReportKey.value?.first == reportId) {
                     _selectedReportKey.value = null
@@ -1239,10 +1275,8 @@ class RedActivaViewModel(
         text: String,
         photoData: String?
     ) {
-        viewModelScope.launch {
-            _isBusy.value = true
+        launchBusy {
             val res = repository.submitReportComment(profile, report, text, photoData)
-            _isBusy.value = false
             res.onSuccess { _actionMessage.value = "Comentario publicado." }
                 .onFailure { _actionMessage.value = it.localizedMessage ?: "No se pudo publicar el comentario" }
         }
@@ -1425,10 +1459,8 @@ class RedActivaViewModel(
     }
 
     fun updateMedicalInfo(conditions: String, medications: String, notes: String) {
-        viewModelScope.launch {
-            _isBusy.value = true
+        launchBusy {
             val res = repository.updateMedicalInfo(conditions, medications, notes)
-            _isBusy.value = false
             res.onSuccess {
                 _actionMessage.value = "Ficha médica actualizada para alertas de emergencia."
             }.onFailure {
@@ -1447,8 +1479,7 @@ class RedActivaViewModel(
         latitude: Double,
         longitude: Double
     ) {
-        viewModelScope.launch {
-            _isBusy.value = true
+        launchBusy {
             val res = repository.updateNeighborProfile(
                 fullName = fullName,
                 phone = phone,
@@ -1459,7 +1490,6 @@ class RedActivaViewModel(
                 latitude = latitude,
                 longitude = longitude
             )
-            _isBusy.value = false
             res.onSuccess {
                 _actionMessage.value = "Perfil actualizado en $barrioName ($municipality)."
             }.onFailure {
@@ -1469,10 +1499,8 @@ class RedActivaViewModel(
     }
 
     fun updateHomeLocation(latitude: Double, longitude: Double) {
-        viewModelScope.launch {
-            _isBusy.value = true
+        launchBusy {
             val res = repository.updateHomeLocation(latitude, longitude)
-            _isBusy.value = false
             res.onSuccess {
                 _actionMessage.value = "Ubicación exacta de tu casa actualizada en el mapa."
             }.onFailure {
@@ -1483,10 +1511,8 @@ class RedActivaViewModel(
 
     fun submitPlusPayment(profile: UserProfile, transferRef: String) {
         val verifyUrl = (monetizationConfigState.value as? UiState.Success)?.data?.paymentVerifyUrl.orEmpty()
-        viewModelScope.launch {
-            _isBusy.value = true
+        launchBusy {
             val res = repository.submitPlusRequest(profile, transferRef, verifyUrl)
-            _isBusy.value = false
             res.onSuccess { msg ->
                 _actionMessage.value = msg
             }.onFailure {
@@ -1496,10 +1522,8 @@ class RedActivaViewModel(
     }
 
     fun redeemActivationCode(code: String, onSuccess: () -> Unit = {}) {
-        viewModelScope.launch {
-            _isBusy.value = true
+        launchBusy {
             val res = repository.redeemActivationCode(code)
-            _isBusy.value = false
             res.onSuccess {
                 _actionMessage.value = "¡Código válido! Plan Familia Plus activado al instante."
                 onSuccess()
@@ -1527,8 +1551,7 @@ class RedActivaViewModel(
         onSuccess: () -> Unit = {}
     ) {
         val verifyUrl = (monetizationConfigState.value as? UiState.Success)?.data?.paymentVerifyUrl.orEmpty()
-        viewModelScope.launch {
-            _isBusy.value = true
+        launchBusy {
             val res = repository.submitGlobalSponsor(
                 profile = profile,
                 businessName = businessName,
@@ -1538,7 +1561,6 @@ class RedActivaViewModel(
                 mpOperationId = mpOperationId,
                 paymentVerifyUrl = verifyUrl
             )
-            _isBusy.value = false
             res.onSuccess { msg ->
                 _actionMessage.value = msg
                 onSuccess()
@@ -1549,10 +1571,8 @@ class RedActivaViewModel(
     }
 
     fun approvePlusRequestAdmin(request: PlusRequest) {
-        viewModelScope.launch {
-            _isBusy.value = true
+        launchBusy {
             val res = repository.approvePlusRequestAdmin(request)
-            _isBusy.value = false
             res.onSuccess {
                 _actionMessage.value = "Plan Plus aprobado y activado para ${request.fullName}."
             }.onFailure {
@@ -1562,10 +1582,8 @@ class RedActivaViewModel(
     }
 
     fun rejectPlusRequestAdmin(requestId: String) {
-        viewModelScope.launch {
-            _isBusy.value = true
+        launchBusy {
             val res = repository.rejectPlusRequestAdmin(requestId)
-            _isBusy.value = false
             res.onSuccess {
                 _actionMessage.value = "Solicitud rechazada."
             }.onFailure {
@@ -1640,8 +1658,7 @@ class RedActivaViewModel(
         source: String = PlanSource.MANUAL,
         existingExpiresAtMs: Long = 0L
     ) {
-        viewModelScope.launch {
-            _isBusy.value = true
+        launchBusy {
             val res = repository.setUserPlanByAdmin(
                 targetUid = targetUid,
                 tier = tier,
@@ -1649,7 +1666,6 @@ class RedActivaViewModel(
                 source = source,
                 existingExpiresAtMs = existingExpiresAtMs
             )
-            _isBusy.value = false
             res.onSuccess {
                 _actionMessage.value = when {
                     tier == PlanTier.TRIAL -> "Prueba de $durationDays días activada para $targetName."
@@ -1664,10 +1680,8 @@ class RedActivaViewModel(
     }
 
     fun generateActivationCodeAdmin(note: String, onCreated: (String) -> Unit = {}) {
-        viewModelScope.launch {
-            _isBusy.value = true
+        launchBusy {
             val res = repository.createActivationCodeAdmin(note)
-            _isBusy.value = false
             res.onSuccess { code ->
                 _actionMessage.value = "Código único creado: $code"
                 onCreated(code)
@@ -1678,10 +1692,8 @@ class RedActivaViewModel(
     }
 
     fun updateSponsorStatusAdmin(sponsorId: String, active: Boolean, status: String) {
-        viewModelScope.launch {
-            _isBusy.value = true
+        launchBusy {
             val res = repository.updateSponsorStatusAdmin(sponsorId, active, status)
-            _isBusy.value = false
             res.onSuccess {
                 _actionMessage.value = if (active) "Comercio Amigo activado en toda la red." else "Comercio actualizado ($status)."
             }.onFailure {
@@ -1698,10 +1710,8 @@ class RedActivaViewModel(
         municipality: String,
         onCreated: () -> Unit = {}
     ) {
-        viewModelScope.launch {
-            _isBusy.value = true
+        launchBusy {
             val res = repository.createSponsorAdmin(businessName, categoryLabel, description, phone, municipality)
-            _isBusy.value = false
             res.onSuccess {
                 _actionMessage.value = "Comercio Amigo '$businessName' publicado globalmente."
                 onCreated()
@@ -1712,10 +1722,8 @@ class RedActivaViewModel(
     }
 
     fun deleteSponsorAdmin(sponsorId: String, businessName: String) {
-        viewModelScope.launch {
-            _isBusy.value = true
+        launchBusy {
             val res = repository.deleteSponsorAdmin(sponsorId)
-            _isBusy.value = false
             res.onSuccess {
                 _actionMessage.value = "Comercio '$businessName' eliminado definitivamente."
             }.onFailure {
@@ -1725,10 +1733,8 @@ class RedActivaViewModel(
     }
 
     fun deleteUserAdmin(targetUid: String, targetName: String, inviteCode: String = "") {
-        viewModelScope.launch {
-            _isBusy.value = true
+        launchBusy {
             val res = repository.deleteUserAdmin(targetUid, inviteCode)
-            _isBusy.value = false
             res.onSuccess {
                 _actionMessage.value = "Usuario '$targetName' eliminado de la base de datos."
             }.onFailure {
@@ -1747,8 +1753,7 @@ class RedActivaViewModel(
         latestVersionName: String = "",
         updateUrl: String = ""
     ) {
-        viewModelScope.launch {
-            _isBusy.value = true
+        launchBusy {
             val res = repository.saveMonetizationConfigAdmin(
                 startIoAppId = startIoAppId,
                 mpAlias = mpAlias,
@@ -1759,7 +1764,6 @@ class RedActivaViewModel(
                 latestVersionName = latestVersionName,
                 updateUrl = updateUrl
             )
-            _isBusy.value = false
             res.onSuccess {
                 _actionMessage.value = "Configuración global y actualizaciones guardadas."
             }.onFailure {
@@ -1769,10 +1773,8 @@ class RedActivaViewModel(
     }
 
     fun updateCameraInquiryStatusAdmin(inquiryId: String, status: String) {
-        viewModelScope.launch {
-            _isBusy.value = true
+        launchBusy {
             val res = repository.updateCameraInquiryStatusAdmin(inquiryId, status)
-            _isBusy.value = false
             res.onSuccess {
                 _actionMessage.value = if (status == "ANSWERED") {
                     "Consulta marcada como respondida."
@@ -1786,10 +1788,8 @@ class RedActivaViewModel(
     }
 
     fun deleteCameraInquiryAdmin(inquiryId: String) {
-        viewModelScope.launch {
-            _isBusy.value = true
+        launchBusy {
             val res = repository.deleteCameraInquiryAdmin(inquiryId)
-            _isBusy.value = false
             res.onSuccess {
                 _actionMessage.value = "Consulta eliminada."
             }.onFailure {
@@ -1806,8 +1806,7 @@ class RedActivaViewModel(
         propertyType: String,
         notes: String
     ) {
-        viewModelScope.launch {
-            _isBusy.value = true
+        launchBusy {
             val res = repository.submitCameraInquiry(
                 profile = profile,
                 contactName = contactName,
@@ -1816,7 +1815,6 @@ class RedActivaViewModel(
                 propertyType = propertyType,
                 notes = notes
             )
-            _isBusy.value = false
             res.onSuccess {
                 _actionMessage.value = "Consulta registrada y lista para enviar a larejacam@gmail.com."
             }.onFailure {

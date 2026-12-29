@@ -7,6 +7,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
+import android.util.Log
 import android.view.KeyEvent
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
@@ -462,7 +463,16 @@ private fun AuthenticatedShell(
         }
         onDispose {
             onRegisterStopSiren(null)
+            val activeId = EmergencyAudioController.activeAlertId
+            val shouldHandoff = EmergencyAudioController.isEmergencyPlaying() &&
+                !activeId.isNullOrBlank() &&
+                !AlertMonitorPrefs.isAlertSilenced(context, activeId) &&
+                AlertMonitorPrefs.isEnabled(context)
             localAlertPlayer.stopEmergencyOnly()
+            if (shouldHandoff) {
+                Log.i("RedActivaPanic", "MainActivity onDispose durante alerta activa=$activeId; delegando al Service.")
+                RedActivaAlertMonitorService.startOrUpdate(context)
+            }
         }
     }
 
@@ -522,6 +532,7 @@ private fun AuthenticatedShell(
     val walkPreWarningSeconds by viewModel.walkPreWarningSeconds.collectAsStateWithLifecycle()
     val actionMessage by viewModel.actionMessage.collectAsStateWithLifecycle()
     val isBusy by viewModel.isBusy.collectAsStateWithLifecycle()
+    val isSendingFamilyRequest by viewModel.isSendingFamilyRequest.collectAsStateWithLifecycle()
 
     val monetizationConfig = (monetizationConfigState as? UiState.Success)?.data
 
@@ -596,9 +607,19 @@ private fun AuthenticatedShell(
                     followCurrentGps = followCurrentGps,
                     liveGpsFix = liveGpsFix,
                     barrioStats = (barrioStatsState as? UiState.Success)?.data,
-                    barrioMembersCount = (barrioMembersCountState as? UiState.Success)?.data ?: 0L,
+                    barrioMembersCount = (barrioMembersCountState as? UiState.Success)?.data ?: run {
+                        if (barrioMembersCountState is UiState.Error) {
+                            Log.e("RedActivaPresence", "Error barrioMembersCountState: ${(barrioMembersCountState as UiState.Error).message}")
+                        }
+                        0L
+                    },
                     municipalityBarrios = (municipalityBarriosState as? UiState.Success)?.data.orEmpty(),
-                    municipalityMembersCount = (municipalityMembersCountState as? UiState.Success)?.data ?: 0L,
+                    municipalityMembersCount = (municipalityMembersCountState as? UiState.Success)?.data ?: run {
+                        if (municipalityMembersCountState is UiState.Error) {
+                            Log.e("RedActivaPresence", "Error municipalityMembersCountState: ${(municipalityMembersCountState as UiState.Error).message}")
+                        }
+                        0L
+                    },
                     trafficLightStatus = trafficLightStatus,
                     alerts = (alertsState as? UiState.Success)?.data.orEmpty(),
                     municipalityAlerts = (municipalityAlertsState as? UiState.Success)?.data.orEmpty(),
@@ -635,6 +656,7 @@ private fun AuthenticatedShell(
                     walkRemainingSeconds = walkRemainingSeconds,
                     walkPreWarningSeconds = walkPreWarningSeconds,
                     isBusy = isBusy,
+                    isSendingFamilyRequest = isSendingFamilyRequest,
                     snackbarHostState = snackbarHostState,
                     pendingNotificationAlertId = pendingNotificationAlertId,
                     pendingOpenFamilyTab = pendingOpenFamilyTab,
@@ -769,6 +791,7 @@ private fun RedActivaMainContent(
     walkRemainingSeconds: Long,
     walkPreWarningSeconds: Long?,
     isBusy: Boolean,
+    isSendingFamilyRequest: Boolean,
     snackbarHostState: SnackbarHostState,
     pendingNotificationAlertId: String?,
     pendingOpenFamilyTab: Boolean,
@@ -1094,15 +1117,17 @@ private fun RedActivaMainContent(
         }
 
         val barrioIncoming = activeAlertsInBarrio.filter { it.userId != profile.userId }
-        val freshToRing = barrioIncoming.filter { AlertMonitorPrefs.markAlertNotifiedIfNew(context, it.id) }
-        if (freshToRing.isNotEmpty()) {
-            val top = freshToRing.first()
-            val alreadySilenced = AlertMonitorPrefs.isAlertSilenced(context, top.id)
-            val dist = GeoUtils.distanceMeters(activeZone.centerLat, activeZone.centerLng, top.latitude, top.longitude)
-            val activatedMs = top.createdAt?.toDate()?.time ?: updatedFirstSeen[top.id] ?: now
-            AlertNotificationHelper.showEmergencyNotification(context, top, dist, activatedMs, silenced = alreadySilenced)
-            if (!top.silentMode && !alreadySilenced) {
-                onPlayBalancedAlarm(top.id)
+        barrioIncoming.forEach { alert ->
+            val alreadySilenced = AlertMonitorPrefs.isAlertSilenced(context, alert.id)
+            if (AlertMonitorPrefs.markAlertNotifiedIfNew(context, alert.id)) {
+                val dist = GeoUtils.distanceMeters(activeZone.centerLat, activeZone.centerLng, alert.latitude, alert.longitude)
+                val activatedMs = alert.createdAt?.toDate()?.time ?: updatedFirstSeen[alert.id] ?: now
+                Log.i("RedActivaPanic", "MainActivity notificando alerta entrante alertId=${alert.id} dist=${dist.toInt()}m silent=${alert.silentMode} silenced=$alreadySilenced")
+                AlertNotificationHelper.showEmergencyNotification(context, alert, dist, activatedMs, silenced = alreadySilenced)
+            }
+            if (!alert.silentMode && !alreadySilenced && !EmergencyAudioController.isPlayingAlert(alert.id)) {
+                Log.i("RedActivaPanic", "MainActivity iniciando alarma sonora para alertId=${alert.id}")
+                onPlayBalancedAlarm(alert.id)
             }
         }
     }
@@ -1951,6 +1976,7 @@ private fun RedActivaMainContent(
                             habitualZones = habitualZones,
                             showWalkSetupDialog = showWalkSetupDialog,
                             isBusy = isBusy,
+                            isSendingFamilyRequest = isSendingFamilyRequest,
                             onOpenWalkSetup = { showWalkSetupDialog = true },
                             onDismissWalkSetup = { showWalkSetupDialog = false },
                             onStartWalkSession = { dest, mins, notifyName, transportType, transportLine, locLabel, lat, lng, liveActive, targetRelUid ->

@@ -13,6 +13,8 @@ import android.media.AudioFormat
 import android.media.AudioManager
 import android.media.AudioTrack
 import android.media.MediaPlayer
+import android.media.Ringtone
+import android.media.RingtoneManager
 import android.media.ToneGenerator
 import android.net.Uri
 import android.os.BatteryManager
@@ -23,6 +25,7 @@ import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
 import android.util.Base64
+import android.util.Log
 import androidx.core.content.FileProvider
 import com.example.R
 import com.example.data.WalkSession
@@ -451,7 +454,7 @@ object EmergencyAudioController {
     }
 
     fun shouldSilenceOnVolumeChange(nowElapsed: Long = SystemClock.elapsedRealtime()): Boolean {
-        return emergencyActive && (nowElapsed - sirenStartedElapsedMs) >= 400L
+        return emergencyActive && (nowElapsed - sirenStartedElapsedMs) >= 1_800L
     }
 
     fun clearIfPlayer(player: LocalAlertPlayer) {
@@ -492,6 +495,7 @@ class LocalAlertPlayer(private val context: Context) {
     private var chimeJob: Job? = null
     private var chimeTrack: AudioTrack? = null
     private var fallbackToneGenerator: ToneGenerator? = null
+    private var fallbackRingtone: Ringtone? = null
     private var audioFocusRequest: AudioFocusRequest? = null
     private var focusChangeListener: AudioManager.OnAudioFocusChangeListener? = null
     private var wakeLock: PowerManager.WakeLock? = null
@@ -503,13 +507,16 @@ class LocalAlertPlayer(private val context: Context) {
     ) {
         val cleanId = alertId?.takeIf { it.isNotBlank() }
         if (cleanId != null && AlertMonitorPrefs.isAlertSilenced(context, cleanId)) {
+            Log.w(TAG, "Alarma omitida: alertId=$cleanId está marcada como silenciada.")
             return
         }
         // Si ya está sonando exactamente esta misma alerta, no reiniciar ni duplicar MediaPlayer
         if (cleanId != null && EmergencyAudioController.isPlayingAlert(cleanId)) {
+            Log.d(TAG, "Alarma ya reproduciéndose para alertId=$cleanId.")
             return
         }
 
+        Log.i(TAG, "Iniciando alarma de emergencia para alertId=${cleanId ?: "sin_id"}")
         EmergencyAudioController.stopAll()
         stopEmergencyOnly()
         EmergencyAudioController.registerEmergencyStart(this, cleanId)
@@ -534,6 +541,13 @@ class LocalAlertPlayer(private val context: Context) {
                         triggerAlertVibration()
                     }
                     delay(2_280L)
+                    val mp = activeMediaPlayer
+                    val stillPlaying = runCatching { mp?.isPlaying == true }.getOrDefault(false)
+                    if (!stillPlaying && (cleanId == null || !AlertMonitorPrefs.isAlertSilenced(context, cleanId))) {
+                        Log.e(TAG, "MediaPlayer dejó de reproducir inesperadamente durante alertId=$cleanId; activando fallback Ringtone/ToneGenerator.")
+                        runRingtoneFallback(durationMillis, startElapsed, cleanId)
+                        break
+                    }
                     cycle += 1
                 }
             } else {
@@ -547,7 +561,7 @@ class LocalAlertPlayer(private val context: Context) {
                 ).coerceAtLeast(sampleRate)
                 val bufferBytes = maxOf(minBufBytes, pcmCycle.size * 2)
 
-                val track = runCatching {
+                val track = try {
                     AudioTrack.Builder()
                         .setAudioAttributes(
                             AudioAttributes.Builder()
@@ -565,13 +579,18 @@ class LocalAlertPlayer(private val context: Context) {
                         .setBufferSizeInBytes(bufferBytes)
                         .setTransferMode(AudioTrack.MODE_STREAM)
                         .build()
-                }.getOrNull()
+                } catch (e: Exception) {
+                    Log.e(TAG, "AudioTrack.Builder falló: ${e.message}", e)
+                    null
+                }
 
                 if (track != null && track.state == AudioTrack.STATE_INITIALIZED) {
                     activeTrack = track
-                    runCatching {
+                    try {
                         track.setVolume(0.84f)
                         track.play()
+                    } catch (e: Exception) {
+                        Log.e(TAG, "AudioTrack.play falló: ${e.message}", e)
                     }
                     var cycleCount = 0
                     while (isActive && (durationMillis == Long.MAX_VALUE || SystemClock.elapsedRealtime() - startElapsed < durationMillis)) {
@@ -584,30 +603,87 @@ class LocalAlertPlayer(private val context: Context) {
                         if (cycleCount % 2 == 0) {
                             triggerAlertVibration()
                         }
-                        val written = runCatching {
+                        val written = try {
                             track.write(pcmCycle, 0, pcmCycle.size, AudioTrack.WRITE_BLOCKING)
-                        }.getOrDefault(-1)
-                        if (written < 0) break
+                        } catch (e: Exception) {
+                            Log.e(TAG, "AudioTrack.write falló: ${e.message}", e)
+                            -1
+                        }
+                        if (written < 0) {
+                            Log.e(TAG, "AudioTrack.write devolvió $written; activando fallback Ringtone/ToneGenerator.")
+                            runRingtoneFallback(durationMillis, startElapsed, cleanId)
+                            break
+                        }
                         cycleCount += 1
                     }
                 } else {
-                    val generator = runCatching { ToneGenerator(AudioManager.STREAM_ALARM, 82) }.getOrNull()
-                    fallbackToneGenerator = generator
-                    while (isActive && (durationMillis == Long.MAX_VALUE || SystemClock.elapsedRealtime() - startElapsed < durationMillis)) {
-                        if (cleanId != null && AlertMonitorPrefs.isAlertSilenced(context, cleanId)) break
-                        triggerAlertVibration()
-                        runCatching { generator?.startTone(ToneGenerator.TONE_CDMA_SOFT_ERROR_LITE, 480) }
-                        delay(2_200L)
-                    }
+                    Log.e(TAG, "AudioTrack no inicializado (state=${track?.state}); usando fallback Ringtone/ToneGenerator.")
+                    runRingtoneFallback(durationMillis, startElapsed, cleanId)
                 }
             }
             stopEmergencyOnly()
         }
     }
 
+    private suspend fun runRingtoneFallback(durationMillis: Long, startElapsed: Long, cleanId: String?) {
+        val ringtone = try {
+            val uri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
+                ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+            RingtoneManager.getRingtone(context, uri)?.also { rt ->
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                    rt.isLooping = true
+                }
+                rt.audioAttributes = AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_ALARM)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                    .build()
+                rt.play()
+            }
+        } catch (e: Exception) {
+            Log.e(TAG, "Ringtone fallback falló: ${e.message}", e)
+            null
+        }
+        fallbackRingtone = ringtone
+
+        val generator = if (ringtone == null) {
+            try {
+                ToneGenerator(AudioManager.STREAM_ALARM, 82)
+            } catch (e: Exception) {
+                Log.e(TAG, "ToneGenerator fallback falló: ${e.message}", e)
+                null
+            }
+        } else {
+            null
+        }
+        fallbackToneGenerator = generator
+
+        while (durationMillis == Long.MAX_VALUE || SystemClock.elapsedRealtime() - startElapsed < durationMillis) {
+            if (cleanId != null && AlertMonitorPrefs.isAlertSilenced(context, cleanId)) break
+            triggerAlertVibration()
+            if (generator != null) {
+                try {
+                    generator.startTone(ToneGenerator.TONE_CDMA_SOFT_ERROR_LITE, 480)
+                } catch (e: Exception) {
+                    Log.e(TAG, "ToneGenerator.startTone falló: ${e.message}", e)
+                }
+            } else if (ringtone != null && !ringtone.isPlaying) {
+                try {
+                    ringtone.play()
+                } catch (e: Exception) {
+                    Log.e(TAG, "Ringtone re-play falló: ${e.message}", e)
+                }
+            }
+            delay(2_200L)
+        }
+    }
+
     private fun startCivicLoopMediaPlayer(): Boolean {
-        return runCatching {
-            val afd = context.resources.openRawResourceFd(R.raw.civic_alert_pulse) ?: return false
+        return try {
+            val afd = context.resources.openRawResourceFd(R.raw.civic_alert_pulse)
+            if (afd == null) {
+                Log.e(TAG, "No se pudo abrir R.raw.civic_alert_pulse (afd == null).")
+                return false
+            }
             val mp = MediaPlayer()
             try {
                 mp.setAudioAttributes(
@@ -620,19 +696,25 @@ class LocalAlertPlayer(private val context: Context) {
                 afd.close()
                 mp.isLooping = true
                 mp.setVolume(0.92f, 0.92f)
-                mp.setOnErrorListener { _, _, _ ->
-                    true
+                mp.setOnErrorListener { _, what, extra ->
+                    Log.e(TAG, "MediaPlayer error asíncrono what=$what extra=$extra")
+                    false
                 }
                 mp.prepare()
                 mp.start()
                 activeMediaPlayer = mp
+                Log.i(TAG, "MediaPlayer iniciado OK con civic_alert_pulse.wav")
                 true
             } catch (e: Exception) {
+                Log.e(TAG, "Error preparando/iniciando MediaPlayer: ${e.message}", e)
                 runCatching { afd.close() }
                 runCatching { mp.release() }
                 false
             }
-        }.getOrDefault(false)
+        } catch (e: Exception) {
+            Log.e(TAG, "Error abriendo recurso de alarma civic_alert_pulse: ${e.message}", e)
+            false
+        }
     }
 
     /**
@@ -881,6 +963,10 @@ class LocalAlertPlayer(private val context: Context) {
             fallbackToneGenerator?.release()
         }
         fallbackToneGenerator = null
+        runCatching {
+            fallbackRingtone?.stop()
+        }
+        fallbackRingtone = null
         abandonEmergencyAudioFocus()
         releaseEmergencyWakeLock()
         runCatching { getVibrator()?.cancel() }
@@ -897,5 +983,9 @@ class LocalAlertPlayer(private val context: Context) {
     fun stop() {
         stopEmergencyOnly()
         stopChimeOnly()
+    }
+
+    companion object {
+        private const val TAG = "LocalAlertPlayer"
     }
 }

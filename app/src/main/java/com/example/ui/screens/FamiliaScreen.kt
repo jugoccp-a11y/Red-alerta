@@ -75,6 +75,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
@@ -187,6 +188,7 @@ fun FamiliaScreen(
     habitualZones: List<HabitualSafeZone>,
     showWalkSetupDialog: Boolean,
     isBusy: Boolean,
+    isSendingFamilyRequest: Boolean = false,
     onOpenWalkSetup: () -> Unit,
     onDismissWalkSetup: () -> Unit,
     onStartWalkSession: (
@@ -1147,7 +1149,7 @@ fun FamiliaScreen(
         AddFamilyDialog(
             profile = profile,
             reachedFreeLimit = reachedFreeLimit,
-            isBusy = isBusy,
+            isSending = isSendingFamilyRequest,
             onDismiss = { showAddFamilyDialog = false },
             onRequestLink = { code, relation ->
                 onRequestFamilyLink(code, relation)
@@ -1880,11 +1882,19 @@ private fun AddHabitualZoneDialog(
     )
 }
 
+private fun normalizeFamilyCodeInput(raw: String): String {
+    return raw
+        .replace(Regex("[\\u2010-\\u2015\\u2212]"), "-")
+        .replace(Regex("\\s+"), "")
+        .uppercase()
+        .take(16)
+}
+
 @Composable
 private fun AddFamilyDialog(
     profile: UserProfile,
     reachedFreeLimit: Boolean,
-    isBusy: Boolean,
+    isSending: Boolean,
     onDismiss: () -> Unit,
     onRequestLink: (code: String, relationLabel: String) -> Unit,
     onGoToPlans: () -> Unit
@@ -1892,6 +1902,8 @@ private fun AddFamilyDialog(
     val context = LocalContext.current
     var partnerCodeInput by remember { mutableStateOf("") }
     var relationLabelInput by remember { mutableStateOf("Familiar") }
+    val normalizedCode = normalizeFamilyCodeInput(partnerCodeInput)
+    val canSubmit = !isSending && normalizedCode.length >= 4
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -1941,13 +1953,26 @@ private fun AddFamilyDialog(
                 } else {
                     OutlinedTextField(
                         value = partnerCodeInput,
-                        onValueChange = { partnerCodeInput = it.uppercase().take(12) },
+                        onValueChange = { partnerCodeInput = normalizeFamilyCodeInput(it) },
                         label = { Text("Código de tu familiar (ej. RA-4821)") },
                         singleLine = true,
                         modifier = Modifier
                             .fillMaxWidth()
                             .testTag("family_code_input")
                     )
+                    if (isSending) {
+                        Text(
+                            text = "Enviando solicitud...",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = CivicSky
+                        )
+                    } else if (partnerCodeInput.isNotEmpty() && normalizedCode.length < 4) {
+                        Text(
+                            text = "Ingresá al menos 4 caracteres del código (ej. RA-4821).",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = CautionAmber
+                        )
+                    }
                     OutlinedTextField(
                         value = relationLabelInput,
                         onValueChange = { if (it.length <= 24) relationLabelInput = it },
@@ -1965,10 +1990,17 @@ private fun AddFamilyDialog(
                 }
             } else {
                 Button(
-                    onClick = { onRequestLink(partnerCodeInput, relationLabelInput) },
-                    enabled = !isBusy && partnerCodeInput.trim().length >= 4,
+                    onClick = { onRequestLink(normalizedCode, relationLabelInput) },
+                    enabled = canSubmit,
                     modifier = Modifier.testTag("request_family_link_button")
                 ) {
+                    if (isSending) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(16.dp),
+                            strokeWidth = 2.dp
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                    }
                     Text("Enviar solicitud")
                 }
             }

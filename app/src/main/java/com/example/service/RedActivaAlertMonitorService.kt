@@ -8,6 +8,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.ServiceInfo
+import android.media.AudioManager
 import android.os.Build
 import android.os.IBinder
 import android.os.PowerManager
@@ -20,6 +21,7 @@ import com.example.data.FamilyLink
 import com.example.data.FamilyLiveLocation
 import com.example.data.FamilyQuickMessage
 import com.example.data.GeoUtils
+import com.example.data.PANIC_RADIUS_METERS
 import com.example.data.PanicAlert
 import com.example.data.UserProfile
 import com.example.utils.AlertMonitorPrefs
@@ -33,6 +35,7 @@ import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.ListenerRegistration
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -71,22 +74,21 @@ class RedActivaAlertMonitorService : Service() {
                     }
                 }
                 Intent.ACTION_SCREEN_ON -> {
-                    if (EmergencyAudioController.shouldSilenceOnScreenToggle()) {
-                        val playingId = EmergencyAudioController.activeAlertId
-                        if (!playingId.isNullOrBlank()) {
-                            AlertMonitorPrefs.markAlertSilenced(this@RedActivaAlertMonitorService, playingId)
-                            AlertNotificationHelper.markEmergencyNotificationSilenced(this@RedActivaAlertMonitorService, playingId)
-                        }
-                        EmergencyAudioController.stopIfAlert(playingId)
-                        localPlayer?.stopEmergencyOnly()
-                    }
+                    // Encender la pantalla para leer la alerta NO debe silenciar la alarma de pánico.
+                    Log.d(TAG, "ACTION_SCREEN_ON recibido; alarma se mantiene activa hasta silenciado explícito.")
                 }
                 VOLUME_CHANGED_ACTION -> {
+                    val streamType = intent.getIntExtra(EXTRA_VOLUME_STREAM_TYPE, -1)
+                    val isRelevantStream = streamType == -1 ||
+                        streamType == AudioManager.STREAM_ALARM ||
+                        streamType == AudioManager.STREAM_RING ||
+                        streamType == AudioManager.STREAM_MUSIC
                     val newVol = intent.getIntExtra(EXTRA_VOLUME_STREAM_VALUE, -1)
                     val prevVol = intent.getIntExtra(EXTRA_VOLUME_STREAM_PREV_VALUE, -1)
                     val changed = newVol != -1 && prevVol != -1 && newVol != prevVol
-                    if (changed && EmergencyAudioController.shouldSilenceOnVolumeChange()) {
+                    if (isRelevantStream && changed && EmergencyAudioController.shouldSilenceOnVolumeChange()) {
                         val playingId = EmergencyAudioController.activeAlertId
+                        Log.i(TAG, "Silenciando alertId=$playingId por cambio de volumen (stream=$streamType, $prevVol->$newVol).")
                         if (!playingId.isNullOrBlank()) {
                             AlertMonitorPrefs.markAlertSilenced(this@RedActivaAlertMonitorService, playingId)
                             AlertNotificationHelper.markEmergencyNotificationSilenced(this@RedActivaAlertMonitorService, playingId)
@@ -149,23 +151,33 @@ class RedActivaAlertMonitorService : Service() {
             barrioName = target.barrioName,
             municipality = target.municipality
         )
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            startForeground(
-                AlertNotificationHelper.MONITOR_NOTIFICATION_ID,
-                foregroundNotification,
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
-            )
-        } else {
-            startForeground(AlertNotificationHelper.MONITOR_NOTIFICATION_ID, foregroundNotification)
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                startForeground(
+                    AlertNotificationHelper.MONITOR_NOTIFICATION_ID,
+                    foregroundNotification,
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
+                )
+            } else {
+                startForeground(AlertNotificationHelper.MONITOR_NOTIFICATION_ID, foregroundNotification)
+            }
+        } catch (e: Exception) {
+            Log.e(TAG, "Error crítico en startForeground (Android ${Build.VERSION.SDK_INT}): ${e.message}", e)
+            stopSelf()
+            return START_NOT_STICKY
         }
 
-        val nextKey = "$effectiveUid|${target.barrioId}|${target.municipality}"
+        val cleanBarrioId = target.barrioId.trim().take(64)
+        val cleanMuni = BuenosAiresCatalog.canonicalMunicipalityLabel(target.municipality)
+            .ifBlank { target.municipality.trim() }
+            .take(60)
+        val nextKey = "$effectiveUid|$cleanBarrioId|$cleanMuni"
         if (nextKey != currentKey || alertListener == null) {
             currentKey = nextKey
             attachListeners(
                 uid = effectiveUid,
-                barrioId = target.barrioId,
-                municipality = target.municipality,
+                barrioId = cleanBarrioId,
+                municipality = cleanMuni,
                 centerLat = target.centerLat,
                 centerLng = target.centerLng
             )
@@ -231,7 +243,7 @@ class RedActivaAlertMonitorService : Service() {
                 while (isActive) {
                     val savedTarget = AlertMonitorPrefs.getTarget(this@RedActivaAlertMonitorService)
                     if (savedTarget.followGps && LocationAccuracyHelper.hasFineOrCoarsePermission(this@RedActivaAlertMonitorService)) {
-                        runCatching {
+                        try {
                             val fix = LocationAccuracyHelper.fetchBestGpsFix(
                                 context = this@RedActivaAlertMonitorService,
                                 maxWaitMillis = 3_500L,
@@ -256,12 +268,14 @@ class RedActivaAlertMonitorService : Service() {
                                 )
                                 activeLat = resolved.centerLat
                                 activeLng = resolved.centerLng
-                                if (resolved.barrioId.isNotBlank() &&
-                                    (resolved.barrioId != activeBarrioId || resolved.municipality != activeMuni)
+                                val resolvedMuni = BuenosAiresCatalog.canonicalMunicipalityLabel(resolved.municipality)
+                                    .ifBlank { resolved.municipality.trim() }
+                                val resolvedBarrioId = resolved.barrioId.trim().take(64)
+                                if (resolvedBarrioId.isNotBlank() &&
+                                    (resolvedBarrioId != activeBarrioId || resolvedMuni != activeMuni)
                                 ) {
-                                    activeBarrioId = resolved.barrioId
-                                    activeMuni = BuenosAiresCatalog.canonicalMunicipalityLabel(resolved.municipality)
-                                        .ifBlank { resolved.municipality }
+                                    activeBarrioId = resolvedBarrioId
+                                    activeMuni = resolvedMuni
                                     activeBarrioName = resolved.barrioName
                                     AlertMonitorPrefs.saveTarget(
                                         context = this@RedActivaAlertMonitorService,
@@ -283,39 +297,66 @@ class RedActivaAlertMonitorService : Service() {
                                     }
                                 }
                             }
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            Log.w(TAG, "No se pudo obtener GPS en segundo plano: ${e.message}", e)
                         }
                     }
 
-                    if (Firebase.auth.currentUser?.uid == uid) {
-                        val canonicalMuni = BuenosAiresCatalog.canonicalMunicipalityLabel(activeMuni).ifBlank { activeMuni }
-                        runCatching {
+                    val authUid = Firebase.auth.currentUser?.uid
+                    if (authUid == uid) {
+                        val canonicalMuni = BuenosAiresCatalog.canonicalMunicipalityLabel(activeMuni)
+                            .ifBlank { activeMuni.trim() }
+                            .take(60)
+                        val cleanBarrio = activeBarrioId.trim().take(64)
+                        try {
                             db.collection("barrio_members").document(uid).set(
                                 mapOf(
                                     "userId" to uid,
-                                    "barrioId" to activeBarrioId.take(64),
-                                    "municipality" to canonicalMuni.take(60),
+                                    "barrioId" to cleanBarrio,
+                                    "municipality" to canonicalMuni,
                                     "isOnline" to true,
                                     "updatedAt" to FieldValue.serverTimestamp()
                                 )
                             ).await()
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            Log.e(TAG, "Fallo heartbeat barrio_members/$uid (barrio=$cleanBarrio, muni=$canonicalMuni): ${e.message}", e)
                         }
+                    } else {
+                        Log.w(TAG, "Heartbeat omitido: authUid=$authUid no coincide con targetUid=$uid")
                     }
                     delay(45_000L)
                 }
             }
         }
 
-        alertListener = db.collection("alerts")
-            .whereEqualTo("barrioId", barrioId)
-            .addSnapshotListener { snapshot, error ->
+        val canonicalMuniForAlerts = BuenosAiresCatalog.canonicalMunicipalityLabel(municipality)
+            .ifBlank { municipality.trim() }
+            .take(60)
+        val alertsQuery = if (canonicalMuniForAlerts.length >= 2) {
+            db.collection("alerts").whereEqualTo("municipality", canonicalMuniForAlerts)
+        } else {
+            db.collection("alerts").whereEqualTo("barrioId", barrioId.trim().take(64))
+        }
+        Log.i(TAG, "Escuchando alertas en muni='$canonicalMuniForAlerts' barrio='$barrioId' uid='$uid'")
+
+        alertListener = alertsQuery.addSnapshotListener { snapshot, error ->
                 if (error != null || snapshot == null) {
-                    Log.w(TAG, "Alert listener warning: ${error?.message}")
+                    Log.e(TAG, "Error en alertListener (${error?.code}): ${error?.message}", error)
                     return@addSnapshotListener
                 }
                 val now = System.currentTimeMillis()
                 val alerts = snapshot.toObjects(PanicAlert::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-                val activeIncoming = alerts.filter { it.isCurrentlyActive(now) && it.userId != uid }
-                val activeIds = alerts.filter { it.isCurrentlyActive(now) }.map { it.id }.toSet()
+                val targetBarrioClean = barrioId.trim().take(64)
+                val inRangeAlerts = alerts.filter { alert ->
+                    val dist = GeoUtils.distanceMeters(centerLat, centerLng, alert.latitude, alert.longitude)
+                    alert.barrioId == targetBarrioClean || dist <= PANIC_RADIUS_METERS + 100.0
+                }
+                val activeIncoming = inRangeAlerts.filter { it.isCurrentlyActive(now) && it.userId != uid }
+                val activeIds = inRangeAlerts.filter { it.isCurrentlyActive(now) }.map { it.id }.toSet()
 
                 alerts.filter { !it.isCurrentlyActive(now) }.forEach {
                     EmergencyAudioController.stopIfAlert(it.id)
@@ -326,9 +367,11 @@ class RedActivaAlertMonitorService : Service() {
 
                 activeIncoming.forEach { alert ->
                     val alreadySilenced = AlertMonitorPrefs.isAlertSilenced(this, alert.id)
-                    if (AlertMonitorPrefs.markAlertNotifiedIfNew(this, alert.id)) {
+                    val dist = GeoUtils.distanceMeters(centerLat, centerLng, alert.latitude, alert.longitude)
+                    val isNewNotification = AlertMonitorPrefs.markAlertNotifiedIfNew(this, alert.id)
+                    if (isNewNotification) {
+                        Log.i(TAG, "Nueva alerta entrante alertId=${alert.id} barrio=${alert.barrioId} dist=${dist.toInt()}m silent=${alert.silentMode} silenced=$alreadySilenced")
                         acquireBriefWakeLock()
-                        val dist = GeoUtils.distanceMeters(centerLat, centerLng, alert.latitude, alert.longitude)
                         val activatedMs = alert.createdAt?.toDate()?.time ?: now
                         AlertNotificationHelper.showEmergencyNotification(
                             context = this,
@@ -337,13 +380,15 @@ class RedActivaAlertMonitorService : Service() {
                             activatedAtMs = activatedMs,
                             silenced = alreadySilenced
                         )
-                        if (!alert.silentMode && !alreadySilenced) {
-                            localPlayer?.startSirenAndVibration(
-                                scope = serviceScope,
-                                durationMillis = Long.MAX_VALUE,
-                                alertId = alert.id
-                            )
-                        }
+                    }
+                    if (!alert.silentMode && !alreadySilenced && !EmergencyAudioController.isPlayingAlert(alert.id)) {
+                        Log.i(TAG, "Disparando alarma sonora desde Service para alertId=${alert.id} (isNew=$isNewNotification)")
+                        acquireBriefWakeLock()
+                        localPlayer?.startSirenAndVibration(
+                            scope = serviceScope,
+                            durationMillis = Long.MAX_VALUE,
+                            alertId = alert.id
+                        )
                     }
                 }
                 val currentPlayingId = EmergencyAudioController.activeAlertId
@@ -642,6 +687,7 @@ class RedActivaAlertMonitorService : Service() {
         private const val TAG = "AlertMonitorSvc"
         const val ACTION_STOP_SIREN = "com.example.service.ACTION_STOP_SIREN"
         private const val VOLUME_CHANGED_ACTION = "android.media.VOLUME_CHANGED_ACTION"
+        private const val EXTRA_VOLUME_STREAM_TYPE = "android.media.EXTRA_VOLUME_STREAM_TYPE"
         private const val EXTRA_VOLUME_STREAM_VALUE = "android.media.EXTRA_VOLUME_STREAM_VALUE"
         private const val EXTRA_VOLUME_STREAM_PREV_VALUE = "android.media.EXTRA_VOLUME_STREAM_PREV_VALUE"
 
@@ -652,10 +698,10 @@ class RedActivaAlertMonitorService : Service() {
                 return
             }
             val intent = Intent(context, RedActivaAlertMonitorService::class.java)
-            runCatching {
+            try {
                 ContextCompat.startForegroundService(context.applicationContext, intent)
-            }.onFailure {
-                Log.w(TAG, "No se pudo iniciar monitoreo en segundo plano: ${it.message}")
+            } catch (e: Exception) {
+                Log.e(TAG, "No se pudo iniciar monitoreo en segundo plano: ${e.message}", e)
             }
         }
 
