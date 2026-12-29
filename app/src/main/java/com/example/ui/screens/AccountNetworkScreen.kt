@@ -44,6 +44,7 @@ import androidx.compose.material.icons.filled.Payments
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.PlayCircle
 import androidx.compose.material.icons.filled.Policy
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Star
@@ -52,6 +53,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -66,6 +68,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -102,6 +105,11 @@ import com.example.ui.theme.PanicCrimson
 import com.example.ui.theme.SafeEmerald
 import com.example.utils.AlertMonitorPrefs
 import com.example.utils.EmergencyActions
+import com.google.firebase.firestore.FirebaseFirestore
+import com.google.firebase.firestore.FirebaseFirestoreException
+import com.google.firebase.firestore.Source
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.tasks.await
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -208,6 +216,11 @@ fun AccountNetworkScreen(
     var cameraExpanded by remember { mutableStateOf(false) }
     var tutorialsExpanded by remember { mutableStateOf(false) }
     var moreToolsExpanded by remember(openPlansDirectly) { mutableStateOf(openPlansDirectly) }
+    val updateScope = rememberCoroutineScope()
+    var manualReleaseInfo by remember { mutableStateOf<AndroidReleaseInfo?>(null) }
+    var isCheckingUpdate by remember { mutableStateOf(false) }
+    var updateDiagnosticText by remember { mutableStateOf<String?>(null) }
+    var updateCheckIsError by remember { mutableStateOf(false) }
 
     LaunchedEffect(openPlansDirectly) {
         if (openPlansDirectly) {
@@ -870,11 +883,12 @@ fun AccountNetworkScreen(
 
                     val installedVersionCode = remember(context) { AlertMonitorPrefs.getInstalledVersionCode(context) }
                     val installedVersionName = remember(context) { AlertMonitorPrefs.getInstalledVersionName(context) }
-                    val remoteCode = androidReleaseInfo?.latestVersionCode ?: 0L
-                    val remoteApkUrl = androidReleaseInfo?.apkUrl?.trim().orEmpty()
-                    val hasValidApkUrl = androidReleaseInfo?.hasValidHttpsApkUrl == true
+                    val activeRelease = manualReleaseInfo ?: androidReleaseInfo
+                    val remoteCode = activeRelease?.latestVersionCode ?: 0L
+                    val remoteApkUrl = activeRelease?.apkUrl?.trim().orEmpty()
+                    val hasValidApkUrl = activeRelease?.hasValidHttpsApkUrl == true
                     val hasNewVersion = remoteCode > installedVersionCode && hasValidApkUrl
-                    val remoteLabel = androidReleaseInfo?.latestVersionName?.takeIf { it.isNotBlank() }
+                    val remoteLabel = activeRelease?.latestVersionName?.takeIf { it.isNotBlank() }
                         ?: "$remoteCode"
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -916,10 +930,176 @@ fun AccountNetworkScreen(
                             colors = ButtonDefaults.buttonColors(containerColor = SafeEmerald, contentColor = NightCanvas),
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(48.dp)
+                                .defaultMinSize(minHeight = 48.dp)
                                 .testTag("account_check_update_button")
                         ) {
                             Text("Descargar actualización v$remoteLabel", fontWeight = FontWeight.Bold)
+                        }
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            if (!isCheckingUpdate) {
+                                isCheckingUpdate = true
+                                updateCheckIsError = false
+                                updateDiagnosticText = "Consultando servidor para verificar actualizaciones..."
+                                updateScope.launch {
+                                    try {
+                                        val dbId = context.getString(R.string.firestore_database_id)
+                                        val docRef = FirebaseFirestore.getInstance(dbId)
+                                            .collection("app_config")
+                                            .document("android_release")
+
+                                        var originLabel = "Servidor"
+                                        var serverErrorReason: String? = null
+                                        val snap = try {
+                                            docRef.get(Source.SERVER).await()
+                                        } catch (cancelEx: kotlinx.coroutines.CancellationException) {
+                                            throw cancelEx
+                                        } catch (serverEx: Exception) {
+                                            serverErrorReason = when (serverEx) {
+                                                is FirebaseFirestoreException -> when (serverEx.code) {
+                                                    FirebaseFirestoreException.Code.UNAVAILABLE -> "Sin conexión con el servidor (red)"
+                                                    FirebaseFirestoreException.Code.PERMISSION_DENIED -> "Permiso denegado en Firestore"
+                                                    FirebaseFirestoreException.Code.DEADLINE_EXCEEDED -> "Tiempo de espera agotado"
+                                                    FirebaseFirestoreException.Code.UNAUTHENTICATED -> "Sesión no autenticada"
+                                                    else -> "Error del servidor (${serverEx.code.name})"
+                                                }
+                                                else -> serverEx.localizedMessage?.takeIf { it.isNotBlank() }
+                                                    ?: "Error de red al consultar el servidor"
+                                            }
+                                            val cacheSnap = runCatching { docRef.get(Source.CACHE).await() }.getOrNull()
+                                            if (cacheSnap != null && cacheSnap.exists()) {
+                                                originLabel = "Caché local (falló servidor: $serverErrorReason)"
+                                                cacheSnap
+                                            } else {
+                                                throw serverEx
+                                            }
+                                        }
+
+                                        if (!snap.exists()) {
+                                            manualReleaseInfo = null
+                                            updateCheckIsError = true
+                                            updateDiagnosticText = buildString {
+                                                append("Instalada: v$installedVersionName (code $installedVersionCode)\n")
+                                                append("Remota: sin documento app_config/android_release\n")
+                                                append("URL HTTPS: no disponible\n")
+                                                append("Origen: $originLabel")
+                                            }
+                                            onNotifyMessage("No se encontró configuración de actualización en el servidor.")
+                                        } else {
+                                            val fetchedCode = snap.getLong("latestVersionCode")
+                                                ?: (snap.get("latestVersionCode") as? Number)?.toLong()
+                                                ?: 0L
+                                            val fetchedName = snap.getString("latestVersionName").orEmpty().trim()
+                                            val fetchedUrl = snap.getString("apkUrl").orEmpty().trim()
+                                            val fetchedChangelog = snap.getString("changelog").orEmpty().trim()
+                                            val info = AndroidReleaseInfo(
+                                                latestVersionCode = fetchedCode,
+                                                latestVersionName = fetchedName,
+                                                apkUrl = fetchedUrl,
+                                                changelog = fetchedChangelog
+                                            )
+                                            val fetchedLabel = info.latestVersionName.ifBlank { "$fetchedCode" }
+                                            val urlStatus = if (info.hasValidHttpsApkUrl) "Válida" else "Inválida o vacía"
+                                            val isRemoteNewer = info.latestVersionCode > installedVersionCode && info.hasValidHttpsApkUrl
+                                            val usedCacheFallback = serverErrorReason != null
+                                            manualReleaseInfo = if (isRemoteNewer) info else null
+                                            updateCheckIsError = usedCacheFallback || (info.latestVersionCode > installedVersionCode && !info.hasValidHttpsApkUrl)
+
+                                            updateDiagnosticText = buildString {
+                                                append("Instalada: v$installedVersionName (code $installedVersionCode)\n")
+                                                append("Remota: v$fetchedLabel (code ${info.latestVersionCode})\n")
+                                                append("URL HTTPS: $urlStatus\n")
+                                                append("Origen: $originLabel")
+                                            }
+
+                                            when {
+                                                isRemoteNewer -> {
+                                                    val opened = EmergencyActions.openUpdateUrl(context, info.apkUrl)
+                                                    if (opened) {
+                                                        onNotifyMessage("Nueva versión v$fetchedLabel encontrada. Abriendo descarga.")
+                                                    } else {
+                                                        onNotifyMessage("Nueva versión v$fetchedLabel lista. Tocá Descargar actualización para abrir el enlace.")
+                                                    }
+                                                }
+                                                info.latestVersionCode > installedVersionCode && !info.hasValidHttpsApkUrl -> {
+                                                    onNotifyMessage("Hay una versión nueva (code ${info.latestVersionCode}), pero apkUrl no es HTTPS válido.")
+                                                }
+                                                usedCacheFallback -> {
+                                                    onNotifyMessage("No se pudo validar en servidor ($serverErrorReason). Mostrando caché local.")
+                                                }
+                                                else -> {
+                                                    onNotifyMessage("Estás al día con la última versión (code $installedVersionCode).")
+                                                }
+                                            }
+                                        }
+                                    } catch (cancelEx: kotlinx.coroutines.CancellationException) {
+                                        throw cancelEx
+                                    } catch (ex: Exception) {
+                                        val reason = when (ex) {
+                                            is FirebaseFirestoreException -> when (ex.code) {
+                                                FirebaseFirestoreException.Code.UNAVAILABLE -> "Sin conexión con el servidor (red)"
+                                                FirebaseFirestoreException.Code.PERMISSION_DENIED -> "Permiso denegado en Firestore"
+                                                FirebaseFirestoreException.Code.DEADLINE_EXCEEDED -> "Tiempo de espera agotado"
+                                                FirebaseFirestoreException.Code.UNAUTHENTICATED -> "Sesión no autenticada"
+                                                else -> "Error Firestore (${ex.code.name})"
+                                            }
+                                            else -> ex.localizedMessage?.takeIf { it.isNotBlank() }
+                                                ?: "Error de red inesperado"
+                                        }
+                                        updateCheckIsError = true
+                                        updateDiagnosticText = buildString {
+                                            append("Instalada: v$installedVersionName (code $installedVersionCode)\n")
+                                            append("Remota: no disponible\n")
+                                            append("URL HTTPS: no verificada\n")
+                                            append("Error: $reason (sin caché local)")
+                                        }
+                                        onNotifyMessage("No se pudo buscar actualizaciones: $reason")
+                                    } finally {
+                                        isCheckingUpdate = false
+                                    }
+                                }
+                            }
+                        },
+                        enabled = !isCheckingUpdate,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .defaultMinSize(minHeight = 48.dp)
+                            .testTag("account_manual_search_update_button")
+                    ) {
+                        if (isCheckingUpdate) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(18.dp),
+                                strokeWidth = 2.dp
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text("Buscando actualizaciones...")
+                        } else {
+                            Icon(
+                                imageVector = Icons.Filled.Refresh,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text("Buscar actualizaciones")
+                        }
+                    }
+                    if (!updateDiagnosticText.isNullOrBlank()) {
+                        val accentColor = if (updateCheckIsError) CautionAmber else CivicSky
+                        Surface(
+                            color = accentColor.copy(alpha = 0.12f),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .border(1.dp, accentColor.copy(alpha = 0.35f), RoundedCornerShape(12.dp))
+                                .testTag("account_update_diagnostic_box")
+                        ) {
+                            Text(
+                                text = updateDiagnosticText.orEmpty(),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.padding(12.dp)
+                            )
                         }
                     }
                 }
