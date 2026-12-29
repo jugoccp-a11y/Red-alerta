@@ -1,6 +1,7 @@
 package com.example.utils
 
 import android.content.Context
+import android.util.Log
 import com.example.data.GeoUtils
 import com.example.data.HabitualSafeZone
 import com.example.data.RelativeHabitualZone
@@ -46,30 +47,49 @@ object FamilySafetyPrefs {
         }
 
         if (raw.isNullOrBlank()) return emptyList()
-        return runCatching {
+        return try {
             val arr = JSONArray(raw)
             buildList {
                 for (i in 0 until arr.length()) {
-                    val obj = arr.optJSONObject(i) ?: continue
-                    val insideVal = when {
-                        obj.isNull("lastKnownInside") || !obj.has("lastKnownInside") -> null
-                        else -> obj.optBoolean("lastKnownInside")
-                    }
-                    add(
-                        HabitualSafeZone(
-                            id = obj.optString("id"),
-                            name = obj.optString("name"),
-                            addressLabel = obj.optString("addressLabel"),
-                            latitude = obj.optDouble("latitude", 0.0),
-                            longitude = obj.optDouble("longitude", 0.0),
-                            radiusMeters = obj.optDouble("radiusMeters", 180.0).coerceIn(80.0, 1000.0),
-                            enabled = obj.optBoolean("enabled", true),
-                            lastKnownInside = insideVal
+                    try {
+                        val obj = arr.optJSONObject(i) ?: continue
+                        val id = obj.optString("id").trim()
+                        val name = obj.optString("name").trim()
+                        val lat = obj.optDouble("latitude", Double.NaN)
+                        val lng = obj.optDouble("longitude", Double.NaN)
+                        val radius = obj.optDouble("radiusMeters", 180.0)
+                        if (id.isBlank() || name.isBlank() || lat.isNaN() || lng.isNaN() ||
+                            lat !in -90.0..90.0 || lng !in -180.0..180.0
+                        ) {
+                            Log.w("FamilySafetyPrefs", "Zona habitual omitida por datos inválidos en índice $i (userId=$userId)")
+                            continue
+                        }
+                        val safeRadius = if (radius.isNaN()) 180.0 else radius.coerceIn(80.0, 1000.0)
+                        val insideVal = when {
+                            obj.isNull("lastKnownInside") || !obj.has("lastKnownInside") -> null
+                            else -> obj.optBoolean("lastKnownInside")
+                        }
+                        add(
+                            HabitualSafeZone(
+                                id = id,
+                                name = name,
+                                addressLabel = obj.optString("addressLabel"),
+                                latitude = lat,
+                                longitude = lng,
+                                radiusMeters = safeRadius,
+                                enabled = obj.optBoolean("enabled", true),
+                                lastKnownInside = insideVal
+                            )
                         )
-                    )
+                    } catch (itemError: Exception) {
+                        Log.w("FamilySafetyPrefs", "No se pudo leer zona habitual índice $i (userId=$userId): ${itemError.message}")
+                    }
                 }
-            }.filter { it.id.isNotBlank() && it.name.isNotBlank() }
-        }.getOrDefault(emptyList())
+            }
+        } catch (e: Exception) {
+            Log.e("FamilySafetyPrefs", "Error al parsear habitual_zones_$userId: ${e.message}", e)
+            emptyList()
+        }
     }
 
     fun saveZones(context: Context, userId: String, zones: List<HabitualSafeZone>) {

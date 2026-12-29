@@ -622,11 +622,17 @@ private fun AuthenticatedShell(
                     },
                     trafficLightStatus = trafficLightStatus,
                     alerts = (alertsState as? UiState.Success)?.data.orEmpty(),
+                    alertsLoaded = alertsState is UiState.Success,
                     municipalityAlerts = (municipalityAlertsState as? UiState.Success)?.data.orEmpty(),
                     reports = (reportsState as? UiState.Success)?.data.orEmpty(),
                     municipalityReports = (municipalityReportsState as? UiState.Success)?.data.orEmpty(),
                     municipalityChatMessages = (municipalityChatMessagesState as? UiState.Success)?.data.orEmpty(),
-                    familyLinks = (familyLinksState as? UiState.Success)?.data.orEmpty(),
+                    familyLinks = (familyLinksState as? UiState.Success)?.data ?: run {
+                        if (familyLinksState is UiState.Error) {
+                            Log.e("RedActivaData", "Error familyLinksState: ${(familyLinksState as UiState.Error).message}")
+                        }
+                        emptyList()
+                    },
                     selectedQuickChatLinkId = selectedQuickChatLinkId,
                     quickChatMessages = (quickChatMessagesState as? UiState.Success)?.data.orEmpty(),
                     recentIncomingQuickMessages = recentIncomingQuickMessages,
@@ -757,6 +763,7 @@ private fun RedActivaMainContent(
     municipalityMembersCount: Long,
     trafficLightStatus: TrafficLightStatus,
     alerts: List<PanicAlert>,
+    alertsLoaded: Boolean = true,
     municipalityAlerts: List<PanicAlert>,
     reports: List<IncidentReport>,
     municipalityReports: List<IncidentReport>,
@@ -828,6 +835,9 @@ private fun RedActivaMainContent(
         mutableStateOf(LocationAccuracyHelper.hasFineOrCoarsePermission(context))
     }
     var alertFirstSeenMs by remember { mutableStateOf(emptyMap<String, Long>()) }
+    var knownActiveAlertIds by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var lastActiveOpenedAlert by remember { mutableStateOf<PanicAlert?>(null) }
+    var remoteClosedAlert by remember { mutableStateOf<PanicAlert?>(null) }
     var lastWalkLocationPushMs by remember { mutableLongStateOf(0L) }
     var autoArrivedSessionId by remember { mutableStateOf<String?>(null) }
     val installedVersionCode = remember(context) {
@@ -1094,16 +1104,26 @@ private fun RedActivaMainContent(
     }
 
     // Alarma sonora y notificación compartida (sin duplicar si ya la disparó el Service en segundo plano)
-    LaunchedEffect(alerts, activeZone.barrioId, activeZone.centerLat, activeZone.centerLng, profile.userId) {
+    LaunchedEffect(alerts, alertsLoaded, activeZone.barrioId, activeZone.centerLat, activeZone.centerLng, profile.userId) {
         val now = System.currentTimeMillis()
         val activeAlertsInBarrio = alerts.filter { it.isCurrentlyActive(now) }
         val activeIds = activeAlertsInBarrio.map { it.id }.toSet()
+        val closedRemotelyIds = if (alertsLoaded) knownActiveAlertIds - activeIds else emptySet()
+        val nonActiveIds = alerts.filter { it.id !in activeIds }.map { it.id }.toSet()
+        val cleanupIds = (nonActiveIds + closedRemotelyIds).filter { it.isNotBlank() }.toSet()
 
-        alerts.filter { it.id !in activeIds }.forEach {
-            EmergencyAudioController.stopIfAlert(it.id)
-            AlertNotificationHelper.cancelEmergencyNotification(context, it.id)
-            AlertMonitorPrefs.unmarkAlert(context, it.id)
-            AlertMonitorPrefs.clearSilencedAlert(context, it.id)
+        cleanupIds.forEach { closedId ->
+            EmergencyAudioController.stopIfAlert(closedId)
+            AlertNotificationHelper.cancelEmergencyNotification(context, closedId)
+            AlertMonitorPrefs.unmarkAlert(context, closedId)
+            AlertMonitorPrefs.clearSilencedAlert(context, closedId)
+            if (closedId in closedRemotelyIds) {
+                val reason = alerts.firstOrNull { it.id == closedId }?.status?.let { "status=$it" } ?: "eliminada"
+                Log.i("RedActivaPanic", "MainActivity: alerta $closedId cerrada remotamente ($reason); audio y notificación detenidos.")
+            }
+        }
+        if (alertsLoaded) {
+            knownActiveAlertIds = activeIds
         }
 
         val missingTimes = activeAlertsInBarrio.filter { it.id !in alertFirstSeenMs }
@@ -1345,12 +1365,22 @@ private fun RedActivaMainContent(
         }
     }
 
-    LaunchedEffect(pendingNotificationAlertId) {
+    LaunchedEffect(pendingNotificationAlertId, alertsLoaded) {
         val id = pendingNotificationAlertId
         if (!id.isNullOrBlank()) {
             onStopSiren()
             showAccountScreen = false
-            viewModel.selectAlert(id)
+            val now = System.currentTimeMillis()
+            val match = alerts.firstOrNull { it.id == id }
+            if (alertsLoaded && (match == null || !match.isCurrentlyActive(now))) {
+                AlertNotificationHelper.cancelEmergencyNotification(context, id)
+                AlertMonitorPrefs.unmarkAlert(context, id)
+                AlertMonitorPrefs.clearSilencedAlert(context, id)
+                Log.i("RedActivaPanic", "Notificación tocada de alerta ya cerrada/eliminada: alertId=$id")
+                snackbarHostState.showSnackbar("Esta alerta ya fue cancelada o finalizada.")
+            } else {
+                viewModel.selectAlert(id)
+            }
             onConsumeNotificationAlertId()
         }
     }
@@ -1363,10 +1393,53 @@ private fun RedActivaMainContent(
         }
     }
 
-    val openedAlert = remember(selectedAlertId, alerts, simulacroAlert) {
+    // Cerrar automáticamente ActiveAlertScreen si la alerta fue cancelada/resuelta o eliminada remotamente
+    LaunchedEffect(selectedAlertId, alerts, alertsLoaded, simulacroAlert) {
+        val selId = selectedAlertId
+        if (selId.isNullOrBlank() || simulacroAlert != null || selId.startsWith("simulacro_")) {
+            if (selId.isNullOrBlank()) {
+                lastActiveOpenedAlert = null
+            }
+            return@LaunchedEffect
+        }
+        val now = System.currentTimeMillis()
+        val match = alerts.firstOrNull { it.id == selId }
+        if (match != null && match.isCurrentlyActive(now)) {
+            lastActiveOpenedAlert = match
+            remoteClosedAlert = null
+        } else if (alertsLoaded) {
+            val closedSnapshot = (match ?: lastActiveOpenedAlert ?: PanicAlert(id = selId, senderName = "tu familiar o vecino"))
+                .copy(status = "RESOLVED")
+            val reason = match?.status?.let { "status=$it" } ?: "eliminada"
+            EmergencyAudioController.stopIfAlert(selId)
+            if (EmergencyAudioController.activeAlertId == selId) {
+                onStopSiren()
+            }
+            AlertNotificationHelper.cancelEmergencyNotification(context, selId)
+            AlertMonitorPrefs.unmarkAlert(context, selId)
+            AlertMonitorPrefs.clearSilencedAlert(context, selId)
+            Log.i("RedActivaPanic", "ActiveAlertScreen cerrada remotamente: alertId=$selId ($reason)")
+            if (closedSnapshot.userId == profile.userId) {
+                remoteClosedAlert = null
+                lastActiveOpenedAlert = null
+                onCloseAlertScreen()
+            } else {
+                remoteClosedAlert = closedSnapshot
+                delay(2_000L)
+                if (remoteClosedAlert?.id == selId) {
+                    remoteClosedAlert = null
+                    lastActiveOpenedAlert = null
+                    onCloseAlertScreen()
+                }
+            }
+        }
+    }
+
+    val openedAlert = remember(selectedAlertId, alerts, simulacroAlert, remoteClosedAlert) {
         when {
             simulacroAlert != null -> simulacroAlert
-            selectedAlertId != null -> alerts.firstOrNull { it.id == selectedAlertId }
+            remoteClosedAlert != null -> remoteClosedAlert
+            selectedAlertId != null -> alerts.firstOrNull { it.id == selectedAlertId && it.isCurrentlyActive() }
             else -> null
         }
     }
@@ -1383,7 +1456,11 @@ private fun RedActivaMainContent(
             cooldownSeconds = chatCooldownSeconds,
             isSimulacro = isSim,
             activatedAtMs = activatedMs,
-            onBack = onCloseAlertScreen,
+            onBack = {
+                remoteClosedAlert = null
+                lastActiveOpenedAlert = null
+                onCloseAlertScreen()
+            },
             onStopSiren = {
                 AlertMonitorPrefs.markAlertSilenced(context, openedAlert.id)
                 AlertNotificationHelper.markEmergencyNotificationSilenced(context, openedAlert.id)
@@ -2072,6 +2149,12 @@ private fun RedActivaMainContent(
                             },
                             onAcceptFamilyLink = { linkId -> viewModel.acceptFamilyLink(linkId, profile.phone) },
                             onRemoveFamilyLink = { linkId -> viewModel.removeFamilyLink(linkId) },
+                            onUpdateFamilyRelation = { linkId, newLabel ->
+                                viewModel.updateFamilyLinkRelation(linkId, newLabel)
+                            },
+                            onStopLiveConnection = { link ->
+                                viewModel.stopFamilyLiveConnection(link)
+                            },
                             onToggleShareLiveLocation = { link -> viewModel.toggleShareLiveLocation(link) },
                             onRequestLiveLocation = { link ->
                                 viewModel.requestFamilyLiveLocation(link, profile.fullName)

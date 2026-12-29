@@ -55,8 +55,10 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.DirectionsBus
 import androidx.compose.material.icons.filled.DirectionsCar
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.FamilyRestroom
 import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.LocationOff
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Map
 import androidx.compose.material.icons.filled.MoreVert
@@ -176,6 +178,16 @@ fun resolvedRelativeName(link: FamilyLink, myUid: String, myName: String): Strin
     return alternate ?: link.relationLabel.ifBlank { "Familiar" }
 }
 
+private fun resolvedInitials(name: String): String {
+    val parts = name.trim().split(Regex("\\s+")).filter { it.isNotBlank() }
+    return when {
+        parts.isEmpty() -> "F"
+        parts.size == 1 -> parts[0].take(2).uppercase()
+        else -> (parts[0].take(1) + parts[1].take(1)).uppercase()
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun FamiliaScreen(
     profile: UserProfile,
@@ -213,6 +225,8 @@ fun FamiliaScreen(
     onRequestFamilyLink: (code: String, relationLabel: String) -> Unit,
     onAcceptFamilyLink: (String) -> Unit,
     onRemoveFamilyLink: (String) -> Unit,
+    onUpdateFamilyRelation: (linkId: String, relationLabel: String) -> Unit = { _, _ -> },
+    onStopLiveConnection: (FamilyLink) -> Unit = {},
     onToggleShareLiveLocation: (FamilyLink) -> Unit,
     onRequestLiveLocation: (FamilyLink) -> Unit,
     onRespondLiveLocationRequest: (FamilyLink, Boolean) -> Unit,
@@ -246,6 +260,8 @@ fun FamiliaScreen(
     var showAddFamilyDialog by remember { mutableStateOf(false) }
     var showAddZoneDialog by remember { mutableStateOf(false) }
     var actionSheetLinkId by remember { mutableStateOf<String?>(null) }
+    var locationChoiceLink by remember { mutableStateOf<FamilyLink?>(null) }
+    var editRelationLink by remember { mutableStateOf<FamilyLink?>(null) }
     var pendingDeleteLink by remember { mutableStateOf<FamilyLink?>(null) }
     var walkTargetLink by remember { mutableStateOf<FamilyLink?>(null) }
     var meetupTargetLink by remember { mutableStateOf<FamilyLink?>(null) }
@@ -351,7 +367,7 @@ fun FamiliaScreen(
                         overflow = TextOverflow.Ellipsis
                     )
                     Text(
-                        text = "Botones rápidos en cada contacto o tocá 'Más'",
+                        text = "Tu círculo cercano en un toque",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 2,
@@ -721,26 +737,77 @@ fun FamiliaScreen(
                 items(acceptedLinks, key = { it.id }) { link ->
                     val relUid = link.relativeUid(profile.userId)
                     val relName = resolvedRelativeName(link, profile.userId, profile.fullName)
+                    val relInitials = remember(relName) { resolvedInitials(relName) }
                     val relPhone = remember(link, localPhoneVersion) {
                         link.relativePhone(profile.userId)
                             .ifBlank { FamilySafetyPrefs.getLocalRelativePhone(context, link.id) }
                     }
                     val relLoc = familyLiveLocations.firstOrNull { it.userId == relUid }
                     val iAmSharingToRel = link.isSharingLiveBy(profile.userId)
-                    val relIsSharingToMe = link.isSharingLiveBy(relUid) || (relLoc?.liveLocationActive == true && relLoc.hasCoordinates)
+                    val hasAuthorizedView = relLoc?.authorizedViewerUids?.contains(profile.userId) == true
+                    val relIsSharingToMe = link.isSharingLiveBy(relUid) ||
+                        (hasAuthorizedView && relLoc?.liveLocationActive == true && relLoc.hasCoordinates)
+                    val isEnCaminoWithThisRel = activeWalkSession?.isEnCamino == true &&
+                        activeWalkSession.targetRelativeUid == relUid
+                    val isRelHeadingToMe = relLoc?.walkStatus == "ACTIVE" &&
+                        relLoc.meetupMode &&
+                        (relLoc.meetupTargetUid.isBlank() || relLoc.meetupTargetUid == profile.userId)
+                    val isRelWalkActive = relLoc?.walkStatus == "ACTIVE"
+                    val isLowBattery = relLoc != null && relLoc.batteryLevel in 0..14 && !relLoc.batteryCharging
                     val avatarBitmap = remember(link.id, avatarVersion) {
                         EmergencyActions.loadFamilyAvatarBitmap(context, link.id)?.asImageBitmap()
                     }
-                    val latestCalmStatus = remember(relLoc) {
+
+                    // Línea pasiva de ubicación/estado: 100% local a los datos recibidos (no envía notificaciones ni solicitudes)
+                    val passiveLocationInfo = remember(
+                        relLoc,
+                        relIsSharingToMe,
+                        isEnCaminoWithThisRel,
+                        isRelHeadingToMe,
+                        isRelWalkActive
+                    ) {
+                        val hasCheckIn = relLoc != null && relLoc.checkInText.isNotBlank() &&
+                            relLoc.checkInAtMs >= relLoc.zoneEventAtMs
+                        val hasZoneEvent = relLoc != null && relLoc.zoneEventText.isNotBlank()
+                        val rawLocLabel = relLoc?.locationLabel?.trim().orEmpty()
                         when {
-                            relLoc == null -> null
-                            relLoc.checkInText.isNotBlank() && relLoc.checkInAtMs >= relLoc.zoneEventAtMs ->
-                                "${relLoc.checkInText} (${timeFormatter.format(Date(relLoc.checkInAtMs))})"
-                            relLoc.zoneEventText.isNotBlank() ->
-                                "${relLoc.zoneEventText} (${timeFormatter.format(Date(relLoc.zoneEventAtMs))})"
-                            else -> null
+                            isRelHeadingToMe || isEnCaminoWithThisRel ->
+                                Triple("En camino hacia vos", Icons.AutoMirrored.Filled.DirectionsWalk, CivicSky)
+                            isRelWalkActive ->
+                                Triple("Regreso Seguro activo", Icons.AutoMirrored.Filled.DirectionsWalk, CivicSky)
+                            relIsSharingToMe && rawLocLabel.isNotBlank() -> {
+                                val formatted = if (rawLocLabel.startsWith("En ", ignoreCase = true)) rawLocLabel else "En $rawLocLabel"
+                                Triple(formatted, Icons.Filled.LocationOn, SafeEmerald)
+                            }
+                            relIsSharingToMe ->
+                                Triple("Ubicación en vivo activa", Icons.Filled.LocationOn, CivicSky)
+                            hasCheckIn -> {
+                                val formattedTime = if (relLoc!!.checkInAtMs > 0L) {
+                                    " · ${timeFormatter.format(Date(relLoc.checkInAtMs))}"
+                                } else ""
+                                Triple("${relLoc.checkInText}$formattedTime", Icons.Filled.CheckCircle, SafeEmerald)
+                            }
+                            hasZoneEvent ->
+                                Triple(relLoc!!.zoneEventText, Icons.Filled.LocationOn, SafeEmerald)
+                            else ->
+                                Triple("Ubicación no compartida", Icons.Filled.LocationOff, null)
                         }
                     }
+
+                    val hasCalmSafeStatus = passiveLocationInfo.third == SafeEmerald
+                    val avatarAccent = when {
+                        isLowBattery -> CautionAmber
+                        isRelHeadingToMe || isEnCaminoWithThisRel || isRelWalkActive || relIsSharingToMe || iAmSharingToRel -> CivicSky
+                        hasCalmSafeStatus -> SafeEmerald
+                        else -> CivicSky
+                    }
+                    val cardBorderColor = when {
+                        isLowBattery -> CautionAmber.copy(alpha = 0.65f)
+                        relIsSharingToMe || isRelHeadingToMe || isEnCaminoWithThisRel -> CivicSky.copy(alpha = 0.55f)
+                        hasCalmSafeStatus -> SafeEmerald.copy(alpha = 0.5f)
+                        else -> MaterialTheme.colorScheme.outline
+                    }
+
                     Card(
                         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                         shape = RoundedCornerShape(18.dp),
@@ -748,109 +815,87 @@ fun FamiliaScreen(
                             .fillMaxWidth()
                             .border(
                                 width = 1.dp,
-                                color = if (relIsSharingToMe) SafeEmerald.copy(alpha = 0.7f) else MaterialTheme.colorScheme.outline,
+                                color = cardBorderColor,
                                 shape = RoundedCornerShape(18.dp)
                             )
-                            .clickable { actionSheetLinkId = link.id }
                             .testTag("family_member_card_$relUid")
                     ) {
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 14.dp, vertical = 12.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                                .padding(horizontal = 16.dp, vertical = 14.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
+                            // 1. Encabezado humano: avatar con iniciales/foto + nombre + vínculo + batería siempre visible + 'Más'
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
                             ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    modifier = Modifier.weight(1f)
-                                ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(46.dp)
-                                            .clip(CircleShape)
-                                            .background(CivicSky.copy(alpha = 0.16f))
-                                            .border(1.dp, CivicSky.copy(alpha = 0.45f), CircleShape)
-                                            .clickable {
-                                                avatarTargetLinkId = link.id
-                                                avatarPickerLauncher.launch(
-                                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                                                )
-                                            }
-                                            .testTag("family_avatar_$relUid"),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        if (avatarBitmap != null) {
-                                            Image(
-                                                bitmap = avatarBitmap,
-                                                contentDescription = "Foto de $relName",
-                                                contentScale = ContentScale.Crop,
-                                                modifier = Modifier.fillMaxSize()
-                                            )
-                                        } else {
-                                            Text(
-                                                text = relName.take(1).uppercase().ifBlank { "F" },
-                                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                                                color = CivicSky
+                                Box(
+                                    modifier = Modifier
+                                        .size(48.dp)
+                                        .clip(CircleShape)
+                                        .background(avatarAccent.copy(alpha = 0.16f))
+                                        .border(1.5.dp, avatarAccent.copy(alpha = 0.65f), CircleShape)
+                                        .clickable {
+                                            avatarTargetLinkId = link.id
+                                            avatarPickerLauncher.launch(
+                                                PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
                                             )
                                         }
+                                        .testTag("family_avatar_$relUid"),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    if (avatarBitmap != null) {
+                                        Image(
+                                            bitmap = avatarBitmap,
+                                            contentDescription = "Foto de $relName",
+                                            contentScale = ContentScale.Crop,
+                                            modifier = Modifier.fillMaxSize()
+                                        )
+                                    } else {
+                                        Text(
+                                            text = relInitials,
+                                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                            color = avatarAccent,
+                                            maxLines = 1
+                                        )
                                     }
-                                    Spacer(modifier = Modifier.width(12.dp))
-                                    Column(
-                                        modifier = Modifier.weight(1f),
-                                        verticalArrangement = Arrangement.spacedBy(3.dp)
+                                }
+
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Text(
+                                        text = relName,
+                                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                                     ) {
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        Surface(
+                                            color = MaterialTheme.colorScheme.surfaceVariant,
+                                            shape = RoundedCornerShape(999.dp)
                                         ) {
                                             Text(
-                                                text = relName,
-                                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                                text = link.relationLabel.ifBlank { "Familiar" },
+                                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
                                                 maxLines = 1,
                                                 overflow = TextOverflow.Ellipsis,
-                                                modifier = Modifier.weight(1f, fill = false)
-                                            )
-                                            if (relLoc != null && relLoc.batteryLevel in 0..100) {
-                                                BatteryStatusBadge(
-                                                    level = relLoc.batteryLevel,
-                                                    charging = relLoc.batteryCharging
-                                                )
-                                            }
-                                        }
-                                        if (iAmSharingToRel) {
-                                            Text(
-                                                text = "${link.relationLabel} · Compartiendo tu GPS en vivo",
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = SafeEmerald
-                                            )
-                                        } else if (relIsSharingToMe) {
-                                            Text(
-                                                text = relLoc?.locationLabel?.takeIf { it.isNotBlank() }
-                                                    ?: "${link.relationLabel} · Compartiendo ubicación en vivo",
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = SafeEmerald
-                                            )
-                                        } else {
-                                            Text(
-                                                text = link.relationLabel,
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
                                             )
                                         }
-                                        if (latestCalmStatus != null) {
-                                            Text(
-                                                text = latestCalmStatus,
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = CivicSky,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                        }
+                                        BatteryStatusBadge(
+                                            level = relLoc?.batteryLevel ?: -1,
+                                            charging = relLoc?.batteryCharging == true
+                                        )
                                     }
                                 }
 
@@ -858,20 +903,62 @@ fun FamiliaScreen(
                                     onClick = { actionSheetLinkId = link.id },
                                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
                                     modifier = Modifier
-                                        .defaultMinSize(minHeight = 42.dp)
+                                        .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
                                         .testTag("family_menu_button_$relUid")
                                 ) {
-                                    Text("Más", style = MaterialTheme.typography.labelMedium, maxLines = 1, softWrap = false)
+                                    Text(
+                                        text = "Más",
+                                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
                                     Spacer(modifier = Modifier.width(2.dp))
                                     Icon(
                                         imageVector = Icons.Filled.MoreVert,
-                                        contentDescription = "Más acciones de $relName",
+                                        contentDescription = "Más opciones de $relName",
                                         modifier = Modifier.size(16.dp)
                                     )
                                 }
                             }
 
-                            // Botones rápidos en 1 toque directamente sobre la tarjeta
+                            // 2. Dónde está la persona (una sola línea calma, pasiva y sin notificar al otro)
+                            val statusColor = passiveLocationInfo.third ?: MaterialTheme.colorScheme.onSurfaceVariant
+                            Surface(
+                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 12.dp, vertical = 9.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = passiveLocationInfo.second,
+                                        contentDescription = null,
+                                        tint = statusColor,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Text(
+                                        text = passiveLocationInfo.first,
+                                        style = MaterialTheme.typography.bodyMedium.copy(
+                                            fontWeight = if (passiveLocationInfo.third != null) FontWeight.Medium else FontWeight.Normal
+                                        ),
+                                        color = if (passiveLocationInfo.third != null) {
+                                            MaterialTheme.colorScheme.onSurface
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        },
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                }
+                            }
+
+                            // 3. Tres acciones diarias claras (48.dp mínimo, sin textos largos)
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -884,115 +971,70 @@ fun FamiliaScreen(
                                             phonePromptState = link to false
                                         }
                                     },
-                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
+                                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 8.dp),
                                     modifier = Modifier
                                         .weight(1f)
-                                        .defaultMinSize(minHeight = 44.dp)
+                                        .defaultMinSize(minHeight = 48.dp)
+                                        .testTag("family_call_button_$relUid")
                                 ) {
-                                    Icon(Icons.Filled.Call, contentDescription = null, tint = SafeEmerald, modifier = Modifier.size(16.dp))
+                                    Icon(Icons.Filled.Call, contentDescription = null, tint = SafeEmerald, modifier = Modifier.size(17.dp))
                                     Spacer(modifier = Modifier.width(4.dp))
                                     Text("Llamar", style = MaterialTheme.typography.labelMedium, maxLines = 1, softWrap = false)
                                 }
                                 OutlinedButton(
-                                    onClick = { onOpenQuickChat(link) },
-                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
+                                    onClick = {
+                                        if (relPhone.isNotBlank()) {
+                                            EmergencyActions.openWhatsAppChat(
+                                                context = context,
+                                                phone = relPhone,
+                                                prefilledMessage = "Hola $relName, te escribo desde Red Activa."
+                                            )
+                                        } else {
+                                            phonePromptState = link to true
+                                        }
+                                    },
+                                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 8.dp),
                                     modifier = Modifier
-                                        .weight(1f)
-                                        .defaultMinSize(minHeight = 44.dp)
+                                        .weight(1.08f)
+                                        .defaultMinSize(minHeight = 48.dp)
+                                        .testTag("family_whatsapp_button_$relUid")
                                 ) {
-                                    Icon(Icons.AutoMirrored.Filled.Chat, contentDescription = null, tint = CivicSky, modifier = Modifier.size(16.dp))
+                                    Icon(Icons.AutoMirrored.Filled.Chat, contentDescription = null, tint = SafeEmerald, modifier = Modifier.size(17.dp))
                                     Spacer(modifier = Modifier.width(4.dp))
-                                    Text("Chat", style = MaterialTheme.typography.labelMedium, maxLines = 1, softWrap = false)
+                                    Text("WhatsApp", style = MaterialTheme.typography.labelMedium, maxLines = 1, softWrap = false)
                                 }
                                 if (relIsSharingToMe && relLoc != null && relLoc.hasCoordinates) {
                                     Button(
                                         onClick = { onOpenLiveFamilyMap(link) },
                                         colors = ButtonDefaults.buttonColors(containerColor = SafeEmerald, contentColor = NightCanvas),
-                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
+                                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 8.dp),
                                         modifier = Modifier
-                                            .weight(1.1f)
-                                            .defaultMinSize(minHeight = 44.dp)
+                                            .weight(1.08f)
+                                            .defaultMinSize(minHeight = 48.dp)
                                             .testTag("view_live_map_$relUid")
                                     ) {
-                                        Icon(Icons.Filled.LocationOn, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Icon(Icons.Filled.LocationOn, contentDescription = null, modifier = Modifier.size(17.dp))
                                         Spacer(modifier = Modifier.width(4.dp))
-                                        Text("Ver mapa", style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold), maxLines = 1, softWrap = false)
+                                        Text(
+                                            text = "Ver mapa",
+                                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                            maxLines = 1,
+                                            softWrap = false
+                                        )
                                     }
                                 } else {
                                     OutlinedButton(
-                                        onClick = { onRequestLiveLocation(link) },
-                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
+                                        onClick = { locationChoiceLink = link },
+                                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 8.dp),
                                         modifier = Modifier
-                                            .weight(1.1f)
+                                            .weight(1.08f)
                                             .defaultMinSize(minHeight = 48.dp)
+                                            .testTag("family_location_button_$relUid")
                                     ) {
-                                        Icon(Icons.Filled.MyLocation, contentDescription = null, tint = CivicSky, modifier = Modifier.size(16.dp))
+                                        Icon(Icons.Filled.MyLocation, contentDescription = null, tint = CivicSky, modifier = Modifier.size(17.dp))
                                         Spacer(modifier = Modifier.width(4.dp))
-                                        Text("Pedir GPS", style = MaterialTheme.typography.labelMedium, maxLines = 1, softWrap = false)
+                                        Text("Ubicación", style = MaterialTheme.typography.labelMedium, maxLines = 1, softWrap = false)
                                     }
-                                }
-                            }
-
-                            // Segunda fila: "Voy en camino" (encuentro 2 personas) + "Seguime en este viaje"
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                val isEnCaminoWithThisRel = activeWalkSession?.isEnCamino == true &&
-                                    activeWalkSession.targetRelativeUid == relUid
-                                OutlinedButton(
-                                    onClick = {
-                                        if (isEnCaminoWithThisRel) {
-                                            onOpenLiveFamilyMap(link)
-                                        } else if (!effectivePlan.isPlusOrTrial) {
-                                            upsellReason = PlusUpsellReason.LIVE_GPS_TRACKING
-                                        } else {
-                                            meetupTargetLink = link
-                                        }
-                                    },
-                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
-                                    modifier = Modifier
-                                        .weight(1.1f)
-                                        .defaultMinSize(minHeight = 48.dp)
-                                        .testTag("family_meetup_btn_$relUid")
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.AutoMirrored.Filled.DirectionsWalk,
-                                        contentDescription = null,
-                                        tint = if (isEnCaminoWithThisRel) SafeEmerald else CivicSky,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                    Spacer(modifier = Modifier.width(4.dp))
-                                    Text(
-                                        text = if (isEnCaminoWithThisRel) "En camino..." else "Voy en camino",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        maxLines = 1,
-                                        softWrap = false
-                                    )
-                                }
-                                OutlinedButton(
-                                    onClick = {
-                                        EmergencyActions.shareTripInvite(
-                                            context = context,
-                                            userName = profile.fullName,
-                                            destinationLabel = "Encuentro con $relName",
-                                            updateUrl = updateUrl
-                                        )
-                                    },
-                                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .defaultMinSize(minHeight = 48.dp)
-                                        .testTag("family_share_trip_btn_$relUid")
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Filled.Share,
-                                        contentDescription = null,
-                                        tint = SafeEmerald,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                    Spacer(modifier = Modifier.width(4.dp))
-                                    Text("Seguime", style = MaterialTheme.typography.labelMedium, maxLines = 1, softWrap = false)
                                 }
                             }
                         }
@@ -1300,63 +1342,18 @@ fun FamiliaScreen(
     if (sheetLink != null) {
         val relUid = sheetLink.relativeUid(profile.userId)
         val relName = resolvedRelativeName(sheetLink, profile.userId, profile.fullName)
-        val relPhone = remember(sheetLink, localPhoneVersion) {
-            sheetLink.relativePhone(profile.userId)
-                .ifBlank { FamilySafetyPrefs.getLocalRelativePhone(context, sheetLink.id) }
-        }
         val relLoc = familyLiveLocations.firstOrNull { it.userId == relUid }
         val iAmSharingToRel = sheetLink.isSharingLiveBy(profile.userId)
-        val relIsSharingToMe = sheetLink.isSharingLiveBy(relUid) || (relLoc?.liveLocationActive == true && relLoc.hasCoordinates)
-        val hasAvatar = remember(sheetLink.id, avatarVersion) {
-            EmergencyActions.loadFamilyAvatarBitmap(context, sheetLink.id) != null
-        }
+        val relIsSharingToMe = sheetLink.isSharingLiveBy(relUid) ||
+            (relLoc?.authorizedViewerUids?.contains(profile.userId) == true && relLoc.liveLocationActive && relLoc.hasCoordinates)
         val zonesForLinkCount = relativeHabitualZonesCountByLink[sheetLink.id] ?: 0
         FamilyActionsBottomSheet(
             relName = relName,
             relUid = relUid,
             relationLabel = sheetLink.relationLabel,
-            iAmSharingToRel = iAmSharingToRel,
-            relIsSharingToMe = relIsSharingToMe && relLoc != null && relLoc.hasCoordinates,
-            hasAvatar = hasAvatar,
+            hasActiveLiveConnection = iAmSharingToRel || relIsSharingToMe,
             zonesCount = zonesForLinkCount,
             onDismiss = { actionSheetLinkId = null },
-            onToggleShareLiveLocation = {
-                actionSheetLinkId = null
-                if (!iAmSharingToRel && !effectivePlan.isPlusOrTrial) {
-                    upsellReason = PlusUpsellReason.LIVE_GPS_TRACKING
-                } else {
-                    onToggleShareLiveLocation(sheetLink)
-                }
-            },
-            onRequestLiveLocation = {
-                actionSheetLinkId = null
-                onRequestLiveLocation(sheetLink)
-            },
-            onOpenLiveMap = {
-                actionSheetLinkId = null
-                onOpenLiveFamilyMap(sheetLink)
-            },
-            onSendSafeCheckIn = {
-                actionSheetLinkId = null
-                onSendSafeCheckIn(relName)
-            },
-            onStartWalkSafe = {
-                actionSheetLinkId = null
-                walkTargetLink = sheetLink
-                onOpenWalkSetup()
-            },
-            onStartMeetupEnCamino = {
-                actionSheetLinkId = null
-                if (!effectivePlan.isPlusOrTrial) {
-                    upsellReason = PlusUpsellReason.LIVE_GPS_TRACKING
-                } else {
-                    meetupTargetLink = sheetLink
-                }
-            },
-            onOpenQuickChat = {
-                actionSheetLinkId = null
-                onOpenQuickChat(sheetLink)
-            },
             onOpenRelativeZones = {
                 actionSheetLinkId = null
                 if (!effectivePlan.isPlusOrTrial) {
@@ -1365,41 +1362,150 @@ fun FamiliaScreen(
                     onOpenRelativeZones(sheetLink)
                 }
             },
-            onCallPhone = {
+            onEditRelation = {
                 actionSheetLinkId = null
-                if (relPhone.isNotBlank()) {
-                    EmergencyActions.dialPhoneNumber(context, relPhone)
-                } else {
-                    phonePromptState = sheetLink to false
-                }
+                editRelationLink = sheetLink
             },
-            onOpenWhatsApp = {
+            onStopLiveConnection = {
                 actionSheetLinkId = null
-                if (relPhone.isNotBlank()) {
-                    EmergencyActions.openWhatsAppChat(
-                        context = context,
-                        phone = relPhone,
-                        prefilledMessage = "Hola $relName, te escribo desde Red Activa."
-                    )
-                } else {
-                    phonePromptState = sheetLink to true
-                }
-            },
-            onPickPhoto = {
-                actionSheetLinkId = null
-                avatarTargetLinkId = sheetLink.id
-                avatarPickerLauncher.launch(
-                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                )
-            },
-            onRemovePhoto = {
-                actionSheetLinkId = null
-                EmergencyActions.deleteFamilyAvatar(context, sheetLink.id)
-                avatarVersion += 1
+                onStopLiveConnection(sheetLink)
             },
             onDeleteRelative = {
                 actionSheetLinkId = null
                 pendingDeleteLink = sheetLink
+            }
+        )
+    }
+
+    // Diálogo contextual del botón 'Ubicación' (Enviar o Solicitar sin saturar la tarjeta)
+    if (locationChoiceLink != null) {
+        val target = locationChoiceLink!!
+        val targetName = resolvedRelativeName(target, profile.userId, profile.fullName)
+        val iAmSharing = target.isSharingLiveBy(profile.userId)
+        AlertDialog(
+            onDismissRequest = { locationChoiceLink = null },
+            title = { Text("Ubicación con $targetName") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = "Solo se comparte cuando vos o $targetName lo eligen. Mirar su tarjeta nunca envía avisos.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Button(
+                        onClick = {
+                            locationChoiceLink = null
+                            if (!iAmSharing && !effectivePlan.isPlusOrTrial) {
+                                upsellReason = PlusUpsellReason.LIVE_GPS_TRACKING
+                            } else {
+                                onToggleShareLiveLocation(target)
+                            }
+                        },
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = if (iAmSharing) CautionAmber else SafeEmerald,
+                            contentColor = NightCanvas
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .defaultMinSize(minHeight = 48.dp)
+                            .testTag("location_dialog_share_${target.id}")
+                    ) {
+                        Icon(Icons.Filled.ShareLocation, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = if (iAmSharing) "Dejar de enviar mi ubicación" else "Enviar mi ubicación en vivo",
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            locationChoiceLink = null
+                            onRequestLiveLocation(target)
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .defaultMinSize(minHeight = 48.dp)
+                            .testTag("location_dialog_request_${target.id}")
+                    ) {
+                        Icon(Icons.Filled.MyLocation, contentDescription = null, tint = CivicSky, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Solicitar su ubicación")
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = { locationChoiceLink = null },
+                    modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+                ) {
+                    Text("Cerrar")
+                }
+            }
+        )
+    }
+
+    // Diálogo para editar vínculo / apodo (2..30 caracteres, compatible con firestore.rules)
+    if (editRelationLink != null) {
+        val target = editRelationLink!!
+        val targetName = resolvedRelativeName(target, profile.userId, profile.fullName)
+        var newRelation by remember(target.id) { mutableStateOf(target.relationLabel) }
+        val quickSuggestions = listOf("Mamá", "Papá", "Abuela", "Abuelo", "Pareja", "Hijo/a", "Hermano/a")
+        AlertDialog(
+            onDismissRequest = { editRelationLink = null },
+            title = { Text("Editar vínculo con $targetName") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = "Elegí un apodo cálido para reconocerlo al instante.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    OutlinedTextField(
+                        value = newRelation,
+                        onValueChange = { if (it.length <= 30) newRelation = it },
+                        label = { Text("Vínculo o apodo") },
+                        singleLine = true,
+                        supportingText = { Text("${newRelation.trim().length}/30 caracteres") },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("edit_relation_input")
+                    )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        quickSuggestions.forEach { preset ->
+                            FilterChip(
+                                selected = newRelation.equals(preset, ignoreCase = true),
+                                onClick = { newRelation = preset },
+                                label = { Text(preset) },
+                                modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    enabled = newRelation.trim().length in 2..30,
+                    onClick = {
+                        onUpdateFamilyRelation(target.id, newRelation.trim())
+                        editRelationLink = null
+                    },
+                    modifier = Modifier
+                        .defaultMinSize(minHeight = 48.dp)
+                        .testTag("save_relation_button")
+                ) {
+                    Text("Guardar")
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { editRelationLink = null },
+                    modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+                ) {
+                    Text("Cancelar")
+                }
             }
         )
     }
@@ -1481,23 +1587,12 @@ private fun FamilyActionsBottomSheet(
     relName: String,
     relUid: String,
     relationLabel: String,
-    iAmSharingToRel: Boolean,
-    relIsSharingToMe: Boolean,
-    hasAvatar: Boolean,
+    hasActiveLiveConnection: Boolean,
     zonesCount: Int,
     onDismiss: () -> Unit,
-    onToggleShareLiveLocation: () -> Unit,
-    onRequestLiveLocation: () -> Unit,
-    onOpenLiveMap: () -> Unit,
-    onSendSafeCheckIn: () -> Unit,
-    onStartWalkSafe: () -> Unit,
-    onStartMeetupEnCamino: () -> Unit = {},
-    onOpenQuickChat: () -> Unit,
     onOpenRelativeZones: () -> Unit,
-    onCallPhone: () -> Unit,
-    onOpenWhatsApp: () -> Unit,
-    onPickPhoto: () -> Unit,
-    onRemovePhoto: () -> Unit,
+    onEditRelation: () -> Unit,
+    onStopLiveConnection: () -> Unit,
     onDeleteRelative: () -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -1525,7 +1620,7 @@ private fun FamilyActionsBottomSheet(
                         style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold)
                     )
                     Text(
-                        text = "$relationLabel · Elegí qué querés hacer",
+                        text = relationLabel.ifBlank { "Familiar" },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -1536,152 +1631,53 @@ private fun FamilyActionsBottomSheet(
             }
             HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.45f))
 
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f, fill = false)
-                    .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+            // Menú 'Más' limpio: máximo 4 opciones, sin repetir Llamar, WhatsApp, Ubicación ni Voy en camino
+            Surface(
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                shape = RoundedCornerShape(16.dp)
             ) {
-                Text("UBICACIÓN EN TIEMPO REAL", style = MaterialTheme.typography.labelSmall, color = CivicSky)
-                Surface(
-                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
-                    shape = RoundedCornerShape(14.dp)
-                ) {
-                    Column {
-                        FamilySheetActionRow(
-                            icon = Icons.Filled.ShareLocation,
-                            tint = if (iAmSharingToRel) CautionAmber else SafeEmerald,
-                            label = if (iAmSharingToRel) "Detener geolocalización en tiempo real" else "Enviar geolocalización en tiempo real",
-                            onClick = onToggleShareLiveLocation,
-                            testTag = "menu_send_live_geo_$relUid"
-                        )
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f))
-                        FamilySheetActionRow(
-                            icon = Icons.Filled.MyLocation,
-                            tint = CivicSky,
-                            label = "Solicitar geolocalización en tiempo real",
-                            onClick = onRequestLiveLocation,
-                            testTag = "menu_request_live_geo_$relUid"
-                        )
-                        if (relIsSharingToMe) {
-                            HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f))
-                            FamilySheetActionRow(
-                                icon = Icons.Filled.Map,
-                                tint = SafeEmerald,
-                                label = "Ver ubicación en el mapa ahora",
-                                onClick = onOpenLiveMap
-                            )
-                        }
-                    }
-                }
-
-                Text("VIAJES Y CUIDADO", style = MaterialTheme.typography.labelSmall, color = CivicSky)
-                Surface(
-                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
-                    shape = RoundedCornerShape(14.dp)
-                ) {
-                    Column {
-                        FamilySheetActionRow(
-                            icon = Icons.Filled.CheckCircle,
-                            tint = SafeEmerald,
-                            label = "Enviar 'Estoy bien' ✔",
-                            onClick = onSendSafeCheckIn,
-                            testTag = "menu_safe_checkin_$relUid"
-                        )
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f))
-                        FamilySheetActionRow(
-                            icon = Icons.AutoMirrored.Filled.DirectionsWalk,
-                            tint = SafeEmerald,
-                            label = "Voy en camino hacia $relName",
-                            subtitle = "Comparte tu GPS en ruta y avisa al llegar al encuentro",
-                            onClick = onStartMeetupEnCamino,
-                            testTag = "menu_meetup_en_camino_$relUid"
-                        )
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f))
-                        FamilySheetActionRow(
-                            icon = Icons.AutoMirrored.Filled.DirectionsWalk,
-                            tint = CivicSky,
-                            label = "Regreso Seguro (avisar a $relName)",
-                            onClick = onStartWalkSafe,
-                            testTag = "menu_walk_safe_$relUid"
-                        )
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f))
-                        FamilySheetActionRow(
-                            icon = Icons.AutoMirrored.Filled.Chat,
-                            tint = CivicSky,
-                            label = "Chat rápido",
-                            onClick = onOpenQuickChat,
-                            testTag = "menu_quick_chat_$relUid"
-                        )
-                    }
-                }
-
-                Text("LUGARES HABITUALES Y AVISOS", style = MaterialTheme.typography.labelSmall, color = CivicSky)
-                Surface(
-                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
-                    shape = RoundedCornerShape(14.dp)
-                ) {
+                Column {
                     FamilySheetActionRow(
                         icon = Icons.Filled.LocationOn,
-                        tint = CautionAmber,
-                        label = if (zonesCount > 0) "Aviso por lugar ($zonesCount)" else "Aviso por lugar (Colegio, Trabajo, Casa)",
-                        subtitle = "Elegí tus lugares guardados o marcá una zona para $relName",
+                        tint = SafeEmerald,
+                        label = if (zonesCount > 0) "Avisos por lugar ($zonesCount)" else "Avisos por lugar",
+                        subtitle = "Casa, colegio, trabajo...",
                         onClick = onOpenRelativeZones,
                         testTag = "menu_habitual_zones_$relUid"
                     )
-                }
-
-                Text("CONTACTO", style = MaterialTheme.typography.labelSmall, color = CivicSky)
-                Surface(
-                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
-                    shape = RoundedCornerShape(14.dp)
-                ) {
-                    Column {
-                        FamilySheetActionRow(
-                            icon = Icons.Filled.Call,
-                            tint = SafeEmerald,
-                            label = "Llamar por teléfono",
-                            onClick = onCallPhone,
-                            testTag = "menu_call_family_$relUid"
-                        )
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f))
+                    FamilySheetActionRow(
+                        icon = Icons.Filled.Edit,
+                        tint = CivicSky,
+                        label = "Editar vínculo / apodo",
+                        subtitle = "Ej. Mamá, Papá, Abuela, Pareja",
+                        onClick = onEditRelation,
+                        testTag = "menu_edit_relation_$relUid"
+                    )
+                    if (hasActiveLiveConnection) {
                         HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f))
                         FamilySheetActionRow(
-                            icon = Icons.AutoMirrored.Filled.Chat,
-                            tint = SafeEmerald,
-                            label = "Escribir por WhatsApp",
-                            onClick = onOpenWhatsApp,
-                            testTag = "menu_whatsapp_family_$relUid"
-                        )
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f))
-                        FamilySheetActionRow(
-                            icon = Icons.Filled.AddAPhoto,
-                            tint = CivicSky,
-                            label = if (hasAvatar) "Cambiar foto del contacto" else "Agregar foto del contacto",
-                            onClick = onPickPhoto,
-                            testTag = "menu_change_photo_$relUid"
-                        )
-                        if (hasAvatar) {
-                            HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f))
-                            FamilySheetActionRow(
-                                icon = Icons.Filled.Close,
-                                tint = CautionAmber,
-                                label = "Quitar foto del contacto",
-                                onClick = onRemovePhoto
-                            )
-                        }
-                        HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f))
-                        FamilySheetActionRow(
-                            icon = Icons.Filled.Delete,
-                            tint = PanicCrimson,
-                            label = "Eliminar de la lista de familiares",
-                            labelColor = PanicCrimson,
-                            onClick = onDeleteRelative,
-                            testTag = "menu_remove_family_$relUid"
+                            icon = Icons.Filled.LocationOff,
+                            tint = CautionAmber,
+                            label = "Cortar conexión en vivo",
+                            subtitle = "Deja de compartir ubicación entre ambos (podés reactivarla)",
+                            onClick = onStopLiveConnection,
+                            testTag = "menu_stop_live_connection_$relUid"
                         )
                     }
                 }
             }
+
+            Spacer(modifier = Modifier.height(2.dp))
+            HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.3f))
+            FamilySheetActionRow(
+                icon = Icons.Filled.Delete,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                label = "Quitar familiar",
+                labelColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                onClick = onDeleteRelative,
+                testTag = "menu_remove_family_$relUid"
+            )
         }
     }
 }
@@ -1726,19 +1722,26 @@ private fun FamilySheetActionRow(
 
 @Composable
 private fun BatteryStatusBadge(level: Int, charging: Boolean) {
+    val hasLevel = level in 0..100
     val tint = when {
+        !hasLevel -> MaterialTheme.colorScheme.onSurfaceVariant
         charging -> SafeEmerald
-        level <= 15 -> PanicCrimson
-        level <= 25 -> CautionAmber
+        level < 15 -> CautionAmber
         else -> SafeEmerald
     }
     val icon = when {
+        !hasLevel -> Icons.Filled.BatteryFull
         charging -> Icons.Filled.BatteryChargingFull
-        level <= 20 -> Icons.Filled.BatteryAlert
+        level < 15 -> Icons.Filled.BatteryAlert
         else -> Icons.Filled.BatteryFull
     }
+    val desc = if (hasLevel) {
+        if (charging) "Batería $level por ciento cargando" else "Batería $level por ciento"
+    } else {
+        "Batería sin dato todavía"
+    }
     Surface(
-        color = tint.copy(alpha = 0.16f),
+        color = tint.copy(alpha = if (hasLevel) 0.16f else 0.12f),
         shape = RoundedCornerShape(999.dp)
     ) {
         Row(
@@ -1747,13 +1750,13 @@ private fun BatteryStatusBadge(level: Int, charging: Boolean) {
         ) {
             Icon(
                 imageVector = icon,
-                contentDescription = "Batería $level por ciento",
+                contentDescription = desc,
                 tint = tint,
                 modifier = Modifier.size(13.dp)
             )
             Spacer(modifier = Modifier.width(2.dp))
             Text(
-                text = if (charging) "$level%⚡" else "$level%",
+                text = if (hasLevel) "$level%" else "--%",
                 style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
                 color = tint,
                 maxLines = 1,

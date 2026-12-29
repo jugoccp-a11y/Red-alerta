@@ -10,6 +10,7 @@ import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
+import com.google.firebase.firestore.SetOptions
 import com.google.firebase.firestore.snapshots
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -85,8 +86,16 @@ class RedActivaRepository(
                 .snapshots()
                 .map { snapshot ->
                     if (snapshot.exists()) {
-                        snapshot.toObject(UserProfile::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-                    } else null
+                        snapshot.toObject(UserProfile::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)?.also { loaded ->
+                            Log.i(
+                                "RedActivaData",
+                                "Perfil cargado uid=$userId inviteCode=${loaded.inviteCode} phonePresent=${loaded.phone.isNotBlank()} fromCache=${snapshot.metadata.isFromCache}"
+                            )
+                        }
+                    } else {
+                        Log.i("RedActivaData", "Perfil inexistente para uid=$userId (fromCache=${snapshot.metadata.isFromCache})")
+                        null
+                    }
                 }
                 .logFirestoreErrors(uid, OperationType.GET, path)
         )
@@ -283,8 +292,13 @@ class RedActivaRepository(
                 .whereArrayContains("memberUids", userId)
                 .snapshots()
                 .map { snapshot ->
-                    snapshot.toObjects(FamilyLink::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                    val items = snapshot.toObjects(FamilyLink::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
                         .sortedByDescending { it.updatedAt?.seconds ?: 0L }
+                    Log.i(
+                        "RedActivaData",
+                        "family_links cargados uid=$userId total=${items.size} accepted=${items.count { it.isAccepted }} fromCache=${snapshot.metadata.isFromCache}"
+                    )
+                    items
                 }
                 .logFirestoreErrors(uid, OperationType.LIST, path)
         )
@@ -603,6 +617,8 @@ class RedActivaRepository(
                         )
                     ).await()
                 }
+            } else {
+                Log.i("RedActivaData", "registerNeighborProfile omitido: users/$uid ya existe; se preservan datos e inviteCode=${existingUser.getString("inviteCode")}")
             }
             Result.success(Unit)
         } catch (e: CancellationException) {
@@ -1569,6 +1585,7 @@ class RedActivaRepository(
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
             ).await()
+            Log.i("RedActivaPanic", "Alerta resuelta por creador: alertId=$alertId")
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -1584,6 +1601,7 @@ class RedActivaRepository(
             requireUserId()
             require(alertId.isNotBlank())
             db.collection("alerts").document(alertId).delete().await()
+            Log.i("RedActivaPanic", "Alerta eliminada por creador: alertId=$alertId")
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -2132,7 +2150,8 @@ class RedActivaRepository(
             if (cleanPhone.isNotBlank()) {
                 payload["phone"] = cleanPhone
             }
-            db.collection("family_codes").document(cleanCode).set(payload).await()
+            db.collection("family_codes").document(cleanCode).set(payload, SetOptions.merge()).await()
+            Log.i("RedActivaData", "family_codes/$cleanCode sincronizado (merge, phonePresent=${cleanPhone.isNotBlank()})")
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -2603,6 +2622,52 @@ class RedActivaRepository(
                     "quickChatArrivalFromName" to "",
                     "quickChatArrivalAtMs" to 0L,
                     "sharingLiveFromUids" to FieldValue.arrayRemove(link.relativeUid(uid), uid),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updateFamilyLinkRelation(linkId: String, relationLabel: String): Result<Unit> {
+        val path = "family_links/$linkId"
+        return try {
+            requireUserId()
+            require(linkId.isNotBlank())
+            val cleanRelation = relationLabel.trim().take(30)
+            require(cleanRelation.length >= 2) { "Ingresá un vínculo o apodo de al menos 2 caracteres." }
+            db.collection("family_links").document(linkId).update(
+                mapOf(
+                    "relationLabel" to cleanRelation,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun stopFamilyLiveConnection(link: FamilyLink): Result<Unit> {
+        val path = "family_links/${link.id}"
+        return try {
+            val uid = requireUserId()
+            require(link.id.isNotBlank())
+            db.collection("family_links").document(link.id).update(
+                mapOf(
+                    "sharingLiveFromUids" to FieldValue.arrayRemove(link.relativeUid(uid), uid),
+                    "locationShareFromUid" to "",
+                    "locationShareFromName" to "",
+                    "locationShareId" to "",
+                    "locationShareAtMs" to 0L,
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
             ).await()

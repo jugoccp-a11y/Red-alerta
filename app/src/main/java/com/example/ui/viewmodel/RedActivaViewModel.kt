@@ -1071,6 +1071,23 @@ class RedActivaViewModel(
         }
     }
 
+    fun updateFamilyLinkRelation(linkId: String, relationLabel: String) {
+        viewModelScope.launch {
+            repository.updateFamilyLinkRelation(linkId, relationLabel)
+                .onSuccess { _actionMessage.value = "Vínculo actualizado a '${relationLabel.trim().take(30)}'." }
+                .onFailure { _actionMessage.value = it.localizedMessage ?: "No se pudo actualizar el vínculo" }
+        }
+    }
+
+    fun stopFamilyLiveConnection(link: FamilyLink) {
+        val relName = link.relativeName(currentUserId)
+        viewModelScope.launch {
+            repository.stopFamilyLiveConnection(link)
+                .onSuccess { _actionMessage.value = "Se cortó la ubicación en vivo con $relName. Podés volver a activarla cuando quieras." }
+                .onFailure { _actionMessage.value = it.localizedMessage ?: "No se pudo cortar la conexión en vivo" }
+        }
+    }
+
     fun selectQuickChatLink(linkId: String?) {
         _selectedQuickChatLinkId.value = linkId
     }

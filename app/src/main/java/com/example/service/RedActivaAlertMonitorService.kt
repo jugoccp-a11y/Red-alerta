@@ -55,6 +55,7 @@ class RedActivaAlertMonitorService : Service() {
     private var releaseListener: ListenerRegistration? = null
     private val quickMessageListeners = mutableMapOf<String, ListenerRegistration>()
     private val latestQuickChatEpochs = mutableMapOf<String, Long>()
+    private val knownActiveAlertIds = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
     private var presenceJob: Job? = null
     private var localPlayer: LocalAlertPlayer? = null
     private var currentKey: String = ""
@@ -341,6 +342,7 @@ class RedActivaAlertMonitorService : Service() {
         } else {
             db.collection("alerts").whereEqualTo("barrioId", barrioId.trim().take(64))
         }
+        knownActiveAlertIds.clear()
         Log.i(TAG, "Escuchando alertas en muni='$canonicalMuniForAlerts' barrio='$barrioId' uid='$uid'")
 
         alertListener = alertsQuery.addSnapshotListener { snapshot, error ->
@@ -357,13 +359,23 @@ class RedActivaAlertMonitorService : Service() {
                 }
                 val activeIncoming = inRangeAlerts.filter { it.isCurrentlyActive(now) && it.userId != uid }
                 val activeIds = inRangeAlerts.filter { it.isCurrentlyActive(now) }.map { it.id }.toSet()
+                val previouslyActiveIds = knownActiveAlertIds.toSet()
+                val closedRemotelyIds = previouslyActiveIds - activeIds
+                val nonActiveIds = alerts.filter { !it.isCurrentlyActive(now) }.map { it.id }.toSet()
+                val cleanupIds = (nonActiveIds + closedRemotelyIds).filter { it.isNotBlank() }.toSet()
 
-                alerts.filter { !it.isCurrentlyActive(now) }.forEach {
-                    EmergencyAudioController.stopIfAlert(it.id)
-                    AlertNotificationHelper.cancelEmergencyNotification(this, it.id)
-                    AlertMonitorPrefs.unmarkAlert(this, it.id)
-                    AlertMonitorPrefs.clearSilencedAlert(this, it.id)
+                cleanupIds.forEach { closedId ->
+                    EmergencyAudioController.stopIfAlert(closedId)
+                    AlertNotificationHelper.cancelEmergencyNotification(this, closedId)
+                    AlertMonitorPrefs.unmarkAlert(this, closedId)
+                    AlertMonitorPrefs.clearSilencedAlert(this, closedId)
+                    if (closedId in closedRemotelyIds) {
+                        val reason = alerts.firstOrNull { it.id == closedId }?.status?.let { "status=$it" } ?: "eliminada o fuera de rango"
+                        Log.i(TAG, "Alerta $closedId cerrada remotamente ($reason); alarma, vibración y notificación canceladas.")
+                    }
                 }
+                knownActiveAlertIds.clear()
+                knownActiveAlertIds.addAll(activeIds)
 
                 activeIncoming.forEach { alert ->
                     val alreadySilenced = AlertMonitorPrefs.isAlertSilenced(this, alert.id)

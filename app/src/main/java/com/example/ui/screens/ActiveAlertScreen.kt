@@ -133,6 +133,54 @@ fun ActiveAlertScreen(
         alert.longitude
     )
     val isCreator = alert.userId == profile.userId
+    val isAlertStillActive = isSimulacro || alert.isAlertActive
+
+    if (!isAlertStillActive) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(MaterialTheme.colorScheme.background)
+                .windowInsetsPadding(WindowInsets.statusBars.union(WindowInsets.displayCutout))
+                .windowInsetsPadding(WindowInsets.navigationBars)
+                .padding(24.dp)
+                .testTag("alert_closed_remotely_view"),
+            verticalArrangement = Arrangement.Center,
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Icon(
+                imageVector = Icons.Filled.CheckCircle,
+                contentDescription = "Alerta finalizada",
+                tint = SafeEmerald,
+                modifier = Modifier.size(64.dp)
+            )
+            Spacer(modifier = Modifier.height(16.dp))
+            Text(
+                text = "Alerta cancelada / finalizada",
+                style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold),
+                color = MaterialTheme.colorScheme.onBackground,
+                textAlign = TextAlign.Center
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+            Text(
+                text = "Todo está bien. La alerta de ${alert.senderName} ya fue cerrada.",
+                style = MaterialTheme.typography.bodyLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center
+            )
+            Spacer(modifier = Modifier.height(24.dp))
+            Button(
+                onClick = onBack,
+                colors = ButtonDefaults.buttonColors(containerColor = SafeEmerald, contentColor = NightCanvas),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp)
+                    .testTag("closed_alert_back_button")
+            ) {
+                Text("Volver ahora", style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold))
+            }
+        }
+        return
+    }
 
     Column(
         modifier = Modifier
