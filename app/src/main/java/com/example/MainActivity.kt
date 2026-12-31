@@ -162,6 +162,7 @@ import com.example.ui.components.FeatureGuideEntry
 import com.example.ui.components.HelpPillButton
 import com.example.ui.components.RedActivaAtmosphericBackground
 import com.example.ui.components.RotatingLocalSponsorBanner
+import com.example.ui.components.StartIoCompactBottomBanner
 import com.example.ui.screens.AccountNetworkScreen
 import com.example.ui.screens.ActiveAlertScreen
 import com.example.ui.screens.AuthScreen
@@ -1078,6 +1079,10 @@ private fun RedActivaMainContent(
         val effective = com.example.data.resolveEffectivePlan(profile)
         AlertMonitorPrefs.setCachedPlusActive(context, effective.isPlusOrTrial)
         viewModel.checkAndHandlePlanLifecycle(profile, familyLinks)
+    }
+
+    LaunchedEffect(monetizationConfig, context) {
+        MonetizationManager.updateRemoteConfig(context, monetizationConfig)
     }
 
     // Auto-limpieza silenciosa cuando el administrador carga la lista de usuarios
@@ -2304,6 +2309,34 @@ private fun RedActivaMainContent(
                         RotatingLocalSponsorBanner(
                             sponsors = realActiveSponsors,
                             sectionKey = activeTab.name
+                        )
+                    }
+                    val effectivePlanForAds = remember(profile) {
+                        com.example.data.resolveEffectivePlan(profile)
+                    }
+                    val hasAnyActiveAlert = remember(alerts, municipalityAlerts, simulacroAlert, remoteClosedAlert) {
+                        simulacroAlert != null ||
+                            alerts.any { it.isCurrentlyActive() } ||
+                            municipalityAlerts.any { it.isCurrentlyActive() }
+                    }
+                    val isCalmAdScreen = showAccountScreen ||
+                        activeTab == MainTab.REPORTS ||
+                        activeTab == MainTab.MUNICIPALITY
+                    val bannerAdTag = when {
+                        showAccountScreen -> "account_bottom"
+                        activeTab == MainTab.MUNICIPALITY -> "municipio_bottom"
+                        activeTab == MainTab.REPORTS -> "reports_bottom"
+                        else -> ""
+                    }
+                    if (isCalmAdScreen &&
+                        !effectivePlanForAds.isPlusOrTrial &&
+                        !hasAnyActiveAlert &&
+                        startIoAppId.isNotBlank() &&
+                        bannerAdTag.isNotEmpty()
+                    ) {
+                        StartIoCompactBottomBanner(
+                            appId = startIoAppId,
+                            adTag = bannerAdTag
                         )
                     }
                 }

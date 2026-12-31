@@ -1,5 +1,9 @@
 package com.example.ui.components
 
+import android.view.Gravity
+import android.view.View
+import android.view.ViewGroup
+import android.widget.FrameLayout
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -10,9 +14,11 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Call
@@ -29,12 +35,14 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.platform.LocalContext
@@ -42,12 +50,16 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
 import com.example.data.NeighborhoodSponsor
 import com.example.ui.theme.CautionAmber
 import com.example.ui.theme.CivicSky
 import com.example.ui.theme.NightCanvas
 import com.example.ui.theme.SafeEmerald
 import com.example.utils.EmergencyActions
+import com.example.utils.MonetizationManager
+import com.startapp.sdk.ads.banner.Banner
+import com.startapp.sdk.ads.banner.BannerListener
 
 private fun List<NeighborhoodSponsor>.onlyRealActiveSponsors(): List<NeighborhoodSponsor> =
     filter {
@@ -60,15 +72,101 @@ private fun List<NeighborhoodSponsor>.onlyRealActiveSponsors(): List<Neighborhoo
     }
 
 /**
- * Desactivado por directiva ejecutiva: no renderiza placeholders, textos de
- * "Espacio patrocinado", cajas vacías ni dispara el SDK de Start.io.
+ * Banner compacto de Start.io pensado exclusivamente para pantallas tranquilas de
+ * lectura/consulta. Si no hay conexión, falla la carga o el dispositivo no soporta
+ * anuncios (ej. Fire OS sin GMS), colapsa a 0.dp sin mostrar errores ni placeholders.
  */
 @Composable
 fun StartIoCompactBottomBanner(
     appId: String,
     adTag: String = "bottom_bar",
     modifier: Modifier = Modifier
-) = Unit
+) {
+    val cleanAppId = remember(appId) { MonetizationManager.sanitizeAppId(appId) }
+    val sdkReadyAppId by MonetizationManager.sdkReadyAppId.collectAsState()
+    if (cleanAppId.isEmpty() || sdkReadyAppId != cleanAppId) return
+
+    var isLoaded by remember(cleanAppId) { mutableStateOf(false) }
+    var isFailed by remember(cleanAppId) { mutableStateOf(false) }
+
+    if (isFailed) return
+
+    val containerModifier = if (isLoaded) {
+        modifier
+            .fillMaxWidth()
+            .wrapContentHeight()
+            .padding(horizontal = 10.dp, vertical = 4.dp)
+            .testTag("startio_compact_banner")
+    } else {
+        modifier
+            .fillMaxWidth()
+            .height(1.dp)
+            .alpha(0f)
+    }
+
+    Box(
+        modifier = containerModifier,
+        contentAlignment = Alignment.Center
+    ) {
+        AndroidView(
+            modifier = Modifier
+                .fillMaxWidth()
+                .wrapContentHeight(),
+            factory = { ctx ->
+                val wrapper = FrameLayout(ctx).apply {
+                    layoutParams = ViewGroup.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT
+                    )
+                }
+                runCatching {
+                    val banner = Banner(ctx, object : BannerListener {
+                        override fun onReceiveAd(view: View?) {
+                            isFailed = false
+                            isLoaded = true
+                            view?.visibility = View.VISIBLE
+                            MonetizationManager.reportBannerStatus("Banner activo ($adTag)")
+                        }
+
+                        override fun onFailedToReceiveAd(view: View?) {
+                            isLoaded = false
+                            isFailed = true
+                            view?.visibility = View.GONE
+                            MonetizationManager.reportBannerStatus("Sin anuncio disponible ($adTag)")
+                        }
+
+                        override fun onImpression(view: View?) = Unit
+
+                        override fun onClick(view: View?) = Unit
+                    })
+                    val lp = FrameLayout.LayoutParams(
+                        FrameLayout.LayoutParams.WRAP_CONTENT,
+                        FrameLayout.LayoutParams.WRAP_CONTENT,
+                        Gravity.CENTER
+                    )
+                    wrapper.addView(banner, lp)
+                    banner.loadAd(320, 50)
+                }.onFailure {
+                    isLoaded = false
+                    isFailed = true
+                    MonetizationManager.reportBannerStatus("No disponible en este dispositivo ($adTag)")
+                }
+                wrapper
+            },
+            onRelease = { wrapper ->
+                runCatching {
+                    for (i in 0 until wrapper.childCount) {
+                        val child = wrapper.getChildAt(i)
+                        if (child is Banner) {
+                            child.hideBanner()
+                        }
+                    }
+                    wrapper.removeAllViews()
+                }
+            }
+        )
+    }
+}
 
 /**
  * Banner rotativo de "Comercio Amigo".

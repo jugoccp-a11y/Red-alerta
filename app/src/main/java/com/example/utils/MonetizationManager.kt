@@ -1,19 +1,30 @@
 package com.example.utils
 
 import android.content.Context
+import android.util.Log
+import com.example.BuildConfig
 import com.example.data.AppMonetizationConfig
+import com.startapp.sdk.adsbase.StartAppAd
+import com.startapp.sdk.adsbase.StartAppSDK
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
 /**
- * Mantiene el contrato de configuración remota/monetización sin disparar
- * SDKs de publicidad ni banners de prueba en la interfaz.
+ * Gestiona la inicialización ética y tolerante a fallos del SDK de Start.io
+ * únicamente para banners compactos en pantallas tranquilas de lectura/consulta.
+ * Prohibidos anuncios intersticiales, splash ads, return ads o pop-ups.
  */
 object MonetizationManager {
+    private const val TAG = "RedActivaAds"
+    const val DEFAULT_START_IO_APP_ID = "211434634"
+
+    private val DISABLE_TOKENS = setOf("OFF", "DISABLED", "NONE", "FALSE", "0")
+
     fun sanitizeAppId(raw: String): String {
         val trimmed = raw.trim()
         if (trimmed.isEmpty()) return ""
+        if (trimmed.uppercase() in DISABLE_TOKENS) return ""
         if (trimmed.startsWith("YOUR_", ignoreCase = true) ||
             trimmed.startsWith("MY_", ignoreCase = true) ||
             trimmed.equals("null", ignoreCase = true)
@@ -23,48 +34,103 @@ object MonetizationManager {
         return trimmed
     }
 
-    private val _activeStartIoAppId = MutableStateFlow("")
+    private fun resolveEffectiveAppId(config: AppMonetizationConfig?): String {
+        val rawRemote = config?.startIoAppId?.trim().orEmpty()
+        if (rawRemote.uppercase() in DISABLE_TOKENS) {
+            return ""
+        }
+        return sanitizeAppId(rawRemote).ifBlank { DEFAULT_START_IO_APP_ID }
+    }
+
+    private val _activeStartIoAppId = MutableStateFlow(DEFAULT_START_IO_APP_ID)
     val activeStartIoAppId: StateFlow<String> = _activeStartIoAppId.asStateFlow()
 
     private val _sdkReadyAppId = MutableStateFlow("")
     val sdkReadyAppId: StateFlow<String> = _sdkReadyAppId.asStateFlow()
 
-    private val _lastBannerStatus = MutableStateFlow("Desactivado (sin bloques de publicidad)")
+    private val _lastBannerStatus = MutableStateFlow("Listo para inicializar (solo banner compacto)")
     val lastBannerStatus: StateFlow<String> = _lastBannerStatus.asStateFlow()
 
-    private val _testAdsEnabled = MutableStateFlow(false)
+    private val _testAdsEnabled = MutableStateFlow(BuildConfig.DEBUG)
     val testAdsEnabled: StateFlow<Boolean> = _testAdsEnabled.asStateFlow()
 
     fun configuredStartIoAppId(): String = _activeStartIoAppId.value
 
-    fun isStartIoConfigured(): Boolean = false
+    fun isStartIoConfigured(): Boolean = sanitizeAppId(_activeStartIoAppId.value).isNotEmpty()
+
+    fun isSdkReady(): Boolean {
+        val current = _activeStartIoAppId.value
+        return current.isNotEmpty() && _sdkReadyAppId.value == current
+    }
 
     fun reportBannerStatus(status: String) {
         _lastBannerStatus.value = status
     }
 
     fun setTestAdsEnabled(context: Context, enabled: Boolean) {
-        _testAdsEnabled.value = false
-        _lastBannerStatus.value = "Desactivado (sin bloques de publicidad)"
+        val safeEnabled = if (BuildConfig.DEBUG) enabled else false
+        _testAdsEnabled.value = safeEnabled
+        runCatching {
+            StartAppSDK.setTestAdsEnabled(safeEnabled)
+        }.onFailure { err ->
+            Log.w(TAG, "No se pudo actualizar modo de prueba Start.io: ${err.message}")
+        }
     }
 
     fun updateRemoteConfig(context: Context, config: AppMonetizationConfig?) {
-        _activeStartIoAppId.value = sanitizeAppId(config?.startIoAppId.orEmpty())
-        _sdkReadyAppId.value = ""
-        _testAdsEnabled.value = false
-        _lastBannerStatus.value = "Desactivado (sin bloques de publicidad)"
+        val resolvedId = resolveEffectiveAppId(config)
+        _activeStartIoAppId.value = resolvedId
+        if (resolvedId.isEmpty()) {
+            _sdkReadyAppId.value = ""
+            _lastBannerStatus.value = "Desactivado por configuración remota (app_config/monetization)"
+            return
+        }
+        initWithAppId(context, resolvedId)
     }
 
     fun initIfConfigured(context: Context) {
-        _sdkReadyAppId.value = ""
-        _testAdsEnabled.value = false
-        _lastBannerStatus.value = "Desactivado (sin bloques de publicidad)"
+        val appId = sanitizeAppId(_activeStartIoAppId.value)
+        if (appId.isEmpty()) {
+            _sdkReadyAppId.value = ""
+            _lastBannerStatus.value = "Desactivado (sin App ID activo)"
+            return
+        }
+        initWithAppId(context, appId)
     }
 
+    @Synchronized
     fun initWithAppId(context: Context, rawAppId: String) {
-        _activeStartIoAppId.value = sanitizeAppId(rawAppId)
-        _sdkReadyAppId.value = ""
-        _testAdsEnabled.value = false
-        _lastBannerStatus.value = "Desactivado (sin bloques de publicidad)"
+        val appId = sanitizeAppId(rawAppId)
+        _activeStartIoAppId.value = appId
+        if (appId.isEmpty()) {
+            _sdkReadyAppId.value = ""
+            _lastBannerStatus.value = "Desactivado (sin App ID válido)"
+            return
+        }
+        if (_sdkReadyAppId.value == appId) {
+            return
+        }
+        runCatching {
+            val appContext = context.applicationContext
+            StartAppSDK.initParams(appContext, appId)
+                .setReturnAdsEnabled(false)
+                .init()
+            StartAppAd.disableSplash()
+            StartAppAd.disableAutoInterstitial()
+            val debugTestMode = BuildConfig.DEBUG && _testAdsEnabled.value
+            StartAppSDK.setTestAdsEnabled(debugTestMode)
+            _testAdsEnabled.value = debugTestMode
+            _sdkReadyAppId.value = appId
+            _lastBannerStatus.value = if (debugTestMode) {
+                "SDK activo (modo prueba debug)"
+            } else {
+                "SDK activo (solo banner compacto)"
+            }
+            Log.i(TAG, "Start.io inicializado correctamente (debugTest=$debugTestMode, splash/return/interstitial OFF)")
+        }.onFailure { err ->
+            _sdkReadyAppId.value = ""
+            _lastBannerStatus.value = "No disponible en este dispositivo"
+            Log.w(TAG, "Start.io no pudo inicializarse (tolerado sin impacto): ${err.message}")
+        }
     }
 }
