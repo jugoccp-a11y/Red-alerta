@@ -2,6 +2,7 @@ package com.example.data
 
 import android.content.Context
 import android.util.Log
+import com.example.BuildConfig
 import com.example.R
 import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
@@ -10,6 +11,7 @@ import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
+import com.google.firebase.firestore.Query
 import com.google.firebase.firestore.SetOptions
 import com.google.firebase.firestore.snapshots
 import kotlinx.coroutines.CancellationException
@@ -87,13 +89,17 @@ class RedActivaRepository(
                 .map { snapshot ->
                     if (snapshot.exists()) {
                         snapshot.toObject(UserProfile::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)?.also { loaded ->
-                            Log.i(
-                                "RedActivaData",
-                                "Perfil cargado uid=$userId inviteCode=${loaded.inviteCode} phonePresent=${loaded.phone.isNotBlank()} fromCache=${snapshot.metadata.isFromCache}"
-                            )
+                            if (BuildConfig.DEBUG) {
+                                Log.i(
+                                    "RedActivaData",
+                                    "Perfil cargado uid=$userId inviteCode=${loaded.inviteCode} phonePresent=${loaded.phone.isNotBlank()} fromCache=${snapshot.metadata.isFromCache}"
+                                )
+                            }
                         }
                     } else {
-                        Log.i("RedActivaData", "Perfil inexistente para uid=$userId (fromCache=${snapshot.metadata.isFromCache})")
+                        if (BuildConfig.DEBUG) {
+                            Log.i("RedActivaData", "Perfil inexistente para uid=$userId (fromCache=${snapshot.metadata.isFromCache})")
+                        }
                         null
                     }
                 }
@@ -157,6 +163,8 @@ class RedActivaRepository(
                 .map { snapshot ->
                     snapshot.toObjects(IncidentReport::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
                         .sortedByDescending { it.createdAt?.seconds ?: Long.MAX_VALUE }
+                        // Tope local sin orderBy para no exigir índice compuesto (barrioId + createdAt DESC) en Firestore.
+                        .take(REPORTS_HISTORY_LIMIT)
                 }
                 .logFirestoreErrors(uid, OperationType.LIST, path)
         )
@@ -204,6 +212,8 @@ class RedActivaRepository(
                 .map { snapshot ->
                     snapshot.toObjects(IncidentReport::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
                         .sortedByDescending { it.createdAt?.seconds ?: Long.MAX_VALUE }
+                        // Tope local sin orderBy para no exigir índice compuesto (municipality + createdAt DESC) en Firestore.
+                        .take(REPORTS_HISTORY_LIMIT)
                 }
                 .logFirestoreErrors(uid, OperationType.LIST, path)
         )
@@ -263,6 +273,8 @@ class RedActivaRepository(
                 .map { snapshot ->
                     snapshot.toObjects(BarrioChatMessage::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
                         .sortedBy { it.createdAt?.seconds ?: Long.MAX_VALUE }
+                        // Tope local sin orderBy para evitar pérdida de mensajes UUID o error de índice compuesto.
+                        .takeLast(CHAT_HISTORY_LIMIT)
                 }
                 .logFirestoreErrors(uid, OperationType.LIST, path)
         )
@@ -278,6 +290,8 @@ class RedActivaRepository(
                 .map { snapshot ->
                     snapshot.toObjects(MunicipalityChatMessage::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
                         .sortedBy { it.createdAt?.seconds ?: Long.MAX_VALUE }
+                        // Tope local sin orderBy para evitar pérdida de mensajes UUID o error de índice compuesto.
+                        .takeLast(CHAT_HISTORY_LIMIT)
                 }
                 .logFirestoreErrors(uid, OperationType.LIST, path)
         )
@@ -294,10 +308,12 @@ class RedActivaRepository(
                 .map { snapshot ->
                     val items = snapshot.toObjects(FamilyLink::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
                         .sortedByDescending { it.updatedAt?.seconds ?: 0L }
-                    Log.i(
-                        "RedActivaData",
-                        "family_links cargados uid=$userId total=${items.size} accepted=${items.count { it.isAccepted }} fromCache=${snapshot.metadata.isFromCache}"
-                    )
+                    if (BuildConfig.DEBUG) {
+                        Log.i(
+                            "RedActivaData",
+                            "family_links cargados uid=$userId total=${items.size} accepted=${items.count { it.isAccepted }} fromCache=${snapshot.metadata.isFromCache}"
+                        )
+                    }
                     items
                 }
                 .logFirestoreErrors(uid, OperationType.LIST, path)
@@ -316,6 +332,8 @@ class RedActivaRepository(
                 .map { snapshot ->
                     snapshot.toObjects(FamilyQuickMessage::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
                         .sortedBy { it.createdAt?.seconds ?: Long.MAX_VALUE }
+                        // Tope local sin orderBy para evitar pérdida de mensajes UUID o error de índice compuesto.
+                        .takeLast(CHAT_HISTORY_LIMIT)
                 }
                 .logFirestoreErrors(uid, OperationType.LIST, path)
         )
@@ -360,6 +378,8 @@ class RedActivaRepository(
         val path = "users/$userId/walk_sessions"
         emitAll(
             db.collection("users").document(userId).collection("walk_sessions")
+                .orderBy("createdAt", Query.Direction.DESCENDING)
+                .limit(WALK_SESSIONS_QUERY_LIMIT)
                 .snapshots()
                 .map { snapshot ->
                     snapshot.toObjects(WalkSession::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
@@ -437,6 +457,8 @@ class RedActivaRepository(
         val path = "plus_requests"
         emitAll(
             db.collection("plus_requests")
+                .orderBy("createdAt", Query.Direction.DESCENDING)
+                .limit(ADMIN_LIST_QUERY_LIMIT)
                 .snapshots()
                 .map { snapshot ->
                     snapshot.toObjects(PlusRequest::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
@@ -452,6 +474,8 @@ class RedActivaRepository(
         val path = "users"
         emitAll(
             db.collection("users")
+                .orderBy("updatedAt", Query.Direction.DESCENDING)
+                .limit(ADMIN_LIST_QUERY_LIMIT)
                 .snapshots()
                 .map { snapshot ->
                     snapshot.toObjects(UserProfile::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
@@ -467,6 +491,8 @@ class RedActivaRepository(
         val path = "activation_codes"
         emitAll(
             db.collection("activation_codes")
+                .orderBy("createdAt", Query.Direction.DESCENDING)
+                .limit(ADMIN_LIST_QUERY_LIMIT)
                 .snapshots()
                 .map { snapshot ->
                     snapshot.toObjects(ActivationCodeEntry::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
@@ -482,6 +508,8 @@ class RedActivaRepository(
         val path = "neighborhood_sponsors"
         emitAll(
             db.collection("neighborhood_sponsors")
+                .orderBy("createdAt", Query.Direction.DESCENDING)
+                .limit(ADMIN_LIST_QUERY_LIMIT)
                 .snapshots()
                 .map { snapshot ->
                     snapshot.toObjects(NeighborhoodSponsor::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
@@ -497,6 +525,8 @@ class RedActivaRepository(
         val path = "camera_inquiries"
         emitAll(
             db.collection("camera_inquiries")
+                .orderBy("createdAt", Query.Direction.DESCENDING)
+                .limit(ADMIN_LIST_QUERY_LIMIT)
                 .snapshots()
                 .map { snapshot ->
                     snapshot.toObjects(CameraInquiry::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
@@ -539,7 +569,7 @@ class RedActivaRepository(
             require(cleanBarrioName.length >= 2) { "Seleccioná o escribí tu barrio." }
             require(cleanAddress.length >= 4) { "Ingresá tu dirección completa." }
 
-            val ownInviteCode = ("RA-" + uid.take(4).uppercase() + (10..99).random()).take(16)
+            val ownInviteCode = (100000 + java.security.SecureRandom().nextInt(900000)).toString()
             val userRef = db.collection("users").document(uid)
             path = userRef.path
             val existingUser = userRef.get().await()
@@ -618,7 +648,9 @@ class RedActivaRepository(
                     ).await()
                 }
             } else {
-                Log.i("RedActivaData", "registerNeighborProfile omitido: users/$uid ya existe; se preservan datos e inviteCode=${existingUser.getString("inviteCode")}")
+                if (BuildConfig.DEBUG) {
+                    Log.i("RedActivaData", "registerNeighborProfile omitido: users/$uid ya existe; se preservan datos e inviteCode=${existingUser.getString("inviteCode")}")
+                }
             }
             Result.success(Unit)
         } catch (e: CancellationException) {
@@ -2151,7 +2183,9 @@ class RedActivaRepository(
                 payload["phone"] = cleanPhone
             }
             db.collection("family_codes").document(cleanCode).set(payload, SetOptions.merge()).await()
-            Log.i("RedActivaData", "family_codes/$cleanCode sincronizado (merge, phonePresent=${cleanPhone.isNotBlank()})")
+            if (BuildConfig.DEBUG) {
+                Log.i("RedActivaData", "family_codes/$cleanCode sincronizado (merge, phonePresent=${cleanPhone.isNotBlank()})")
+            }
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -2175,8 +2209,10 @@ class RedActivaRepository(
                 .replace(Regex("\\s+"), "")
                 .uppercase()
                 .take(16)
-            require(cleanCode.length >= 4 && cleanCode.matches(Regex("^[A-Z0-9_\\-]+$"))) {
-                "Ingresá un código familiar válido (ej. ${profile.inviteCode})."
+            val isValidNewCode = cleanCode.matches(Regex("^\\d{6}$"))
+            val isValidLegacyCode = cleanCode.length >= 4 && cleanCode.matches(Regex("^[A-Z0-9_\\-]+$")) && cleanCode.any { it.isLetter() }
+            require(isValidNewCode || isValidLegacyCode) {
+                "Ingresá un código de 6 dígitos (ej. 482917) o un código anterior (ej. RA-4821)."
             }
             val effectivePlan = resolveEffectivePlan(profile)
             if (!effectivePlan.isPlusOrTrial && currentLinkedCount >= MAX_FREE_FAMILY_LINKS) {
@@ -2283,12 +2319,38 @@ class RedActivaRepository(
         }
     }
 
-    suspend fun removeFamilyLink(linkId: String): Result<Unit> {
+    suspend fun removeFamilyLink(linkId: String, relativeUid: String? = null): Result<Unit> {
         val path = "family_links/$linkId"
         return try {
-            requireUserId()
+            val uid = requireUserId()
             require(linkId.isNotBlank())
-            db.collection("family_links").document(linkId).delete().await()
+            val linkRef = db.collection("family_links").document(linkId)
+            val resolvedRelativeUid = relativeUid?.trim()?.takeIf { it.isNotBlank() && it != uid }
+                ?: runCatching {
+                    val snap = linkRef.get().await()
+                    val members = (snap.get("memberUids") as? List<*>)?.mapNotNull { it as? String }.orEmpty()
+                    members.firstOrNull { it.isNotBlank() && it != uid }
+                }.getOrNull()
+            linkRef.delete().await()
+            if (!resolvedRelativeUid.isNullOrBlank()) {
+                runCatching {
+                    db.collection("family_locations").document(uid).update(
+                        mapOf(
+                            "authorizedViewerUids" to FieldValue.arrayRemove(resolvedRelativeUid),
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    ).await()
+                }.onFailure { err ->
+                    val code = (err as? FirebaseFirestoreException)?.code
+                    if (code != FirebaseFirestoreException.Code.NOT_FOUND) {
+                        Log.e(
+                            "RedActivaData",
+                            "No se pudo revocar acceso en family_locations/$uid para $resolvedRelativeUid: ${err.message}",
+                            err
+                        )
+                    }
+                }
+            }
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -2678,5 +2740,12 @@ class RedActivaRepository(
             handleFirestoreError(e, OperationType.UPDATE, path)
             Result.failure(e)
         }
+    }
+
+    private companion object {
+        const val CHAT_HISTORY_LIMIT = 50
+        const val REPORTS_HISTORY_LIMIT = 40
+        const val WALK_SESSIONS_QUERY_LIMIT = 30L
+        const val ADMIN_LIST_QUERY_LIMIT = 100L
     }
 }

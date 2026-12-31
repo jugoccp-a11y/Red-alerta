@@ -32,6 +32,7 @@ import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.Apps
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Email
@@ -294,6 +295,35 @@ fun AccountNetworkScreen(
                         Spacer(modifier = Modifier.width(8.dp))
                         Text("Editar perfil, dirección y barrio")
                     }
+                    Button(
+                        onClick = {
+                            EmergencyActions.shareNeighborhoodShield(
+                                context = context,
+                                neighborCount = (barrioStats?.registeredCount ?: 1L).coerceAtLeast(1L),
+                                barrioName = profile.barrioName,
+                                familyCode = profile.inviteCode
+                            )
+                        },
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = SafeEmerald,
+                            contentColor = NightCanvas
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .defaultMinSize(minHeight = 48.dp)
+                            .testTag("share_neighborhood_shield_button")
+                    ) {
+                        Icon(Icons.Filled.Share, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = if (profile.barrioName.isNotBlank()) {
+                                "Sumar gente a ${profile.barrioName.trim()}"
+                            } else {
+                                "Sumar gente a mi barrio"
+                            },
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
                 }
             }
         }
@@ -496,18 +526,45 @@ fun AccountNetworkScreen(
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
-                Button(
-                    onClick = {
-                        EmergencyActions.shareInviteCode(context, profile.inviteCode, profile.barrioName)
-                    },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(48.dp)
-                        .testTag("share_invite_button")
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Icon(Icons.Filled.Share, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text("Compartir invitación a vecinos")
+                    OutlinedButton(
+                        onClick = {
+                            if (profile.inviteCode.isNotBlank()) {
+                                val copied = EmergencyActions.copyTextToClipboard(
+                                    context,
+                                    "Código RedActiva",
+                                    profile.inviteCode
+                                )
+                                if (copied) {
+                                    onNotifyMessage("Código ${profile.inviteCode} copiado al portapapeles.")
+                                }
+                            }
+                        },
+                        modifier = Modifier
+                            .weight(1f)
+                            .defaultMinSize(minHeight = 48.dp)
+                            .testTag("copy_invite_code_button")
+                    ) {
+                        Icon(Icons.Filled.ContentCopy, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Copiar código", maxLines = 1, softWrap = false)
+                    }
+                    Button(
+                        onClick = {
+                            EmergencyActions.shareInviteCode(context, profile.inviteCode, profile.barrioName)
+                        },
+                        modifier = Modifier
+                            .weight(1f)
+                            .defaultMinSize(minHeight = 48.dp)
+                            .testTag("share_invite_button")
+                    ) {
+                        Icon(Icons.Filled.Share, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Compartir", maxLines = 1, softWrap = false)
+                    }
                 }
             }
         }

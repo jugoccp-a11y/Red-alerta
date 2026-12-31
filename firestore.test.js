@@ -146,10 +146,29 @@ test("Barrio registered neighbor counter allows non-existent get and +1 incremen
     })
   );
 
-  // Tampering count by +10 fails
+  // Creating a barrio with inflated registeredCount fails for non-admin
+  await assertFails(
+    bobDb.collection("barrios").doc("moreno_inflado").set({
+      barrioId: "moreno_inflado",
+      name: "Barrio Fake",
+      municipality: "Moreno",
+      centerLat: -34.6365,
+      centerLng: -58.8267,
+      registeredCount: 500,
+      updatedAt: now,
+    })
+  );
+
+  // Tampering count by +10 or decrementing fails
   await assertFails(
     bobDb.collection("barrios").doc(BARRIO_ID).update({
       registeredCount: 12,
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
+  await assertFails(
+    bobDb.collection("barrios").doc(BARRIO_ID).update({
+      registeredCount: 1,
       updatedAt: new Date(Date.now() - 500),
     })
   );
@@ -190,8 +209,65 @@ test("Barrio registered neighbor counter allows non-existent get and +1 incremen
 test("Panic alert lifecycle, 911 neighbor coordination, terminal lock, and 120-char chat", async () => {
   const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
   const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const charlieDb = testEnv.authenticatedContext("charlie_moron").firestore();
   const now = new Date(Date.now() - 2000);
   const alertId = "alert_001";
+
+  // Seed user profiles: Alice (Moreno La Reja), Bob (Moreno Centro), Charlie (Morón)
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).set({
+      userId: ALICE_UID,
+      fullName: "Juan Pérez",
+      phone: "1155551234",
+      municipality: "Moreno",
+      barrioId: BARRIO_ID,
+      barrioName: "La Reja",
+      address: "Mitre 1420",
+      latitude: -34.6365,
+      longitude: -58.8267,
+      planTier: "FREE",
+      inviteCode: "482917",
+      invitedNeighborsCount: 0,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+  await assertSucceeds(
+    bobDb.collection("users").doc(BOB_UID).set({
+      userId: BOB_UID,
+      fullName: "Carlos Gómez",
+      phone: "1155555678",
+      municipality: "Moreno",
+      barrioId: "moreno_centro",
+      barrioName: "Moreno Centro",
+      address: "Rivadavia 300",
+      latitude: -34.6345,
+      longitude: -58.8211,
+      planTier: "FREE",
+      inviteCode: "RA-BOB34",
+      invitedNeighborsCount: 0,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
+  await assertSucceeds(
+    charlieDb.collection("users").doc("charlie_moron").set({
+      userId: "charlie_moron",
+      fullName: "Vecino Morón",
+      phone: "1155559999",
+      municipality: "Morón",
+      barrioId: "moron_centro",
+      barrioName: "Morón Centro",
+      address: "Belgrano 100",
+      latitude: -34.651,
+      longitude: -58.622,
+      planTier: "FREE",
+      inviteCode: "739201",
+      invitedNeighborsCount: 0,
+      createdAt: now,
+      updatedAt: now,
+    })
+  );
 
   // Create alert with medical profile snapshot (mirrors RedActivaRepository.triggerPanicAlert)
   await assertSucceeds(
@@ -215,13 +291,18 @@ test("Panic alert lifecycle, 911 neighbor coordination, terminal lock, and 120-c
     })
   );
 
-  // Filtered queries (barrio & municipality) match Kotlin client
-  await assertSucceeds(
-    bobDb.collection("alerts").where("barrioId", "==", BARRIO_ID).get()
-  );
+  // Same-municipality neighbor Bob (Moreno Centro <-> La Reja) CAN read Moreno alerts
   await assertSucceeds(
     bobDb.collection("alerts").where("municipality", "==", "Moreno").get()
   );
+  await assertSucceeds(bobDb.collection("alerts").doc(alertId).get());
+
+  // Cross-municipality neighbor Charlie (Morón) CANNOT read/list Moreno alerts
+  await assertFails(
+    charlieDb.collection("alerts").where("municipality", "==", "Moreno").get()
+  );
+  await assertFails(charlieDb.collection("alerts").doc(alertId).get());
+
   await assertSucceeds(
     bobDb.collection("barrios").where("municipality", "==", "Moreno").get()
   );
@@ -410,8 +491,30 @@ test("Reports, Walk sessions, Camera inquiries, and Plus requests enforce owners
     })
   );
 
-  // Only report creator can delete report
+  // Neighbor Bob cannot mark Alice's report as RESOLVED or delete it
+  await assertFails(
+    bobDb.collection("reports").doc("rep_1").update({
+      status: "RESOLVED",
+      updatedAt: new Date(Date.now() - 400),
+    })
+  );
+  await assertFails(
+    bobDb.collection("reports").doc("rep_1").update({
+      confirmCount: 3,
+      confirmedByUids: [ALICE_UID, BOB_UID],
+      status: "RESOLVED",
+      updatedAt: new Date(Date.now() - 400),
+    })
+  );
   await assertFails(bobDb.collection("reports").doc("rep_1").delete());
+
+  // Report creator can resolve and delete report
+  await assertSucceeds(
+    aliceDb.collection("reports").doc("rep_1").update({
+      status: "RESOLVED",
+      updatedAt: new Date(Date.now() - 300),
+    })
+  );
   await assertSucceeds(aliceDb.collection("reports").doc("rep_1").delete());
 
   // Walk session with transport & live location tracking strictly owner-isolated
@@ -520,8 +623,21 @@ test("Family codes, mutual links, and authorized-only live locations enforce str
     })
   );
 
-  // Lookup by code (get) succeeds; bulk listing all family codes fails
+  // New 6-digit numeric code works alongside legacy RA-XXXX codes
+  await assertSucceeds(
+    charlieDb.collection("family_codes").doc("482917").set({
+      code: "482917",
+      userId: "charlie_intruso",
+      displayName: "Charlie Vecino",
+      barrioName: "La Reja",
+      municipality: "Moreno",
+      updatedAt: now,
+    })
+  );
+
+  // Lookup by code (get) succeeds for both legacy and 6-digit; bulk listing fails
   await assertSucceeds(bobDb.collection("family_codes").doc("RA-ALIC12").get());
+  await assertSucceeds(aliceDb.collection("family_codes").doc("482917").get());
   await assertFails(charlieDb.collection("family_codes").get());
 
   // Mutual link created by Alice -> Bob (PENDING), only Bob can accept
@@ -1094,6 +1210,37 @@ test("Anti-scam subscriptions, admin approval, one-time codes, global sponsors, 
     })
   );
 
+  // Redeeming without planExpiresAtMs (permanent PLUS bypass) MUST FAIL
+  const noExpiryBatch = bobDb.batch();
+  noExpiryBatch.update(bobDb.collection("activation_codes").doc("RA-PLUS-998877"), {
+    used: true,
+    usedByUid: BOB_UID,
+    usedAt: new Date(Date.now() - 1000),
+  });
+  noExpiryBatch.update(bobDb.collection("users").doc(BOB_UID), {
+    planTier: "PLUS",
+    redeemedCode: "RA-PLUS-998877",
+    updatedAt: new Date(Date.now() - 1000),
+  });
+  await assertFails(noExpiryBatch.commit());
+
+  // Redeeming with planExpiresAtMs > 31 days MUST FAIL
+  const tooLongBatch = bobDb.batch();
+  tooLongBatch.update(bobDb.collection("activation_codes").doc("RA-PLUS-998877"), {
+    used: true,
+    usedByUid: BOB_UID,
+    usedAt: new Date(Date.now() - 1000),
+  });
+  tooLongBatch.update(bobDb.collection("users").doc(BOB_UID), {
+    planTier: "PLUS",
+    planExpiresAtMs: Date.now() + 40 * 24 * 60 * 60 * 1000,
+    planSource: "CODE",
+    redeemedCode: "RA-PLUS-998877",
+    updatedAt: new Date(Date.now() - 1000),
+  });
+  await assertFails(tooLongBatch.commit());
+
+  // Valid redemption with 30-day planExpiresAtMs succeeds
   const batch = bobDb.batch();
   batch.update(bobDb.collection("activation_codes").doc("RA-PLUS-998877"), {
     used: true,
@@ -1102,6 +1249,8 @@ test("Anti-scam subscriptions, admin approval, one-time codes, global sponsors, 
   });
   batch.update(bobDb.collection("users").doc(BOB_UID), {
     planTier: "PLUS",
+    planExpiresAtMs: Date.now() + 30 * 24 * 60 * 60 * 1000,
+    planSource: "CODE",
     redeemedCode: "RA-PLUS-998877",
     updatedAt: new Date(Date.now() - 1000),
   });

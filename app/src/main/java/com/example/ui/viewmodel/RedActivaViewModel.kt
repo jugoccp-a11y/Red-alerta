@@ -3,6 +3,7 @@ package com.example.ui.viewmodel
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.BuildConfig
 import com.example.data.ActiveZoneInfo
 import com.example.data.ActivationCodeEntry
 import com.example.data.AlertMessage
@@ -202,7 +203,7 @@ class RedActivaViewModel(
             _tickerNowMs
         ) { members, activeBarrioId, nowMs ->
             val liveIds = members.filter { it.isCurrentlyLive(nowMs) }.map { it.userId }.toMutableSet()
-            if (members.size > liveIds.size) {
+            if (BuildConfig.DEBUG && members.size > liveIds.size) {
                 Log.d(TAG, "barrio_members($activeBarrioId): total=${members.size}, live=${liveIds.size}, filtrados=${members.size - liveIds.size}")
             }
             if (!activeBarrioId.isNullOrBlank()) {
@@ -220,7 +221,7 @@ class RedActivaViewModel(
             _tickerNowMs
         ) { members, activeMuni, nowMs ->
             val liveIds = members.filter { it.isCurrentlyLive(nowMs) }.map { it.userId }.toMutableSet()
-            if (members.size > liveIds.size) {
+            if (BuildConfig.DEBUG && members.size > liveIds.size) {
                 Log.d(TAG, "muni_members($activeMuni): total=${members.size}, live=${liveIds.size}, filtrados=${members.size - liveIds.size}")
             }
             if (!activeMuni.isNullOrBlank()) {
@@ -438,23 +439,29 @@ class RedActivaViewModel(
                 _tickerNowMs.value = System.currentTimeMillis()
             }
         }
-        // Latido periódico de presencia activa en vivo (inicio rápido + cada 40s mientras la app está abierta)
+        // Latido único de presencia activa (~165s, dentro de PRESENCE_TTL_MS de 6 min).
+        // El envío inicial corre de inmediato; luego solo late en primer plano si el servicio 24/7 no está activo.
         viewModelScope.launch {
             delay(2_500L)
+            var isFirstBeat = true
             while (true) {
-                val profile = (profileState.value as? UiState.Success)?.data
-                val zone = activeZoneState.value
-                if (profile != null) {
-                    val targetBarrioId = zone?.barrioId ?: profile.barrioId
-                    val targetMuni = zone?.municipality ?: profile.municipality
-                    if (targetBarrioId.isNotBlank() && targetMuni.isNotBlank()) {
-                        repository.sendPresenceHeartbeat(targetBarrioId, targetMuni, isOnline = true)
-                            .onFailure { err ->
-                                Log.e(TAG, "Fallo heartbeat foreground barrio_members ($targetBarrioId / $targetMuni): ${err.message}", err)
-                            }
+                val shouldSendBeat = isFirstBeat || !com.example.service.RedActivaAlertMonitorService.isServiceRunning
+                if (shouldSendBeat) {
+                    val profile = (profileState.value as? UiState.Success)?.data
+                    val zone = activeZoneState.value
+                    if (profile != null) {
+                        val targetBarrioId = zone?.barrioId ?: profile.barrioId
+                        val targetMuni = zone?.municipality ?: profile.municipality
+                        if (targetBarrioId.isNotBlank() && targetMuni.isNotBlank()) {
+                            repository.sendPresenceHeartbeat(targetBarrioId, targetMuni, isOnline = true)
+                                .onFailure { err ->
+                                    Log.e(TAG, "Fallo heartbeat foreground barrio_members ($targetBarrioId / $targetMuni): ${err.message}", err)
+                                }
+                            isFirstBeat = false
+                        }
                     }
                 }
-                delay(40_000L)
+                delay(165_000L)
             }
         }
         // Auto-eliminación de reportes propios vencidos (>= 24 hs)
@@ -1061,8 +1068,11 @@ class RedActivaViewModel(
     }
 
     fun removeFamilyLink(linkId: String) {
+        val relativeUid = (familyLinksState.value as? UiState.Success)?.data
+            ?.firstOrNull { it.id == linkId }
+            ?.relativeUid(currentUserId)
         viewModelScope.launch {
-            repository.removeFamilyLink(linkId)
+            repository.removeFamilyLink(linkId, relativeUid)
                 .onSuccess {
                     if (_selectedQuickChatLinkId.value == linkId) _selectedQuickChatLinkId.value = null
                     _actionMessage.value = "Vínculo familiar eliminado de tu agenda."

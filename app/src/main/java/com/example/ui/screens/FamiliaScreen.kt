@@ -39,6 +39,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Chat
@@ -52,6 +53,7 @@ import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.DirectionsBus
 import androidx.compose.material.icons.filled.DirectionsCar
@@ -111,9 +113,11 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import android.widget.Toast
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.ActiveZoneInfo
@@ -1905,8 +1909,11 @@ private fun AddFamilyDialog(
     val context = LocalContext.current
     var partnerCodeInput by remember { mutableStateOf("") }
     var relationLabelInput by remember { mutableStateOf("Familiar") }
+    var useLegacyCodeMode by remember { mutableStateOf(false) }
     val normalizedCode = normalizeFamilyCodeInput(partnerCodeInput)
-    val canSubmit = !isSending && normalizedCode.length >= 4
+    val isValidSixDigitCode = normalizedCode.matches(Regex("^\\d{6}$"))
+    val isValidLegacyCode = normalizedCode.length >= 4 && normalizedCode.any { it.isLetter() }
+    val canSubmit = !isSending && (isValidSixDigitCode || isValidLegacyCode)
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -1914,7 +1921,7 @@ private fun AddFamilyDialog(
         text = {
             Column(
                 modifier = Modifier
-                    .heightIn(max = 420.dp)
+                    .heightIn(max = 440.dp)
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
@@ -1923,26 +1930,56 @@ private fun AddFamilyDialog(
                     shape = RoundedCornerShape(12.dp),
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Row(
+                    Column(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(horizontal = 12.dp, vertical = 10.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Column {
                             Text("TU CÓDIGO FAMILIAR", style = MaterialTheme.typography.labelSmall, color = CivicSky)
                             Text(
-                                text = profile.inviteCode.ifBlank { "RA-0000" },
-                                style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold)
+                                text = profile.inviteCode.ifBlank { "------" },
+                                style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold)
                             )
                         }
-                        OutlinedButton(
-                            onClick = { EmergencyActions.shareFamilyCode(context, profile.inviteCode, profile.fullName) }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Icon(Icons.Filled.Share, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(modifier = Modifier.width(5.dp))
-                            Text("Compartir")
+                            OutlinedButton(
+                                onClick = {
+                                    if (profile.inviteCode.isNotBlank()) {
+                                        val copied = EmergencyActions.copyTextToClipboard(
+                                            context,
+                                            "Código Familiar RedActiva",
+                                            profile.inviteCode
+                                        )
+                                        if (copied) {
+                                            Toast.makeText(context, "Código copiado", Toast.LENGTH_SHORT).show()
+                                        }
+                                    }
+                                },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .defaultMinSize(minHeight = 48.dp)
+                                    .testTag("copy_family_code_button")
+                            ) {
+                                Icon(Icons.Filled.ContentCopy, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(5.dp))
+                                Text("Copiar", maxLines = 1, softWrap = false)
+                            }
+                            OutlinedButton(
+                                onClick = { EmergencyActions.shareFamilyCode(context, profile.inviteCode, profile.fullName) },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .defaultMinSize(minHeight = 48.dp)
+                                    .testTag("share_family_code_button")
+                            ) {
+                                Icon(Icons.Filled.Share, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(5.dp))
+                                Text("Compartir", maxLines = 1, softWrap = false)
+                            }
                         }
                     }
                 }
@@ -1956,12 +1993,42 @@ private fun AddFamilyDialog(
                 } else {
                     OutlinedTextField(
                         value = partnerCodeInput,
-                        onValueChange = { partnerCodeInput = normalizeFamilyCodeInput(it) },
-                        label = { Text("Código de tu familiar (ej. RA-4821)") },
+                        onValueChange = { raw ->
+                            val clean = normalizeFamilyCodeInput(raw)
+                            if (clean.any { it.isLetter() || it == '-' }) {
+                                useLegacyCodeMode = true
+                            }
+                            partnerCodeInput = if (useLegacyCodeMode) clean else clean.take(6)
+                        },
+                        label = {
+                            Text(
+                                if (useLegacyCodeMode) {
+                                    "Código anterior (ej. RA-4821)"
+                                } else {
+                                    "Código de 6 dígitos (ej. 482917)"
+                                }
+                            )
+                        },
                         singleLine = true,
+                        keyboardOptions = KeyboardOptions(
+                            keyboardType = if (useLegacyCodeMode) KeyboardType.Text else KeyboardType.Number
+                        ),
                         modifier = Modifier
                             .fillMaxWidth()
                             .testTag("family_code_input")
+                    )
+                    FilterChip(
+                        selected = useLegacyCodeMode,
+                        onClick = { useLegacyCodeMode = !useLegacyCodeMode },
+                        label = {
+                            Text(
+                                if (useLegacyCodeMode) "Usando código anterior (RA-XXXX)"
+                                else "¿Tenés un código viejo (RA-XXXX)?"
+                            )
+                        },
+                        modifier = Modifier
+                            .defaultMinSize(minHeight = 48.dp)
+                            .testTag("toggle_legacy_family_code_chip")
                     )
                     if (isSending) {
                         Text(
@@ -1969,9 +2036,13 @@ private fun AddFamilyDialog(
                             style = MaterialTheme.typography.bodySmall,
                             color = CivicSky
                         )
-                    } else if (partnerCodeInput.isNotEmpty() && normalizedCode.length < 4) {
+                    } else if (partnerCodeInput.isNotEmpty() && !canSubmit) {
                         Text(
-                            text = "Ingresá al menos 4 caracteres del código (ej. RA-4821).",
+                            text = if (normalizedCode.all { it.isDigit() }) {
+                                "Completá los 6 dígitos del código (ej. 482917)."
+                            } else {
+                                "Ingresá un código de 6 dígitos (ej. 482917) o uno anterior (RA-XXXX)."
+                            },
                             style = MaterialTheme.typography.bodySmall,
                             color = CautionAmber
                         )

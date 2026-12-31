@@ -132,6 +132,31 @@ object EmergencyActions {
         runCatching { context.startActivity(chooser) }
     }
 
+    fun shareNeighborhoodShield(
+        context: Context,
+        neighborCount: Long,
+        barrioName: String,
+        familyCode: String
+    ) {
+        val safeCount = neighborCount.coerceAtLeast(1L)
+        val safeBarrio = barrioName.trim().ifBlank { "mi barrio" }
+        val cleanCode = familyCode.trim()
+        val message = buildString {
+            append("Ya somos $safeCount vecinos conectados en $safeBarrio con RedActiva. Sumate gratis para cuidarnos entre todos y con tu familia.")
+            if (cleanCode.isNotBlank()) {
+                append(" Mi código familiar: $cleanCode")
+            }
+        }
+        val intent = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_TEXT, message)
+        }
+        val chooser = Intent.createChooser(intent, "Compartir Escudo de mi cuadra").apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        runCatching { context.startActivity(chooser) }
+    }
+
     fun sendCameraEmailToLaRejaCam(
         context: Context,
         fullName: String,

@@ -15,6 +15,7 @@ import android.os.PowerManager
 import android.os.SystemClock
 import android.util.Log
 import androidx.core.content.ContextCompat
+import com.example.BuildConfig
 import com.example.R
 import com.example.data.BuenosAiresCatalog
 import com.example.data.FamilyLink
@@ -114,7 +115,7 @@ class RedActivaAlertMonitorService : Service() {
             this,
             systemHardwareReceiver,
             filter,
-            ContextCompat.RECEIVER_EXPORTED
+            ContextCompat.RECEIVER_NOT_EXPORTED
         )
     }
 
@@ -163,10 +164,12 @@ class RedActivaAlertMonitorService : Service() {
                 startForeground(AlertNotificationHelper.MONITOR_NOTIFICATION_ID, foregroundNotification)
             }
         } catch (e: Exception) {
+            isServiceRunning = false
             Log.e(TAG, "Error crítico en startForeground (Android ${Build.VERSION.SDK_INT}): ${e.message}", e)
             stopSelf()
             return START_NOT_STICKY
         }
+        isServiceRunning = true
 
         val cleanBarrioId = target.barrioId.trim().take(64)
         val cleanMuni = BuenosAiresCatalog.canonicalMunicipalityLabel(target.municipality)
@@ -329,7 +332,7 @@ class RedActivaAlertMonitorService : Service() {
                     } else {
                         Log.w(TAG, "Heartbeat omitido: authUid=$authUid no coincide con targetUid=$uid")
                     }
-                    delay(45_000L)
+                    delay(165_000L)
                 }
             }
         }
@@ -343,7 +346,9 @@ class RedActivaAlertMonitorService : Service() {
             db.collection("alerts").whereEqualTo("barrioId", barrioId.trim().take(64))
         }
         knownActiveAlertIds.clear()
-        Log.i(TAG, "Escuchando alertas en muni='$canonicalMuniForAlerts' barrio='$barrioId' uid='$uid'")
+        if (BuildConfig.DEBUG) {
+            Log.i(TAG, "Escuchando alertas en muni='$canonicalMuniForAlerts' barrio='$barrioId' uid='$uid'")
+        }
 
         alertListener = alertsQuery.addSnapshotListener { snapshot, error ->
                 if (error != null || snapshot == null) {
@@ -679,7 +684,15 @@ class RedActivaAlertMonitorService : Service() {
         super.onTaskRemoved(rootIntent)
     }
 
+    override fun onTimeout(startId: Int, fgsType: Int) {
+        Log.w(TAG, "onTimeout recibido (startId=$startId, fgsType=$fgsType). Deteniendo servicio ordenadamente para evitar cierre inesperado.")
+        isServiceRunning = false
+        runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
+        stopSelf(startId)
+    }
+
     override fun onDestroy() {
+        isServiceRunning = false
         runCatching { unregisterReceiver(systemHardwareReceiver) }
         presenceJob?.cancel()
         alertListener?.remove()
@@ -697,6 +710,9 @@ class RedActivaAlertMonitorService : Service() {
 
     companion object {
         private const val TAG = "AlertMonitorSvc"
+        @Volatile
+        var isServiceRunning: Boolean = false
+            private set
         const val ACTION_STOP_SIREN = "com.example.service.ACTION_STOP_SIREN"
         private const val VOLUME_CHANGED_ACTION = "android.media.VOLUME_CHANGED_ACTION"
         private const val EXTRA_VOLUME_STREAM_TYPE = "android.media.EXTRA_VOLUME_STREAM_TYPE"

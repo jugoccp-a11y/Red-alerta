@@ -12,8 +12,15 @@ service cloud.firestore {
 
     function isAdmin() {
       return isSignedIn() &&
+             'email' in request.auth.token &&
              request.auth.token.email == 'larejacam@gmail.com' &&
+             'email_verified' in request.auth.token &&
              request.auth.token.email_verified == true;
+    }
+
+    function readerMatchesAlertMunicipality(data) {
+      return exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+             data.municipality == get(/databases/$(database)/documents/users/$(request.auth.uid)).data.municipality;
     }
 
     function incoming() {
@@ -376,9 +383,78 @@ service cloud.firestore {
                        ]) &&
                        isValidUserProfile(incoming());
 
+      function canSelfUpdateUserPlan(changed) {
+        return !changed.hasAny([
+                 'planTier', 'planExpiresAtMs', 'planSource',
+                 'referralTrialUsed', 'referralTrialGrantedAtMs',
+                 'referralTrialLinkId', 'redeemedCode'
+               ]) ||
+               (
+                 existing().planTier in ['TRIAL', 'PLUS'] &&
+                 incoming().planTier == 'FREE' &&
+                 !changed.hasAny([
+                   'planSource', 'referralTrialUsed', 'referralTrialGrantedAtMs',
+                   'referralTrialLinkId', 'redeemedCode'
+                 ]) &&
+                 (!('planExpiresAtMs' in changed) || incoming().planExpiresAtMs == 0)
+               ) ||
+               (
+                 incoming().planTier == 'PLUS' &&
+                 !changed.hasAny([
+                   'referralTrialUsed', 'referralTrialGrantedAtMs', 'referralTrialLinkId'
+                 ]) &&
+                 (!('planSource' in changed) || incoming().planSource == 'CODE') &&
+                 'planExpiresAtMs' in changed &&
+                 incoming().planExpiresAtMs is int &&
+                 incoming().planExpiresAtMs > request.time.toMillis() &&
+                 incoming().planExpiresAtMs <= request.time.toMillis() + 2678400000 &&
+                 incoming().redeemedCode is string &&
+                 isValidId(incoming().redeemedCode) &&
+                 exists(/databases/$(database)/documents/activation_codes/$(incoming().redeemedCode)) &&
+                 get(/databases/$(database)/documents/activation_codes/$(incoming().redeemedCode)).data.used == false &&
+                 getAfter(/databases/$(database)/documents/activation_codes/$(incoming().redeemedCode)).data.used == true &&
+                 getAfter(/databases/$(database)/documents/activation_codes/$(incoming().redeemedCode)).data.usedByUid == request.auth.uid
+               ) ||
+               (
+                 (!('referralTrialUsed' in existing()) || existing().referralTrialUsed == false) &&
+                 incoming().referralTrialUsed == true &&
+                 incoming().planTier == 'TRIAL' &&
+                 incoming().planSource == 'REFERRAL_TRIAL' &&
+                 !('redeemedCode' in changed) &&
+                 incoming().planExpiresAtMs > request.time.toMillis() &&
+                 incoming().planExpiresAtMs <= request.time.toMillis() + 608400000 &&
+                 incoming().referralTrialGrantedAtMs >= request.time.toMillis() - 3600000 &&
+                 incoming().referralTrialGrantedAtMs <= request.time.toMillis() + 3600000 &&
+                 incoming().referralTrialLinkId is string &&
+                 isValidId(incoming().referralTrialLinkId) &&
+                 exists(/databases/$(database)/documents/family_links/$(incoming().referralTrialLinkId)) &&
+                 get(/databases/$(database)/documents/family_links/$(incoming().referralTrialLinkId)).data.status == 'ACTIVE' &&
+                 get(/databases/$(database)/documents/family_links/$(incoming().referralTrialLinkId)).data.targetUid == request.auth.uid &&
+                 get(/databases/$(database)/documents/family_links/$(incoming().referralTrialLinkId)).data.requesterUid != request.auth.uid
+               );
+      }
+
+      function isSelfProfileUpdate(userId) {
+        let changed = incoming().diff(existing()).affectedKeys();
+        return isSignedIn() &&
+               request.auth.uid == userId &&
+               incoming().userId == existing().userId &&
+               incoming().createdAt == existing().createdAt &&
+               changed.hasOnly([
+                 'fullName', 'phone', 'municipality', 'barrioId', 'barrioName',
+                 'address', 'latitude', 'longitude', 'planTier', 'planExpiresAtMs',
+                 'planSource', 'referralTrialUsed', 'referralTrialGrantedAtMs',
+                 'referralTrialLinkId', 'redeemedCode',
+                 'invitedNeighborsCount', 'trustedContactName', 'trustedContactPhone',
+                 'medicalConditions', 'medications', 'medicalNotes',
+                 'updatedAt'
+               ]) &&
+               canSelfUpdateUserPlan(changed) &&
+               isValidUserProfile(incoming());
+      }
+
       allow update: if (
                        isAdmin() &&
-                       isValidId(userId) &&
                        isValidUserProfile(incoming()) &&
                        incoming().userId == existing().userId &&
                        incoming().createdAt == existing().createdAt &&
@@ -387,74 +463,7 @@ service cloud.firestore {
                          'referralTrialUsed', 'referralTrialGrantedAtMs', 'referralTrialLinkId',
                          'updatedAt'
                        ])
-                     ) || (
-                       isSignedIn() &&
-                       request.auth.uid == userId &&
-                       isValidId(userId) &&
-                       isValidUserProfile(incoming()) &&
-                       incoming().userId == existing().userId &&
-                       incoming().createdAt == existing().createdAt &&
-                       incoming().diff(existing()).affectedKeys().hasOnly([
-                         'fullName', 'phone', 'municipality', 'barrioId', 'barrioName',
-                         'address', 'latitude', 'longitude', 'planTier', 'planExpiresAtMs',
-                         'planSource', 'referralTrialUsed', 'referralTrialGrantedAtMs',
-                         'referralTrialLinkId', 'redeemedCode',
-                         'invitedNeighborsCount', 'trustedContactName', 'trustedContactPhone',
-                         'medicalConditions', 'medications', 'medicalNotes',
-                         'updatedAt'
-                       ]) &&
-                       (
-                         !incoming().diff(existing()).affectedKeys().hasAny([
-                           'planTier', 'planExpiresAtMs', 'planSource',
-                           'referralTrialUsed', 'referralTrialGrantedAtMs', 'referralTrialLinkId',
-                           'redeemedCode'
-                         ]) ||
-                         (
-                           existing().planTier in ['TRIAL', 'PLUS'] &&
-                           incoming().planTier == 'FREE' &&
-                           !incoming().diff(existing()).affectedKeys().hasAny([
-                             'planSource', 'referralTrialUsed', 'referralTrialGrantedAtMs',
-                             'referralTrialLinkId', 'redeemedCode'
-                           ]) &&
-                           (!('planExpiresAtMs' in incoming().diff(existing()).affectedKeys()) ||
-                            incoming().planExpiresAtMs == 0)
-                         ) ||
-                         (
-                           incoming().planTier == 'PLUS' &&
-                           !incoming().diff(existing()).affectedKeys().hasAny([
-                             'referralTrialUsed', 'referralTrialGrantedAtMs', 'referralTrialLinkId'
-                           ]) &&
-                           (!('planSource' in incoming().diff(existing()).affectedKeys()) ||
-                            incoming().planSource == 'CODE') &&
-                           (!('planExpiresAtMs' in incoming().diff(existing()).affectedKeys()) ||
-                            (incoming().planExpiresAtMs > request.time.toMillis() &&
-                             incoming().planExpiresAtMs <= request.time.toMillis() + 2678400000)) &&
-                           incoming().redeemedCode is string &&
-                           isValidId(incoming().redeemedCode) &&
-                           exists(/databases/$(database)/documents/activation_codes/$(incoming().redeemedCode)) &&
-                           get(/databases/$(database)/documents/activation_codes/$(incoming().redeemedCode)).data.used == false &&
-                           getAfter(/databases/$(database)/documents/activation_codes/$(incoming().redeemedCode)).data.used == true &&
-                           getAfter(/databases/$(database)/documents/activation_codes/$(incoming().redeemedCode)).data.usedByUid == request.auth.uid
-                         ) ||
-                         (
-                           (!('referralTrialUsed' in existing()) || existing().referralTrialUsed == false) &&
-                           incoming().referralTrialUsed == true &&
-                           incoming().planTier == 'TRIAL' &&
-                           incoming().planSource == 'REFERRAL_TRIAL' &&
-                           !('redeemedCode' in incoming().diff(existing()).affectedKeys()) &&
-                           incoming().planExpiresAtMs > request.time.toMillis() &&
-                           incoming().planExpiresAtMs <= request.time.toMillis() + 608400000 &&
-                           incoming().referralTrialGrantedAtMs >= request.time.toMillis() - 3600000 &&
-                           incoming().referralTrialGrantedAtMs <= request.time.toMillis() + 3600000 &&
-                           incoming().referralTrialLinkId is string &&
-                           isValidId(incoming().referralTrialLinkId) &&
-                           exists(/databases/$(database)/documents/family_links/$(incoming().referralTrialLinkId)) &&
-                           get(/databases/$(database)/documents/family_links/$(incoming().referralTrialLinkId)).data.status == 'ACTIVE' &&
-                           get(/databases/$(database)/documents/family_links/$(incoming().referralTrialLinkId)).data.targetUid == request.auth.uid &&
-                           get(/databases/$(database)/documents/family_links/$(incoming().referralTrialLinkId)).data.requesterUid != request.auth.uid
-                         )
-                       )
-                     );
+                     ) || isSelfProfileUpdate(userId);
 
       allow delete: if isSignedIn() && (request.auth.uid == userId || isAdmin());
 
@@ -511,15 +520,15 @@ service cloud.firestore {
                          'barrioId', 'name', 'municipality', 'centerLat', 'centerLng',
                          'registeredCount', 'updatedAt'
                        ]) &&
-                       isValidBarrio(incoming());
+                       isValidBarrio(incoming()) &&
+                       (isAdmin() || incoming().registeredCount == 1);
 
       allow update: if isSignedIn() &&
                        isValidId(barrioId) &&
                        isValidBarrio(incoming()) &&
                        incoming().barrioId == existing().barrioId &&
                        incoming().diff(existing()).affectedKeys().hasOnly(['registeredCount', 'updatedAt']) &&
-                       incoming().registeredCount >= existing().registeredCount &&
-                       incoming().registeredCount <= existing().registeredCount + 1;
+                       (isAdmin() || incoming().registeredCount == existing().registeredCount + 1);
 
       allow delete: if false;
 
@@ -576,8 +585,17 @@ service cloud.firestore {
     }
 
     match /alerts/{alertId} {
-      allow get: if isSignedIn() && (resource == null || resource.data.barrioId is string);
-      allow list: if isSignedIn() && (resource.data.barrioId is string || resource.data.municipality is string);
+      allow get: if isSignedIn() && (
+                   resource == null ||
+                   isAdmin() ||
+                   resource.data.userId == request.auth.uid ||
+                   readerMatchesAlertMunicipality(resource.data)
+                 );
+      allow list: if isSignedIn() && (
+                    isAdmin() ||
+                    resource.data.userId == request.auth.uid ||
+                    readerMatchesAlertMunicipality(resource.data)
+                  );
 
       allow create: if isSignedIn() &&
                        isValidId(alertId) &&
@@ -664,14 +682,15 @@ service cloud.firestore {
                        incoming().createdAt == existing().createdAt &&
                        existing().status == 'OPEN' &&
                        (
-                         (existing().userId == request.auth.uid &&
+                         ((existing().userId == request.auth.uid || isAdmin()) &&
                           incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])) ||
-                         (incoming().diff(existing()).affectedKeys().hasOnly([
-                           'confirmCount', 'confirmedByUids', 'status', 'updatedAt'
-                         ]))
+                         (incoming().status == existing().status &&
+                          incoming().diff(existing()).affectedKeys().hasOnly([
+                            'confirmCount', 'confirmedByUids', 'updatedAt'
+                          ]))
                        );
 
-      allow delete: if isSignedIn() && resource.data.userId == request.auth.uid;
+      allow delete: if isSignedIn() && (resource.data.userId == request.auth.uid || isAdmin());
 
       match /comments/{commentId} {
         allow get, list: if isSignedIn() && resource.data.barrioId is string;

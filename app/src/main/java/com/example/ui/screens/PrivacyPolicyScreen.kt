@@ -218,8 +218,9 @@ fun PrivacyPolicyScreen(
                     PrivacyPolicySectionCard(
                         icon = Icons.Filled.DeleteSweep,
                         accent = CivicSky,
-                        title = "7. Caducidad automática y cero venta de datos",
-                        body = "Los reportes vecinales y alertas en el mapa caducan automáticamente a las 24 horas para reflejar solo la situación actual del barrio. Nunca vendemos, alquilamos ni cedemos tus datos personales, ubicación GPS ni ficha médica a terceros. Para sostener el servicio gratuito sin suscripción obligatoria, la app puede mostrar un banner inferior discreto y comercios amigos globales sin usar ventanas emergentes ni interrumpir alertas o Familia."
+                        title = "7. Caducidad automática, publicidad y cero venta de datos",
+                        body = "Los reportes vecinales y alertas en el mapa caducan automáticamente a las 24 horas para reflejar solo la situación actual del barrio. Nunca vendemos, alquilamos ni cedemos tus datos personales, ubicación GPS ni ficha médica a terceros.\n\n" +
+                            "• Publicidad transparente (Start.io): para sostener el Plan Vecino gratuito, la app integra el SDK de Start.io y utiliza el ID de publicidad de Android (AD_ID) únicamente para mostrar un banner compacto inferior en pantallas tranquilas de lectura (Novedades, Municipio y Mi Red). Nunca se muestran anuncios en alertas activas, sobre el botón de pánico ni en Familia. Podés restablecer o limitar el AD_ID en cualquier momento desde Ajustes de Android > Privacidad / Google > Anuncios. Las cuentas con Plan Familia Plus o Prueba de 7 días activa no ven publicidad."
                     )
                 }
 
