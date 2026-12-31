@@ -16,7 +16,7 @@ import kotlinx.coroutines.flow.asStateFlow
  * Prohibidos anuncios intersticiales, splash ads, return ads o pop-ups.
  */
 object MonetizationManager {
-    private const val TAG = "RedActivaAds"
+    private const val TAG = "StartIoBanner"
     const val DEFAULT_START_IO_APP_ID = "211434634"
 
     private val DISABLE_TOKENS = setOf("OFF", "DISABLED", "NONE", "FALSE", "0")
@@ -78,11 +78,17 @@ object MonetizationManager {
     }
 
     fun updateRemoteConfig(context: Context, config: AppMonetizationConfig?) {
+        val rawRemote = config?.startIoAppId?.trim().orEmpty()
         val resolvedId = resolveEffectiveAppId(config)
+        Log.i(
+            TAG,
+            "updateRemoteConfig: configExists=${config != null}, rawRemote='$rawRemote', resolvedAppId='$resolvedId', isDebug=${BuildConfig.DEBUG}"
+        )
         _activeStartIoAppId.value = resolvedId
         if (resolvedId.isEmpty()) {
             _sdkReadyAppId.value = ""
             _lastBannerStatus.value = "Desactivado por configuración remota (app_config/monetization)"
+            Log.i(TAG, "Start.io desactivado por configuración remota (rawRemote='$rawRemote')")
             return
         }
         initWithAppId(context, resolvedId)
@@ -130,7 +136,7 @@ object MonetizationManager {
         }.onFailure { err ->
             _sdkReadyAppId.value = ""
             _lastBannerStatus.value = "No disponible en este dispositivo"
-            Log.w(TAG, "Start.io no pudo inicializarse (tolerado sin impacto): ${err.message}")
+            Log.e(TAG, "Start.io falló al inicializar (appId='$appId', isDebug=${BuildConfig.DEBUG}): ${err.message}", err)
         }
     }
 }

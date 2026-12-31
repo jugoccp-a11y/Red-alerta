@@ -1,5 +1,6 @@
 package com.example.ui.components
 
+import android.util.Log
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
@@ -39,7 +40,9 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.key
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -60,6 +63,9 @@ import com.example.utils.EmergencyActions
 import com.example.utils.MonetizationManager
 import com.startapp.sdk.ads.banner.Banner
 import com.startapp.sdk.ads.banner.BannerListener
+import kotlinx.coroutines.delay
+
+private const val BANNER_RETRY_COOLDOWN_MS = 45_000L
 
 private fun List<NeighborhoodSponsor>.onlyRealActiveSponsors(): List<NeighborhoodSponsor> =
     filter {
@@ -84,10 +90,50 @@ fun StartIoCompactBottomBanner(
 ) {
     val cleanAppId = remember(appId) { MonetizationManager.sanitizeAppId(appId) }
     val sdkReadyAppId by MonetizationManager.sdkReadyAppId.collectAsState()
-    if (cleanAppId.isEmpty() || sdkReadyAppId != cleanAppId) return
+    if (cleanAppId.isEmpty() || sdkReadyAppId != cleanAppId) {
+        LaunchedEffect(cleanAppId, sdkReadyAppId, adTag) {
+            Log.i(
+                "StartIoBanner",
+                "Banner omitido ($adTag): cleanAppId='$cleanAppId', sdkReadyAppId='$sdkReadyAppId'"
+            )
+        }
+        return
+    }
 
     var isLoaded by remember(cleanAppId) { mutableStateOf(false) }
     var isFailed by remember(cleanAppId) { mutableStateOf(false) }
+    var lastFailedAtMs by remember(cleanAppId) { mutableStateOf(0L) }
+    var retryAttempt by remember(cleanAppId) { mutableStateOf(0) }
+    val currentAdTag by rememberUpdatedState(adTag)
+
+    LaunchedEffect(adTag) {
+        if (isFailed) {
+            Log.i("StartIoBanner", "Cambio de pestaña a '$adTag': reseteando fallo previo para reintentar")
+            isLoaded = false
+            isFailed = false
+            lastFailedAtMs = 0L
+            retryAttempt++
+        }
+    }
+
+    LaunchedEffect(isFailed, lastFailedAtMs) {
+        if (isFailed) {
+            val elapsed = (System.currentTimeMillis() - lastFailedAtMs).coerceAtLeast(0L)
+            val remainingMs = (BANNER_RETRY_COOLDOWN_MS - elapsed).coerceAtLeast(0L)
+            Log.i(
+                "StartIoBanner",
+                "Banner colapsado a 0.dp ($currentAdTag). Reintento en ${remainingMs / 1000}s o al cambiar de pestaña"
+            )
+            delay(remainingMs)
+            if (isFailed) {
+                Log.i("StartIoBanner", "Cooldown de 45s cumplido ($currentAdTag): reintentando carga")
+                isLoaded = false
+                isFailed = false
+                lastFailedAtMs = 0L
+                retryAttempt++
+            }
+        }
+    }
 
     if (isFailed) return
 
@@ -100,7 +146,7 @@ fun StartIoCompactBottomBanner(
     } else {
         modifier
             .fillMaxWidth()
-            .height(1.dp)
+            .height(50.dp)
             .alpha(0f)
     }
 
@@ -108,63 +154,108 @@ fun StartIoCompactBottomBanner(
         modifier = containerModifier,
         contentAlignment = Alignment.Center
     ) {
-        AndroidView(
-            modifier = Modifier
-                .fillMaxWidth()
-                .wrapContentHeight(),
-            factory = { ctx ->
-                val wrapper = FrameLayout(ctx).apply {
-                    layoutParams = ViewGroup.LayoutParams(
-                        ViewGroup.LayoutParams.MATCH_PARENT,
-                        ViewGroup.LayoutParams.WRAP_CONTENT
-                    )
-                }
-                runCatching {
-                    val banner = Banner(ctx, object : BannerListener {
-                        override fun onReceiveAd(view: View?) {
-                            isFailed = false
-                            isLoaded = true
-                            view?.visibility = View.VISIBLE
-                            MonetizationManager.reportBannerStatus("Banner activo ($adTag)")
-                        }
-
-                        override fun onFailedToReceiveAd(view: View?) {
-                            isLoaded = false
-                            isFailed = true
-                            view?.visibility = View.GONE
-                            MonetizationManager.reportBannerStatus("Sin anuncio disponible ($adTag)")
-                        }
-
-                        override fun onImpression(view: View?) = Unit
-
-                        override fun onClick(view: View?) = Unit
-                    })
-                    val lp = FrameLayout.LayoutParams(
-                        FrameLayout.LayoutParams.WRAP_CONTENT,
-                        FrameLayout.LayoutParams.WRAP_CONTENT,
-                        Gravity.CENTER
-                    )
-                    wrapper.addView(banner, lp)
-                    banner.loadAd(320, 50)
-                }.onFailure {
-                    isLoaded = false
-                    isFailed = true
-                    MonetizationManager.reportBannerStatus("No disponible en este dispositivo ($adTag)")
-                }
-                wrapper
-            },
-            onRelease = { wrapper ->
-                runCatching {
-                    for (i in 0 until wrapper.childCount) {
-                        val child = wrapper.getChildAt(i)
-                        if (child is Banner) {
-                            child.hideBanner()
-                        }
+        key(cleanAppId, retryAttempt) {
+            AndroidView(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .wrapContentHeight(),
+                factory = { ctx ->
+                    val wrapper = FrameLayout(ctx).apply {
+                        layoutParams = ViewGroup.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT,
+                            ViewGroup.LayoutParams.WRAP_CONTENT
+                        )
                     }
-                    wrapper.removeAllViews()
+                    runCatching {
+                        val banner = Banner(ctx, object : BannerListener {
+                            override fun onReceiveAd(view: View?) {
+                                isFailed = false
+                                isLoaded = true
+                                lastFailedAtMs = 0L
+                                view?.visibility = View.VISIBLE
+                                MonetizationManager.reportBannerStatus("Banner activo ($currentAdTag)")
+                                Log.i("StartIoBanner", "onReceiveAd OK ($currentAdTag): banner visible")
+                            }
+
+                            override fun onFailedToReceiveAd(view: View?) {
+                                isLoaded = false
+                                isFailed = true
+                                lastFailedAtMs = System.currentTimeMillis()
+                                view?.visibility = View.GONE
+                                MonetizationManager.reportBannerStatus("Sin anuncio disponible ($currentAdTag)")
+                                Log.e(
+                                    "StartIoBanner",
+                                    "onFailedToReceiveAd ($currentAdTag): colapsa a 0.dp (sin fill, red o restricciones)"
+                                )
+                            }
+
+                            override fun onImpression(view: View?) {
+                                Log.i("StartIoBanner", "onImpression ($currentAdTag)")
+                            }
+
+                            override fun onClick(view: View?) {
+                                Log.i("StartIoBanner", "onClick ($currentAdTag)")
+                            }
+                        })
+                        val lp = FrameLayout.LayoutParams(
+                            FrameLayout.LayoutParams.WRAP_CONTENT,
+                            FrameLayout.LayoutParams.WRAP_CONTENT,
+                            Gravity.CENTER
+                        )
+                        wrapper.addView(banner, lp)
+                        banner.post {
+                            runCatching {
+                                if (banner.isAttachedToWindow) {
+                                    Log.i(
+                                        "StartIoBanner",
+                                        "banner.post -> solicitando Banner 320x50 ($currentAdTag, appId='$cleanAppId', intento=$retryAttempt)"
+                                    )
+                                    banner.loadAd(320, 50)
+                                } else {
+                                    Log.i(
+                                        "StartIoBanner",
+                                        "banner.post omitido: vista ya no adjunta ($currentAdTag)"
+                                    )
+                                }
+                            }.onFailure { err ->
+                                isLoaded = false
+                                isFailed = true
+                                lastFailedAtMs = System.currentTimeMillis()
+                                MonetizationManager.reportBannerStatus("No disponible en este dispositivo ($currentAdTag)")
+                                Log.e(
+                                    "StartIoBanner",
+                                    "Excepción en banner.loadAd ($currentAdTag): ${err.message}",
+                                    err
+                                )
+                            }
+                        }
+                    }.onFailure { err ->
+                        isLoaded = false
+                        isFailed = true
+                        lastFailedAtMs = System.currentTimeMillis()
+                        MonetizationManager.reportBannerStatus("No disponible en este dispositivo ($currentAdTag)")
+                        Log.e(
+                            "StartIoBanner",
+                            "Excepción al crear Banner ($currentAdTag): ${err.message}",
+                            err
+                        )
+                    }
+                    wrapper
+                },
+                onRelease = { wrapper ->
+                    Log.i("StartIoBanner", "onRelease ($currentAdTag): liberando banner")
+                    runCatching {
+                        for (i in 0 until wrapper.childCount) {
+                            val child = wrapper.getChildAt(i)
+                            if (child is Banner) {
+                                child.hideBanner()
+                            }
+                        }
+                        wrapper.removeAllViews()
+                    }
                 }
-            }
-        )
+            )
+        }
     }
 }
 
