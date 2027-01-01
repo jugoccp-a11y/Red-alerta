@@ -197,9 +197,10 @@ fun StartIoCompactBottomBanner(
                                 Log.i("StartIoBanner", "onClick ($currentAdTag)")
                             }
                         })
+                        val bannerHeightPx = (50f * ctx.resources.displayMetrics.density).toInt().coerceAtLeast(1)
                         val lp = FrameLayout.LayoutParams(
-                            FrameLayout.LayoutParams.WRAP_CONTENT,
-                            FrameLayout.LayoutParams.WRAP_CONTENT,
+                            FrameLayout.LayoutParams.MATCH_PARENT,
+                            bannerHeightPx,
                             Gravity.CENTER
                         )
                         wrapper.addView(banner, lp)

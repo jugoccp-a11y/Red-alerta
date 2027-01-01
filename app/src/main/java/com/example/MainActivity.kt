@@ -155,6 +155,7 @@ import com.example.data.ReportComment
 import com.example.data.TrafficLightStatus
 import com.example.data.UserProfile
 import com.example.data.WalkSession
+import com.example.service.DailyCheckInScheduler
 import com.example.service.RedActivaAlertMonitorService
 import com.example.ui.components.EmergencyTutorialsBottomSheet
 import com.example.ui.components.FeatureGuideBottomSheet
@@ -226,6 +227,7 @@ class MainActivity : ComponentActivity() {
         )
         handleLockScreenWake(intent)
         consumeIntentExtras(intent)
+        DailyCheckInScheduler.scheduleIfEnabled(this)
         setContent {
             var darkThemeEnabled by remember { mutableStateOf(AppThemePrefs.isDarkTheme(this)) }
             LaunchedEffect(darkThemeEnabled) {
@@ -314,13 +316,17 @@ class MainActivity : ComponentActivity() {
 
     private fun consumeIntentExtras(intent: Intent?) {
         val alertId = intent?.getStringExtra(AlertNotificationHelper.EXTRA_ALERT_ID)
-        pendingNotificationAlertId = alertId
+        val shouldSilenceOnOpen = intent?.getBooleanExtra(AlertNotificationHelper.EXTRA_SILENCE_ON_OPEN, false) == true
         if (!alertId.isNullOrBlank()) {
-            silenceAlertOnly(alertId)
+            pendingNotificationAlertId = alertId
+            // No silenciar automáticamente al despertar pantalla bloqueada por Full-Screen Intent:
+            // solo silenciar si el intent lo pidió explícitamente o si el usuario toca "Silenciar esta alerta" / tecla volumen.
+            if (shouldSilenceOnOpen) {
+                silenceAlertOnly(alertId)
+            }
         }
         if (intent?.getBooleanExtra(AlertNotificationHelper.EXTRA_OPEN_FAMILY_TAB, false) == true) {
             pendingOpenFamilyTab = true
-            silenceAlertOnly(EmergencyAudioController.activeAlertId)
         }
     }
 
@@ -2320,10 +2326,16 @@ private fun RedActivaMainContent(
                             municipalityAlerts.any { it.isCurrentlyActive() }
                     }
                     val isCalmAdScreen = showAccountScreen ||
-                        activeTab == MainTab.REPORTS ||
-                        activeTab == MainTab.MUNICIPALITY
+                        activeTab == MainTab.RADAR ||
+                        activeTab == MainTab.FAMILY ||
+                        activeTab == MainTab.CHAT ||
+                        activeTab == MainTab.MUNICIPALITY ||
+                        activeTab == MainTab.REPORTS
                     val bannerAdTag = when {
                         showAccountScreen -> "account_bottom"
+                        activeTab == MainTab.RADAR -> "radar_bottom"
+                        activeTab == MainTab.FAMILY -> "family_bottom"
+                        activeTab == MainTab.CHAT -> "chat_bottom"
                         activeTab == MainTab.MUNICIPALITY -> "municipio_bottom"
                         activeTab == MainTab.REPORTS -> "reports_bottom"
                         else -> ""

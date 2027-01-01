@@ -20,6 +20,7 @@ class BootCompletedReceiver : BroadcastReceiver() {
             if (target.enabled && signedInUid.isNotBlank() && target.barrioId.isNotBlank()) {
                 RedActivaAlertMonitorService.startOrUpdate(appCtx)
             }
+            DailyCheckInScheduler.scheduleIfEnabled(appCtx)
         }
     }
 }

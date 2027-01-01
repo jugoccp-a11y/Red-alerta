@@ -89,6 +89,7 @@ import com.example.data.GeoUtils
 import com.example.data.IncidentReport
 import com.example.data.MunicipalWeatherInfo
 import com.example.data.PanicAlert
+import com.example.data.REPORT_MAP_TTL_MS
 import com.example.data.TrafficLightStatus
 import com.example.data.UserProfile
 import com.example.data.WalkSession
@@ -192,8 +193,13 @@ fun MapRadarScreen(
     val effectiveMuniReports = remember(municipalityReports, reports, nowMs) {
         municipalityReports.ifEmpty { reports }.filter { it.isFreshForMap(nowMs) }
     }
+    val muniAlerts24hCount = remember(municipalityAlerts, alerts, nowMs) {
+        municipalityAlerts.ifEmpty { alerts }.count { alert ->
+            val createdMs = alert.createdAt?.toDate()?.time ?: return@count alert.isCurrentlyActive(nowMs)
+            (nowMs - createdMs) in 0L..REPORT_MAP_TTL_MS
+        }
+    }
     val muniActiveAlertsCount = effectiveMuniAlerts.size
-    val muniOpenReportsCount = effectiveMuniReports.size
 
     val activeBarrioAlerts = remember(alerts, nowMs) {
         alerts.filter { it.isCurrentlyActive(nowMs) }
@@ -357,11 +363,13 @@ fun MapRadarScreen(
                     }
                     val muniPrefix = if (isSameZoneAsMuni) "Total zona" else "Zona ${activeZone.municipality}"
                     val liveSuffix = if (activeZone.awayFromHome) " · GPS vivo 550m" else ""
+                    val alertWord = if (muniAlerts24hCount == 1) "alerta" else "alertas"
+                    val activeSuffix = if (muniActiveAlertsCount > 0) " ($muniActiveAlertsCount activa${if (muniActiveAlertsCount == 1) "" else "s"})" else ""
                     Text(
-                        text = "$muniPrefix: $syncedMuniCount activos · $muniActiveAlertsCount alert. · $muniOpenReportsCount rep. (24h)$liveSuffix",
+                        text = "$muniPrefix: $syncedMuniCount activos · $muniAlerts24hCount $alertWord en 24h$activeSuffix$liveSuffix",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.primary,
-                        maxLines = 1,
+                        maxLines = 2,
                         overflow = TextOverflow.Ellipsis
                     )
                 }

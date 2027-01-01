@@ -659,11 +659,22 @@ class RedActivaAlertMonitorService : Service() {
             }
     }
 
+    @Suppress("DEPRECATION")
     private fun acquireBriefWakeLock() {
         runCatching {
             val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return
-            val wl = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "RedActiva:AlertWake")
-            wl.acquire(15_000L)
+            val screenWl = runCatching {
+                pm.newWakeLock(
+                    PowerManager.SCREEN_BRIGHT_WAKE_LOCK or
+                        PowerManager.ACQUIRE_CAUSES_WAKEUP or
+                        PowerManager.ON_AFTER_RELEASE,
+                    "RedActiva:AlertScreenWake"
+                ).apply { acquire(12_000L) }
+            }.getOrNull()
+            if (screenWl == null) {
+                val partialWl = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "RedActiva:AlertWake")
+                partialWl.acquire(15_000L)
+            }
         }
     }
 

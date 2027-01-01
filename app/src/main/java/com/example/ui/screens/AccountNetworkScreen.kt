@@ -99,9 +99,11 @@ import com.example.data.PlanTier
 import com.example.data.PlusRequest
 import com.example.data.UserProfile
 import com.example.data.resolveEffectivePlan
+import com.example.service.DailyCheckInScheduler
 import com.example.service.RedActivaAlertMonitorService
 import com.example.ui.components.EmergencyTutorialsAccordionList
 import com.example.ui.components.OwnerAdminPanelContent
+import com.example.ui.components.PlanCountdownBanner
 import com.example.ui.components.ShieldSectionCard
 import com.example.ui.theme.CautionAmber
 import com.example.ui.theme.CivicSky
@@ -109,6 +111,7 @@ import com.example.ui.theme.NightCanvas
 import com.example.ui.theme.PanicCrimson
 import com.example.ui.theme.SafeEmerald
 import com.example.utils.AlertMonitorPrefs
+import com.example.utils.AppThemePrefs
 import com.example.utils.EmergencyActions
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
@@ -199,6 +202,7 @@ fun AccountNetworkScreen(
     val context = LocalContext.current
     var showEditProfileDialog by remember { mutableStateOf(false) }
     var backgroundGuardEnabled by remember { mutableStateOf(AlertMonitorPrefs.isEnabled(context)) }
+    var dailyCheckInEnabled by remember { mutableStateOf(AppThemePrefs.isDailyCheckInEnabled(context)) }
     var transferRef by remember { mutableStateOf("") }
     var activationCodeInput by remember { mutableStateOf("") }
     var medicalConditions by remember(profile.medicalConditions) { mutableStateOf(profile.medicalConditions) }
@@ -326,6 +330,19 @@ fun AccountNetworkScreen(
                     }
                 }
             }
+        }
+
+        // Cuenta regresiva respetuosa de Prueba / Plan Familia Plus
+        item {
+            val topEffectivePlan = remember(profile) { resolveEffectivePlan(profile) }
+            PlanCountdownBanner(
+                plan = topEffectivePlan,
+                plusMonthlyArs = plusMonthlyArs,
+                onClick = {
+                    moreToolsExpanded = true
+                    planExpanded = true
+                }
+            )
         }
 
         // 2. Guardia Vecinal 24/7 + Simulacro (plegable con estado visible)
@@ -929,7 +946,9 @@ fun AccountNetworkScreen(
                                 .border(1.dp, CivicSky.copy(alpha = 0.4f), RoundedCornerShape(12.dp))
                                 .clickable {
                                     runCatching {
-                                        val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://www.acaestoy.space"))
+                                        val intent = Intent(Intent.ACTION_VIEW, Uri.parse("https://www.acaestoy.space")).apply {
+                                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                        }
                                         context.startActivity(intent)
                                     }
                                 }
@@ -1013,6 +1032,50 @@ fun AccountNetworkScreen(
                             checked = darkThemeEnabled,
                             onCheckedChange = onToggleDarkTheme,
                             modifier = Modifier.testTag("theme_mode_switch")
+                        )
+                    }
+
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.4f))
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.weight(1f).padding(end = 8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.NotificationsActive,
+                                contentDescription = null,
+                                tint = SafeEmerald
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Column {
+                                Text(
+                                    text = "Saludo diario cordial",
+                                    style = MaterialTheme.typography.titleMedium
+                                )
+                                Text(
+                                    text = "Un aviso breve y opcional a la mañana para acompañar a tu familia (09:00 hs).",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                        Switch(
+                            checked = dailyCheckInEnabled,
+                            onCheckedChange = { enabled ->
+                                dailyCheckInEnabled = enabled
+                                AppThemePrefs.setDailyCheckInEnabled(context, enabled)
+                                if (enabled) {
+                                    DailyCheckInScheduler.scheduleIfEnabled(context)
+                                } else {
+                                    DailyCheckInScheduler.cancel(context)
+                                }
+                            },
+                            modifier = Modifier.testTag("daily_checkin_switch")
                         )
                     }
 

@@ -137,6 +137,7 @@ import com.example.ui.components.FeatureGuideBottomSheet
 import com.example.ui.components.FeatureGuideEntry
 import com.example.ui.components.HelpPillButton
 import com.example.ui.components.MapPinItem
+import com.example.ui.components.PlanCountdownPill
 import com.example.ui.components.PlusUpsellDialog
 import com.example.ui.components.PlusUpsellReason
 import com.example.ui.components.ShieldSectionCard
@@ -408,7 +409,18 @@ fun FamiliaScreen(
             }
         }
 
-        Spacer(modifier = Modifier.height(10.dp))
+        Spacer(modifier = Modifier.height(8.dp))
+        if (effectivePlan.effectiveTier == com.example.data.PlanTier.TRIAL ||
+            effectivePlan.isExpired ||
+            (effectivePlan.effectiveTier == com.example.data.PlanTier.PLUS && effectivePlan.expiresAtMs > 0L)
+        ) {
+            PlanCountdownPill(
+                plan = effectivePlan,
+                plusMonthlyArs = plusMonthlyArs,
+                onClick = onGoToPlansTab,
+                modifier = Modifier.padding(bottom = 8.dp)
+            )
+        }
 
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
@@ -1909,14 +1921,12 @@ private fun AddFamilyDialog(
     val context = LocalContext.current
     var partnerCodeInput by remember { mutableStateOf("") }
     var relationLabelInput by remember { mutableStateOf("Familiar") }
-    var useLegacyCodeMode by remember { mutableStateOf(false) }
-    val normalizedCode = normalizeFamilyCodeInput(partnerCodeInput)
-    val isValidSixDigitCode = normalizedCode.matches(Regex("^\\d{6}$"))
-    val isValidLegacyCode = normalizedCode.length >= 4 && normalizedCode.any { it.isLetter() }
-    val canSubmit = !isSending && (isValidSixDigitCode || isValidLegacyCode)
+    val normalizedCode = partnerCodeInput.filter { it.isDigit() }.take(6)
+    val canSubmit = !isSending && normalizedCode.length == 6
 
     AlertDialog(
         onDismissRequest = onDismiss,
+        shape = RoundedCornerShape(24.dp),
         title = { Text("Agregar familiar") },
         text = {
             Column(
@@ -1927,7 +1937,7 @@ private fun AddFamilyDialog(
             ) {
                 Surface(
                     color = MaterialTheme.colorScheme.surfaceVariant,
-                    shape = RoundedCornerShape(12.dp),
+                    shape = RoundedCornerShape(14.dp),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(
@@ -1994,41 +2004,14 @@ private fun AddFamilyDialog(
                     OutlinedTextField(
                         value = partnerCodeInput,
                         onValueChange = { raw ->
-                            val clean = normalizeFamilyCodeInput(raw)
-                            if (clean.any { it.isLetter() || it == '-' }) {
-                                useLegacyCodeMode = true
-                            }
-                            partnerCodeInput = if (useLegacyCodeMode) clean else clean.take(6)
+                            partnerCodeInput = raw.filter { it.isDigit() }.take(6)
                         },
-                        label = {
-                            Text(
-                                if (useLegacyCodeMode) {
-                                    "Código anterior (ej. RA-4821)"
-                                } else {
-                                    "Código de 6 dígitos (ej. 482917)"
-                                }
-                            )
-                        },
+                        label = { Text("Código de 6 dígitos (ej. 482917)") },
                         singleLine = true,
-                        keyboardOptions = KeyboardOptions(
-                            keyboardType = if (useLegacyCodeMode) KeyboardType.Text else KeyboardType.Number
-                        ),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                         modifier = Modifier
                             .fillMaxWidth()
                             .testTag("family_code_input")
-                    )
-                    FilterChip(
-                        selected = useLegacyCodeMode,
-                        onClick = { useLegacyCodeMode = !useLegacyCodeMode },
-                        label = {
-                            Text(
-                                if (useLegacyCodeMode) "Usando código anterior (RA-XXXX)"
-                                else "¿Tenés un código viejo (RA-XXXX)?"
-                            )
-                        },
-                        modifier = Modifier
-                            .defaultMinSize(minHeight = 48.dp)
-                            .testTag("toggle_legacy_family_code_chip")
                     )
                     if (isSending) {
                         Text(
@@ -2038,11 +2021,7 @@ private fun AddFamilyDialog(
                         )
                     } else if (partnerCodeInput.isNotEmpty() && !canSubmit) {
                         Text(
-                            text = if (normalizedCode.all { it.isDigit() }) {
-                                "Completá los 6 dígitos del código (ej. 482917)."
-                            } else {
-                                "Ingresá un código de 6 dígitos (ej. 482917) o uno anterior (RA-XXXX)."
-                            },
+                            text = "Completá los 6 dígitos del código familiar (ej. 482917).",
                             style = MaterialTheme.typography.bodySmall,
                             color = CautionAmber
                         )

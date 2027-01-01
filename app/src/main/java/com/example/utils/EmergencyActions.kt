@@ -562,10 +562,8 @@ class LocalAlertPlayer(private val context: Context) {
                         acquireEmergencyWakeLock(540_000L)
                         lastWakeRefresh = now
                     }
-                    if (cycle % 2 == 0) {
-                        triggerAlertVibration()
-                    }
-                    delay(2_280L)
+                    triggerAlertVibration()
+                    delay(1_960L)
                     val mp = activeMediaPlayer
                     val stillPlaying = runCatching { mp?.isPlaying == true }.getOrDefault(false)
                     if (!stillPlaying && (cleanId == null || !AlertMonitorPrefs.isAlertSilenced(context, cleanId))) {
@@ -612,7 +610,7 @@ class LocalAlertPlayer(private val context: Context) {
                 if (track != null && track.state == AudioTrack.STATE_INITIALIZED) {
                     activeTrack = track
                     try {
-                        track.setVolume(0.84f)
+                        track.setVolume(0.95f)
                         track.play()
                     } catch (e: Exception) {
                         Log.e(TAG, "AudioTrack.play falló: ${e.message}", e)
@@ -625,9 +623,7 @@ class LocalAlertPlayer(private val context: Context) {
                             acquireEmergencyWakeLock(540_000L)
                             lastWakeRefresh = now
                         }
-                        if (cycleCount % 2 == 0) {
-                            triggerAlertVibration()
-                        }
+                        triggerAlertVibration()
                         val written = try {
                             track.write(pcmCycle, 0, pcmCycle.size, AudioTrack.WRITE_BLOCKING)
                         } catch (e: Exception) {
@@ -720,7 +716,7 @@ class LocalAlertPlayer(private val context: Context) {
                 mp.setDataSource(afd.fileDescriptor, afd.startOffset, afd.length)
                 afd.close()
                 mp.isLooping = true
-                mp.setVolume(0.92f, 0.92f)
+                mp.setVolume(1.0f, 1.0f)
                 mp.setOnErrorListener { _, what, extra ->
                     Log.e(TAG, "MediaPlayer error asíncrono what=$what extra=$extra")
                     false
@@ -829,16 +825,17 @@ class LocalAlertPlayer(private val context: Context) {
      * con ataque/caída cosenoidal suave y pausa integrada para transmisión continua MODE_STREAM.
      */
     private fun buildUrgentAlarmCycle(sampleRate: Int): ShortArray {
-        val note1Samples = (sampleRate * 0.24).toInt()
-        val gapSamples = (sampleRate * 0.09).toInt()
-        val note2Samples = (sampleRate * 0.30).toInt()
-        val cyclePauseSamples = (sampleRate * 1.65).toInt()
-        val total = note1Samples + gapSamples + note2Samples + cyclePauseSamples
+        val note1Samples = (sampleRate * 0.22).toInt()
+        val gapSamples = (sampleRate * 0.06).toInt()
+        val note2Samples = (sampleRate * 0.26).toInt()
+        val midPauseSamples = (sampleRate * 0.18).toInt()
+        val cyclePauseSamples = (sampleRate * 0.70).toInt()
+        val total = (note1Samples + gapSamples + note2Samples) * 2 + midPauseSamples + cyclePauseSamples
         val out = ShortArray(total)
 
-        fun writeWarmPulse(offset: Int, length: Int, freqHz: Double, peakAmp: Double) {
-            val attack = (length * 0.18).toInt().coerceAtLeast(1)
-            val release = (length * 0.32).toInt().coerceAtLeast(1)
+        fun writeWarmPulse(offset: Int, length: Int, freqHz: Double, secondFreqHz: Double, peakAmp: Double) {
+            val attack = (length * 0.08).toInt().coerceAtLeast(1)
+            val release = (length * 0.16).toInt().coerceAtLeast(1)
             for (i in 0 until length) {
                 val env = when {
                     i < attack -> 0.5 * (1.0 - cos(PI * i.toDouble() / attack))
@@ -850,15 +847,19 @@ class LocalAlertPlayer(private val context: Context) {
                 }.coerceIn(0.0, 1.0)
                 val t = i.toDouble() / sampleRate
                 val fundamental = sin(2.0 * PI * freqHz * t)
-                val warmHarmonic = 0.14 * sin(2.0 * PI * (freqHz * 2.0) * t)
-                val subBody = 0.08 * sin(2.0 * PI * (freqHz * 0.5) * t)
-                val sample = ((fundamental + warmHarmonic + subBody) / 1.22) * peakAmp * env * Short.MAX_VALUE
+                val fifthHarmonic = 0.30 * sin(2.0 * PI * secondFreqHz * t)
+                val octaveHarmonic = 0.14 * sin(2.0 * PI * (freqHz * 2.0) * t)
+                val sample = ((fundamental + fifthHarmonic + octaveHarmonic) / 1.44) * peakAmp * env * Short.MAX_VALUE
                 out[offset + i] = sample.toInt().coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).toShort()
             }
         }
 
-        writeWarmPulse(0, note1Samples, 440.00, 0.64) // La4
-        writeWarmPulse(note1Samples + gapSamples, note2Samples, 554.37, 0.68) // Do#5
+        val pairLen = note1Samples + gapSamples + note2Samples
+        writeWarmPulse(0, note1Samples, 659.25, 987.77, 0.90)
+        writeWarmPulse(note1Samples + gapSamples, note2Samples, 880.00, 1318.51, 0.94)
+        val secondOffset = pairLen + midPauseSamples
+        writeWarmPulse(secondOffset, note1Samples, 659.25, 987.77, 0.90)
+        writeWarmPulse(secondOffset + note1Samples + gapSamples, note2Samples, 880.00, 1318.51, 0.94)
         return out
     }
 

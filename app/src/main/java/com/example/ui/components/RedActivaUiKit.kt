@@ -58,8 +58,17 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.filled.Schedule
+import androidx.compose.material.icons.filled.Star
+import com.example.data.DEFAULT_PLUS_ARS
+import com.example.data.EffectivePlanStatus
+import com.example.data.PlanTier
+import com.example.ui.theme.CautionAmber
 import com.example.ui.theme.CivicIndigoGlow
 import com.example.ui.theme.CivicSky
+import com.example.ui.theme.PanicCrimson
+import com.example.ui.theme.SafeEmerald
 
 data class FeatureGuideEntry(
     val icon: ImageVector,
@@ -78,26 +87,48 @@ fun RedActivaAtmosphericBackground(
 ) {
     val bg = MaterialTheme.colorScheme.background
     val isDark = bg.luminance() < 0.25f
-    val skyGlow = CivicSky.copy(alpha = if (isDark) 0.11f else 0.10f)
-    val indigoGlow = CivicIndigoGlow.copy(alpha = if (isDark) 0.08f else 0.05f)
+    val skyGlow = CivicSky.copy(alpha = if (isDark) 0.13f else 0.11f)
+    val emeraldGlow = SafeEmerald.copy(alpha = if (isDark) 0.10f else 0.08f)
+    val warmGlow = CautionAmber.copy(alpha = if (isDark) 0.06f else 0.06f)
+    val indigoGlow = CivicIndigoGlow.copy(alpha = if (isDark) 0.07f else 0.04f)
+    val verticalTintTop = if (isDark) Color(0xFF101D35) else Color(0xFFFAF8F2)
+    val verticalTintBottom = if (isDark) Color(0xFF070D18) else Color(0xFFF1EEE6)
 
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(bg)
+            .background(
+                Brush.verticalGradient(
+                    colors = listOf(verticalTintTop, bg, verticalTintBottom)
+                )
+            )
             .drawBehind {
                 drawCircle(
                     brush = Brush.radialGradient(
                         colors = listOf(skyGlow, Color.Transparent),
-                        center = Offset(size.width * 0.85f, size.height * 0.05f),
-                        radius = size.maxDimension * 0.55f
+                        center = Offset(size.width * 0.88f, size.height * 0.06f),
+                        radius = size.maxDimension * 0.56f
+                    )
+                )
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(emeraldGlow, Color.Transparent),
+                        center = Offset(size.width * 0.08f, size.height * 0.36f),
+                        radius = size.maxDimension * 0.48f
                     )
                 )
                 drawCircle(
                     brush = Brush.radialGradient(
                         colors = listOf(indigoGlow, Color.Transparent),
-                        center = Offset(size.width * 0.10f, size.height * 0.65f),
-                        radius = size.maxDimension * 0.50f
+                        center = Offset(size.width * 0.14f, size.height * 0.82f),
+                        radius = size.maxDimension * 0.46f
+                    )
+                )
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(warmGlow, Color.Transparent),
+                        center = Offset(size.width * 0.90f, size.height * 0.90f),
+                        radius = size.maxDimension * 0.40f
                     )
                 )
             },
@@ -429,6 +460,179 @@ fun FeatureGuideBottomSheet(
             ) {
                 Text("Entendido", style = MaterialTheme.typography.titleMedium)
             }
+        }
+    }
+}
+
+private data class CountdownCopy(
+    val title: String,
+    val subtitle: String,
+    val pillText: String,
+    val accent: Color,
+    val icon: ImageVector
+)
+
+private fun buildPlanCountdownCopy(
+    plan: EffectivePlanStatus,
+    plusMonthlyArs: Long
+): CountdownCopy? {
+    val formattedPrice = "%,d".format(java.util.Locale("es", "AR"), plusMonthlyArs)
+    return when {
+        plan.effectiveTier == PlanTier.TRIAL && plan.isPlusOrTrial -> {
+            val title = when {
+                plan.remainingDays <= 1 -> "Mañana vence tu prueba · Ver Plan Familia Plus"
+                plan.remainingDays == 2 -> "Te quedan 2 días de prueba gratis"
+                else -> "Te quedan ${plan.remainingDays} días de prueba gratis"
+            }
+            val pill = if (plan.remainingDays <= 1) "Prueba: vence mañana" else "Prueba: ${plan.remainingDays}d"
+            CountdownCopy(
+                title = title,
+                subtitle = "$$formattedPrice/mes cubre a toda tu familia (GPS en vivo, zonas y batería crítica).",
+                pillText = pill,
+                accent = if (plan.remainingDays <= 2) CautionAmber else SafeEmerald,
+                icon = Icons.Filled.Schedule
+            )
+        }
+        plan.effectiveTier == PlanTier.PLUS && plan.isPlusOrTrial && plan.expiresAtMs > 0L -> {
+            val title = when {
+                plan.remainingDays <= 1 -> "Mañana vence tu Plan Familia Plus"
+                plan.remainingDays <= 3 -> "Te quedan ${plan.remainingDays} días de Plan Familia Plus"
+                else -> "Plan Familia Plus activo · ${plan.remainingDays} días"
+            }
+            CountdownCopy(
+                title = title,
+                subtitle = "Toda tu red familiar está protegida sin límites.",
+                pillText = "Plus: ${plan.remainingDays}d",
+                accent = if (plan.remainingDays <= 3) CautionAmber else SafeEmerald,
+                icon = Icons.Filled.Star
+            )
+        }
+        plan.isExpired -> {
+            CountdownCopy(
+                title = "Tu prueba terminó · Recuperar Plan Familia Plus ($$formattedPrice/mes)",
+                subtitle = "Seguís con Plan Vecino gratis y tus vínculos intactos.",
+                pillText = "Prueba vencida · Ver Plus",
+                accent = PanicCrimson,
+                icon = Icons.Filled.Schedule
+            )
+        }
+        else -> null
+    }
+}
+
+/**
+ * Tarjeta respetuosa y clara de cuenta regresiva de Prueba / Plan Familia Plus para Mi Red / Perfil.
+ */
+@Composable
+fun PlanCountdownBanner(
+    plan: EffectivePlanStatus,
+    plusMonthlyArs: Long = DEFAULT_PLUS_ARS,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val copy = buildPlanCountdownCopy(plan, plusMonthlyArs) ?: return
+    Surface(
+        color = copy.accent.copy(alpha = 0.13f),
+        shape = RoundedCornerShape(16.dp),
+        border = BorderStroke(1.dp, copy.accent.copy(alpha = 0.55f)),
+        modifier = modifier
+            .fillMaxWidth()
+            .defaultMinSize(minHeight = 48.dp)
+            .clip(RoundedCornerShape(16.dp))
+            .clickable(onClick = onClick)
+            .testTag("plan_countdown_banner")
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Surface(
+                color = copy.accent.copy(alpha = 0.20f),
+                shape = RoundedCornerShape(10.dp),
+                modifier = Modifier.size(36.dp)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = copy.icon,
+                        contentDescription = null,
+                        tint = copy.accent,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+            }
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                Text(
+                    text = copy.title,
+                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Text(
+                    text = copy.subtitle,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            Icon(
+                imageVector = Icons.Filled.ChevronRight,
+                contentDescription = "Ver Plan Familia Plus",
+                tint = copy.accent,
+                modifier = Modifier.size(20.dp)
+            )
+        }
+    }
+}
+
+/**
+ * Pastilla discreta de cuenta regresiva de Prueba / Plan Familia Plus para la pantalla Familia.
+ */
+@Composable
+fun PlanCountdownPill(
+    plan: EffectivePlanStatus,
+    plusMonthlyArs: Long = DEFAULT_PLUS_ARS,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val copy = buildPlanCountdownCopy(plan, plusMonthlyArs) ?: return
+    Surface(
+        color = copy.accent.copy(alpha = 0.14f),
+        shape = RoundedCornerShape(999.dp),
+        border = BorderStroke(1.dp, copy.accent.copy(alpha = 0.50f)),
+        modifier = modifier
+            .defaultMinSize(minHeight = 48.dp)
+            .clip(RoundedCornerShape(999.dp))
+            .clickable(onClick = onClick)
+            .testTag("family_plan_countdown_pill")
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Icon(
+                imageVector = copy.icon,
+                contentDescription = null,
+                tint = copy.accent,
+                modifier = Modifier.size(16.dp)
+            )
+            Text(
+                text = copy.pillText,
+                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                color = copy.accent,
+                maxLines = 1,
+                softWrap = false
+            )
+            Icon(
+                imageVector = Icons.Filled.ChevronRight,
+                contentDescription = "Ver detalles del plan",
+                tint = copy.accent,
+                modifier = Modifier.size(16.dp)
+            )
         }
     }
 }

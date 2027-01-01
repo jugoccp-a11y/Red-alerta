@@ -10,6 +10,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.media.AudioAttributes
 import android.media.RingtoneManager
+import android.net.Uri
 import android.os.Build
 import android.util.Log
 import androidx.core.app.NotificationCompat
@@ -24,8 +25,8 @@ import com.example.service.AlertSilenceReceiver
 import java.util.concurrent.ConcurrentHashMap
 
 object AlertNotificationHelper {
-    private const val CHANNEL_ID = "red_activa_emergency_alerts"
-    private const val CHANNEL_NAME = "Alertas vecinales RedActiva"
+    private const val CHANNEL_ID = "red_activa_emergency_alerts_v2"
+    private const val CHANNEL_NAME = "Alertas vecinales urgentes"
     private const val MONITOR_CHANNEL_ID = "red_activa_monitor_service"
     private const val MONITOR_CHANNEL_NAME = "Escucha vecinal 24/7"
     private const val FAMILY_CHANNEL_ID = "red_activa_family_alerts_v2"
@@ -34,9 +35,13 @@ object AlertNotificationHelper {
     private const val FAMILY_NOTICES_CHANNEL_NAME = "Mensajes y avisos entre familiares"
     private const val UPDATES_CHANNEL_ID = "red_activa_app_updates"
     private const val UPDATES_CHANNEL_NAME = "Actualizaciones de RedActiva"
+    private const val DAILY_CHECKIN_CHANNEL_ID = "red_activa_daily_checkin"
+    private const val DAILY_CHECKIN_CHANNEL_NAME = "Saludo diario cordial"
     const val MONITOR_NOTIFICATION_ID = 7001
     private const val APP_UPDATE_NOTIFICATION_ID = 7099
+    private const val DAILY_CHECKIN_NOTIFICATION_ID = 7120
     const val EXTRA_ALERT_ID = "extra_open_alert_id"
+    const val EXTRA_SILENCE_ON_OPEN = "extra_silence_on_open"
     const val EXTRA_ALERT_TITLE = "extra_alert_title"
     const val EXTRA_ALERT_BODY = "extra_alert_body"
     const val EXTRA_ALERT_BIG_TEXT = "extra_alert_big_text"
@@ -56,6 +61,16 @@ object AlertNotificationHelper {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
             if (manager.getNotificationChannel(CHANNEL_ID) == null) {
+                val alarmUri = runCatching {
+                    Uri.parse("android.resource://${context.packageName}/${R.raw.civic_alert_pulse}")
+                }.getOrElse {
+                    RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
+                        ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+                }
+                val alarmAttrs = AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_ALARM)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                    .build()
                 val channel = NotificationChannel(
                     CHANNEL_ID,
                     CHANNEL_NAME,
@@ -63,8 +78,12 @@ object AlertNotificationHelper {
                 ).apply {
                     description = "Avisos urgentes de siniestros vecinales incluso con pantalla bloqueada"
                     lockscreenVisibility = Notification.VISIBILITY_PUBLIC
-                    setSound(null, null) // LocalAlertPlayer reproduce la alarma continua del dispositivo
-                    enableVibration(false)
+                    setBypassDnd(true)
+                    setSound(alarmUri, alarmAttrs)
+                    enableVibration(true)
+                    vibrationPattern = longArrayOf(0L, 650L, 180L, 650L, 180L, 900L)
+                    enableLights(true)
+                    lightColor = 0xFFE84560.toInt()
                 }
                 manager.createNotificationChannel(channel)
             }
@@ -125,7 +144,25 @@ object AlertNotificationHelper {
                 }
                 manager.createNotificationChannel(updatesChannel)
             }
+            if (manager.getNotificationChannel(DAILY_CHECKIN_CHANNEL_ID) == null) {
+                val checkInChannel = NotificationChannel(
+                    DAILY_CHECKIN_CHANNEL_ID,
+                    DAILY_CHECKIN_CHANNEL_NAME,
+                    NotificationManager.IMPORTANCE_DEFAULT
+                ).apply {
+                    description = "Un saludo breve y opcional una vez al día para acompañar a tu familia"
+                    setSound(defaultSound, soundAttrs)
+                    enableVibration(false)
+                }
+                manager.createNotificationChannel(checkInChannel)
+            }
         }
+    }
+
+    fun canUseFullScreenAlerts(context: Context): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) return true
+        val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return false
+        return manager.canUseFullScreenIntent()
     }
 
     private fun hasNotifyPermission(context: Context): Boolean {
@@ -313,6 +350,9 @@ object AlertNotificationHelper {
             .setContentIntent(viewPendingIntent)
 
         if (!silenced) {
+            if (!canUseFullScreenAlerts(context)) {
+                Log.w("AlertNotif", "Permiso USE_FULL_SCREEN_INTENT no habilitado por el sistema en Android 14+.")
+            }
             val silenceIntent = Intent(context, AlertSilenceReceiver::class.java).apply {
                 action = AlertSilenceReceiver.ACTION_SILENCE_ALERT
                 putExtra(EXTRA_ALERT_ID, alertId)
@@ -329,6 +369,7 @@ object AlertNotificationHelper {
             )
             builder.addAction(0, "Silenciar esta alerta", silencePendingIntent)
             builder.setFullScreenIntent(viewPendingIntent, true)
+            builder.setVibrate(longArrayOf(0L, 650L, 180L, 650L, 180L, 900L))
         }
 
         builder.addAction(0, "Ver alerta", viewPendingIntent)
@@ -663,6 +704,38 @@ object AlertNotificationHelper {
 
         runCatching {
             NotificationManagerCompat.from(context).notify(APP_UPDATE_NOTIFICATION_ID, notification)
+        }
+    }
+
+    fun showDailyCheckInNotification(
+        context: Context,
+        title: String,
+        body: String
+    ) {
+        if (!hasNotifyPermission(context)) return
+        ensureChannel(context)
+        val openIntent = Intent(context, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        }
+        val pendingIntent = PendingIntent.getActivity(
+            context,
+            DAILY_CHECKIN_NOTIFICATION_ID,
+            openIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val notification = NotificationCompat.Builder(context, DAILY_CHECKIN_CHANNEL_ID)
+            .setSmallIcon(R.mipmap.ic_launcher)
+            .setContentTitle(title)
+            .setContentText(body)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(body))
+            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+            .setColor(0xFF16A37A.toInt())
+            .setAutoCancel(true)
+            .setContentIntent(pendingIntent)
+            .build()
+
+        runCatching {
+            NotificationManagerCompat.from(context).notify(DAILY_CHECKIN_NOTIFICATION_ID, notification)
         }
     }
 

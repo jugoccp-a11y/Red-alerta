@@ -1,4 +1,4 @@
-name: Build RedActiva_0.2.1 Release APK
+name: Build RedActiva_0.2.2 Release APK
 
 on:
   push:
@@ -130,9 +130,9 @@ jobs:
           echo "Release SHA1: $SHA1"
           echo "Release SHA256: $SHA256"
           {
-            echo "## Build fijo RedActiva_0.2.1 (versionCode 21)"
+            echo "## Build fijo RedActiva_0.2.2 (versionCode 22)"
             echo ""
-            echo "- **Archivo de salida:** \`RedActiva_0.2.1.apk\`"
+            echo "- **Archivo de salida:** \`RedActiva_0.2.2.apk\`"
             echo "- **Package Name:** \`com.aistudio.redactiva.mqtbrx\`"
             echo "- **Alias:** \`upload\`"
             echo "- **Origen de firma:** $KEYSTORE_SOURCE"
@@ -158,23 +158,23 @@ jobs:
             echo "START_IO_APP_ID no definido en Secrets; se usará el valor remoto de Firestore (app_config/monetization)."
           fi
 
-      - name: Build Signed Release APK (RedActiva_0.2.1)
+      - name: Build Signed Release APK (RedActiva_0.2.2)
         run: gradle :app:assembleRelease --no-daemon
 
       - name: Prepare named APK copy and verify signing fingerprint
         run: |
           mkdir -p dist
-          cp app/build/outputs/apk/release/app-release.apk dist/RedActiva_0.2.1.apk
+          cp app/build/outputs/apk/release/app-release.apk dist/RedActiva_0.2.2.apk
           APKSIGNER=$(find "${ANDROID_HOME}/build-tools" -name apksigner 2>/dev/null | sort -V | tail -n 1)
           if [ -n "$APKSIGNER" ]; then
-            "$APKSIGNER" verify --print-certs dist/RedActiva_0.2.1.apk | tee -a "$GITHUB_STEP_SUMMARY"
+            "$APKSIGNER" verify --print-certs dist/RedActiva_0.2.2.apk | tee -a "$GITHUB_STEP_SUMMARY"
           else
-            keytool -printcert -jarfile dist/RedActiva_0.2.1.apk | grep -E "SHA1:|SHA256:" | tee -a "$GITHUB_STEP_SUMMARY"
+            keytool -printcert -jarfile dist/RedActiva_0.2.2.apk | grep -E "SHA1:|SHA256:" | tee -a "$GITHUB_STEP_SUMMARY"
           fi
 
-      - name: Upload RedActiva_0.2.1
+      - name: Upload RedActiva_0.2.2
         uses: actions/upload-artifact@v4
         with:
-          name: RedActiva_0.2.1
-          path: dist/RedActiva_0.2.1.apk
+          name: RedActiva_0.2.2
+          path: dist/RedActiva_0.2.2.apk
           retention-days: 90

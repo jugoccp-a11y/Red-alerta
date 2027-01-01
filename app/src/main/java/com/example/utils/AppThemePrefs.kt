@@ -7,6 +7,7 @@ object AppThemePrefs {
     private const val KEY_DARK_THEME = "dark_theme_enabled"
     private const val KEY_HOME_GUIDE_EXPANDED = "home_guide_expanded"
     private const val KEY_FAMILY_GUIDE_EXPANDED = "family_guide_expanded"
+    private const val KEY_DAILY_CHECKIN_ENABLED = "daily_checkin_enabled"
 
     fun isDarkTheme(context: Context): Boolean {
         val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -41,6 +42,18 @@ object AppThemePrefs {
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .edit()
             .putBoolean(KEY_FAMILY_GUIDE_EXPANDED, expanded)
+            .apply()
+    }
+
+    fun isDailyCheckInEnabled(context: Context): Boolean {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        return prefs.getBoolean(KEY_DAILY_CHECKIN_ENABLED, true)
+    }
+
+    fun setDailyCheckInEnabled(context: Context, enabled: Boolean) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(KEY_DAILY_CHECKIN_ENABLED, enabled)
             .apply()
     }
 }
