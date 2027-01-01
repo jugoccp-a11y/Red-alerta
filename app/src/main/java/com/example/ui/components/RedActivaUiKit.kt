@@ -87,49 +87,64 @@ fun RedActivaAtmosphericBackground(
 ) {
     val bg = MaterialTheme.colorScheme.background
     val isDark = bg.luminance() < 0.25f
-    val skyGlow = CivicSky.copy(alpha = if (isDark) 0.13f else 0.11f)
-    val emeraldGlow = SafeEmerald.copy(alpha = if (isDark) 0.10f else 0.08f)
-    val warmGlow = CautionAmber.copy(alpha = if (isDark) 0.06f else 0.06f)
-    val indigoGlow = CivicIndigoGlow.copy(alpha = if (isDark) 0.07f else 0.04f)
-    val verticalTintTop = if (isDark) Color(0xFF101D35) else Color(0xFFFAF8F2)
-    val verticalTintBottom = if (isDark) Color(0xFF070D18) else Color(0xFFF1EEE6)
+    val skyGlow = CivicSky.copy(alpha = if (isDark) 0.28f else 0.20f)
+    val emeraldGlow = SafeEmerald.copy(alpha = if (isDark) 0.22f else 0.16f)
+    val warmGlow = CautionAmber.copy(alpha = if (isDark) 0.15f else 0.13f)
+    val indigoGlow = CivicIndigoGlow.copy(alpha = if (isDark) 0.18f else 0.10f)
+    val verticalTintTop = if (isDark) Color(0xFF142748) else Color(0xFFEDE8DC)
+    val verticalTintMid = if (isDark) Color(0xFF0C182D) else Color(0xFFF6F3EB)
+    val verticalTintBottom = if (isDark) Color(0xFF08101E) else Color(0xFFE7E2D6)
+    val arcColor = (if (isDark) CivicSky else SafeEmerald).copy(alpha = if (isDark) 0.09f else 0.08f)
 
     Box(
         modifier = modifier
             .fillMaxSize()
             .background(
                 Brush.verticalGradient(
-                    colors = listOf(verticalTintTop, bg, verticalTintBottom)
+                    colors = listOf(verticalTintTop, verticalTintMid, verticalTintBottom)
                 )
             )
             .drawBehind {
                 drawCircle(
                     brush = Brush.radialGradient(
                         colors = listOf(skyGlow, Color.Transparent),
-                        center = Offset(size.width * 0.88f, size.height * 0.06f),
-                        radius = size.maxDimension * 0.56f
+                        center = Offset(size.width * 0.90f, size.height * 0.08f),
+                        radius = size.maxDimension * 0.62f
                     )
                 )
                 drawCircle(
                     brush = Brush.radialGradient(
                         colors = listOf(emeraldGlow, Color.Transparent),
-                        center = Offset(size.width * 0.08f, size.height * 0.36f),
-                        radius = size.maxDimension * 0.48f
+                        center = Offset(size.width * 0.05f, size.height * 0.34f),
+                        radius = size.maxDimension * 0.56f
                     )
                 )
                 drawCircle(
                     brush = Brush.radialGradient(
                         colors = listOf(indigoGlow, Color.Transparent),
-                        center = Offset(size.width * 0.14f, size.height * 0.82f),
-                        radius = size.maxDimension * 0.46f
+                        center = Offset(size.width * 0.12f, size.height * 0.78f),
+                        radius = size.maxDimension * 0.54f
                     )
                 )
                 drawCircle(
                     brush = Brush.radialGradient(
                         colors = listOf(warmGlow, Color.Transparent),
-                        center = Offset(size.width * 0.90f, size.height * 0.90f),
-                        radius = size.maxDimension * 0.40f
+                        center = Offset(size.width * 0.92f, size.height * 0.92f),
+                        radius = size.maxDimension * 0.48f
                     )
+                )
+                // Anillos orgánicos sutiles de escudo vecinal
+                drawCircle(
+                    color = arcColor,
+                    radius = size.minDimension * 0.68f,
+                    center = Offset(size.width * 0.95f, size.height * 0.04f),
+                    style = androidx.compose.ui.graphics.drawscope.Stroke(width = 1.5.dp.toPx())
+                )
+                drawCircle(
+                    color = arcColor.copy(alpha = arcColor.alpha * 0.7f),
+                    radius = size.minDimension * 0.92f,
+                    center = Offset(size.width * 0.95f, size.height * 0.04f),
+                    style = androidx.compose.ui.graphics.drawscope.Stroke(width = 1.dp.toPx())
                 )
             },
         content = content
@@ -146,9 +161,15 @@ fun ShieldSectionCard(
     containerColor: Color = MaterialTheme.colorScheme.surface,
     content: @Composable () -> Unit
 ) {
-    val borderColor = accentBorder ?: MaterialTheme.colorScheme.outline.copy(alpha = 0.85f)
+    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.25f
+    val translucentSurface = if (containerColor == MaterialTheme.colorScheme.surface) {
+        containerColor.copy(alpha = if (isDark) 0.84f else 0.88f)
+    } else {
+        containerColor
+    }
+    val borderColor = accentBorder ?: MaterialTheme.colorScheme.outline.copy(alpha = if (isDark) 0.75f else 0.85f)
     Card(
-        colors = CardDefaults.cardColors(containerColor = containerColor),
+        colors = CardDefaults.cardColors(containerColor = translucentSurface),
         shape = RoundedCornerShape(20.dp),
         border = BorderStroke(1.dp, borderColor),
         elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
@@ -475,53 +496,66 @@ private data class CountdownCopy(
 private fun buildPlanCountdownCopy(
     plan: EffectivePlanStatus,
     plusMonthlyArs: Long
-): CountdownCopy? {
-    val formattedPrice = "%,d".format(java.util.Locale("es", "AR"), plusMonthlyArs)
+): CountdownCopy {
+    val localeAr = java.util.Locale("es", "AR")
+    val formattedPrice = "%,d".format(localeAr, plusMonthlyArs)
+    val dateFmt = java.text.SimpleDateFormat("dd/MM/yyyy", localeAr)
     return when {
         plan.effectiveTier == PlanTier.TRIAL && plan.isPlusOrTrial -> {
-            val title = when {
-                plan.remainingDays <= 1 -> "Mañana vence tu prueba · Ver Plan Familia Plus"
-                plan.remainingDays == 2 -> "Te quedan 2 días de prueba gratis"
-                else -> "Te quedan ${plan.remainingDays} días de prueba gratis"
-            }
+            val daysWord = if (plan.remainingDays == 1) "día" else "días"
+            val title = "Prueba gratis activa · Te quedan ${plan.remainingDays} $daysWord"
             val pill = if (plan.remainingDays <= 1) "Prueba: vence mañana" else "Prueba: ${plan.remainingDays}d"
             CountdownCopy(
                 title = title,
-                subtitle = "$$formattedPrice/mes cubre a toda tu familia (GPS en vivo, zonas y batería crítica).",
+                subtitle = "Tocá para ver Planes · $$formattedPrice/mes cubre a toda tu familia.",
                 pillText = pill,
                 accent = if (plan.remainingDays <= 2) CautionAmber else SafeEmerald,
                 icon = Icons.Filled.Schedule
             )
         }
         plan.effectiveTier == PlanTier.PLUS && plan.isPlusOrTrial && plan.expiresAtMs > 0L -> {
-            val title = when {
-                plan.remainingDays <= 1 -> "Mañana vence tu Plan Familia Plus"
-                plan.remainingDays <= 3 -> "Te quedan ${plan.remainingDays} días de Plan Familia Plus"
-                else -> "Plan Familia Plus activo · ${plan.remainingDays} días"
-            }
+            val daysWord = if (plan.remainingDays == 1) "día" else "días"
+            val venceStr = dateFmt.format(java.util.Date(plan.expiresAtMs))
             CountdownCopy(
-                title = title,
+                title = "Plan Familia Plus activo · Vence $venceStr (quedan ${plan.remainingDays} $daysWord)",
                 subtitle = "Toda tu red familiar está protegida sin límites.",
                 pillText = "Plus: ${plan.remainingDays}d",
                 accent = if (plan.remainingDays <= 3) CautionAmber else SafeEmerald,
                 icon = Icons.Filled.Star
             )
         }
+        plan.effectiveTier == PlanTier.PLUS && plan.isPlusOrTrial -> {
+            CountdownCopy(
+                title = "Plan Familia Plus activo",
+                subtitle = "Toda tu red familiar está protegida sin límites.",
+                pillText = "Plus activo",
+                accent = SafeEmerald,
+                icon = Icons.Filled.Star
+            )
+        }
         plan.isExpired -> {
             CountdownCopy(
-                title = "Tu prueba terminó · Recuperar Plan Familia Plus ($$formattedPrice/mes)",
+                title = "Tu prueba de 7 días terminó · Recuperar Familia Plus ($$formattedPrice/mes)",
                 subtitle = "Seguís con Plan Vecino gratis y tus vínculos intactos.",
                 pillText = "Prueba vencida · Ver Plus",
                 accent = PanicCrimson,
                 icon = Icons.Filled.Schedule
             )
         }
-        else -> null
+        else -> {
+            CountdownCopy(
+                title = "Plan Vecino (Gratis) · Activá 7 días gratis invitando a un familiar",
+                subtitle = "Tocá para ver Planes y beneficios de Familia Plus ($$formattedPrice/mes).",
+                pillText = "Plan Vecino · Ver Plus",
+                accent = CivicSky,
+                icon = Icons.Filled.Star
+            )
+        }
     }
 }
 
 /**
- * Tarjeta respetuosa y clara de cuenta regresiva de Prueba / Plan Familia Plus para Mi Red / Perfil.
+ * Tarjeta siempre visible y clara del estado del Plan en Mi Red / Perfil.
  */
 @Composable
 fun PlanCountdownBanner(
@@ -530,7 +564,7 @@ fun PlanCountdownBanner(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val copy = buildPlanCountdownCopy(plan, plusMonthlyArs) ?: return
+    val copy = buildPlanCountdownCopy(plan, plusMonthlyArs)
     Surface(
         color = copy.accent.copy(alpha = 0.13f),
         shape = RoundedCornerShape(16.dp),
@@ -598,7 +632,10 @@ fun PlanCountdownPill(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val copy = buildPlanCountdownCopy(plan, plusMonthlyArs) ?: return
+    if (plan.effectiveTier != PlanTier.TRIAL && !plan.isExpired && !(plan.effectiveTier == PlanTier.PLUS && plan.expiresAtMs > 0L)) {
+        return
+    }
+    val copy = buildPlanCountdownCopy(plan, plusMonthlyArs)
     Surface(
         color = copy.accent.copy(alpha = 0.14f),
         shape = RoundedCornerShape(999.dp),

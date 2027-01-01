@@ -2,4 +2,5 @@
 <full-backup-content>
     <exclude domain="sharedpref" path="red_activa_family_safety_prefs.xml" />
     <exclude domain="sharedpref" path="red_activa_monitor_prefs.xml" />
+    <exclude domain="sharedpref" path="red_activa_badges_prefs.xml" />
 </full-backup-content>

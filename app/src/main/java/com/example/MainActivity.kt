@@ -190,6 +190,7 @@ import com.example.ui.viewmodel.UiState
 import com.example.utils.AlertMonitorPrefs
 import com.example.utils.AlertNotificationHelper
 import com.example.utils.AppThemePrefs
+import com.example.utils.CommunityBadgesPrefs
 import com.example.utils.EmergencyActions
 import com.example.utils.EmergencyAudioController
 import com.example.utils.FamilySafetyPrefs
@@ -1477,7 +1478,13 @@ private fun RedActivaMainContent(
                 AlertNotificationHelper.markEmergencyNotificationSilenced(context, openedAlert.id)
                 onStopSiren()
             },
-            onMarkCalled911 = { viewModel.markCalled911(openedAlert.id, profile.fullName) },
+            onMarkCalled911 = {
+                val profComplete = profile.fullName.isNotBlank() && profile.phone.isNotBlank() && profile.address.isNotBlank() && profile.barrioId.isNotBlank()
+                val famCount = familyLinks.count { it.isAccepted }
+                val unlocked = CommunityBadgesPrefs.recordAlertAssist(context, profComplete, famCount)
+                unlocked.forEach { badgeName -> scope.launch { snackbarHostState.showSnackbar("🏅 Nueva insignia: $badgeName") } }
+                viewModel.markCalled911(openedAlert.id, profile.fullName)
+            },
             onResolveAlert = {
                 onStopSiren()
                 viewModel.resolveAlert(openedAlert.id)
@@ -1487,6 +1494,10 @@ private fun RedActivaMainContent(
                 viewModel.deleteAlert(openedAlert.id)
             },
             onSendMessage = { text, quick ->
+                val profComplete = profile.fullName.isNotBlank() && profile.phone.isNotBlank() && profile.address.isNotBlank() && profile.barrioId.isNotBlank()
+                val famCount = familyLinks.count { it.isAccepted }
+                val unlocked = CommunityBadgesPrefs.recordAlertAssist(context, profComplete, famCount)
+                unlocked.forEach { badgeName -> scope.launch { snackbarHostState.showSnackbar("🏅 Nueva insignia: $badgeName") } }
                 viewModel.sendOperationalMessage(
                     alertId = openedAlert.id,
                     barrioId = activeZone.barrioId,
@@ -1608,6 +1619,28 @@ private fun RedActivaMainContent(
         BackHandler { showAccountScreen = false }
     }
 
+    val badgeProfileComplete = remember(profile) {
+        profile.fullName.isNotBlank() &&
+            profile.phone.isNotBlank() &&
+            profile.address.isNotBlank() &&
+            profile.barrioId.isNotBlank()
+    }
+    val acceptedFamilyCountForBadges = remember(familyLinks) {
+        familyLinks.count { it.isAccepted }
+    }
+    LaunchedEffect(profile.userId, badgeProfileComplete, acceptedFamilyCountForBadges) {
+        if (profile.userId.isNotBlank()) {
+            val unlocked = CommunityBadgesPrefs.recordAppOpen(
+                context = context,
+                profileComplete = badgeProfileComplete,
+                acceptedFamilyCount = acceptedFamilyCountForBadges
+            )
+            unlocked.forEach { badgeName ->
+                snackbarHostState.showSnackbar("🏅 Nueva insignia: $badgeName")
+            }
+        }
+    }
+
     RedActivaAtmosphericBackground(modifier = Modifier.fillMaxSize()) {
         BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
             val isWideOrLandscape = maxWidth >= 600.dp
@@ -1619,9 +1652,9 @@ private fun RedActivaMainContent(
                 contentWindowInsets = WindowInsets(0, 0, 0, 0),
                 topBar = {
                     Surface(
-                        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
+                        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.80f),
                         contentColor = MaterialTheme.colorScheme.onSurface,
-                        tonalElevation = 3.dp,
+                        tonalElevation = 1.dp,
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Column(modifier = Modifier.fillMaxWidth()) {
@@ -1861,7 +1894,7 @@ private fun RedActivaMainContent(
             ) {
                 if (isWideOrLandscape && !showAccountScreen) {
                     NavigationRail(
-                        containerColor = MaterialTheme.colorScheme.surface,
+                        containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.82f),
                         windowInsets = WindowInsets(0, 0, 0, 0),
                         modifier = Modifier
                             .fillMaxHeight()
@@ -1925,6 +1958,8 @@ private fun RedActivaMainContent(
                     adminActivationCodes = adminActivationCodes,
                     adminAllSponsors = adminAllSponsors,
                     adminCameraInquiries = adminCameraInquiries,
+                    acceptedFamilyCount = acceptedFamilyCountForBadges,
+                    activeNeighborsCount = maxOf(municipalityMembersCount, barrioMembersCount),
                     isBusy = isBusy,
                     onSubmitPlusPayment = { ref -> viewModel.submitPlusPayment(profile, ref) },
                     onRedeemActivationCode = { code, onDone -> viewModel.redeemActivationCode(code, onDone) },
@@ -2042,6 +2077,8 @@ private fun RedActivaMainContent(
                         },
                         onMarkWalkArrived = { session ->
                             onPlayArrivalOkChime()
+                            val unlocked = CommunityBadgesPrefs.recordWalkArrived(context, badgeProfileComplete, acceptedFamilyCountForBadges)
+                            unlocked.forEach { badgeName -> scope.launch { snackbarHostState.showSnackbar("🏅 Nueva insignia: $badgeName") } }
                             viewModel.markArrivedSafe(
                                 sessionId = session.id,
                                 activeSession = session,
@@ -2108,6 +2145,8 @@ private fun RedActivaMainContent(
                             },
                             onMarkWalkArrived = { id ->
                                 onPlayArrivalOkChime()
+                                val unlocked = CommunityBadgesPrefs.recordWalkArrived(context, badgeProfileComplete, acceptedFamilyCountForBadges)
+                                unlocked.forEach { badgeName -> scope.launch { snackbarHostState.showSnackbar("🏅 Nueva insignia: $badgeName") } }
                                 val session = walkSessions.firstOrNull { it.id == id }
                                 viewModel.markArrivedSafe(
                                     sessionId = id,
@@ -2274,6 +2313,8 @@ private fun RedActivaMainContent(
                         onOpenCreateDialog = { showCreateReportDialog = true },
                         onDismissCreateDialog = { showCreateReportDialog = false },
                         onSubmitReport = { category, locLabel, desc, lat, lng, photo ->
+                            val unlocked = CommunityBadgesPrefs.recordReportCreated(context, badgeProfileComplete, acceptedFamilyCountForBadges)
+                            unlocked.forEach { badgeName -> scope.launch { snackbarHostState.showSnackbar("🏅 Nueva insignia: $badgeName") } }
                             viewModel.submitReport(
                                 profile = profile,
                                 category = category,

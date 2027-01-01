@@ -42,6 +42,9 @@ import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.GroupAdd
 import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.LightMode
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.material.icons.filled.EmojiEvents
 import androidx.compose.material.icons.filled.MedicalServices
 import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.OpenInNew
@@ -54,6 +57,8 @@ import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.Videocam
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
@@ -101,6 +106,7 @@ import com.example.data.UserProfile
 import com.example.data.resolveEffectivePlan
 import com.example.service.DailyCheckInScheduler
 import com.example.service.RedActivaAlertMonitorService
+import com.example.ui.components.BadgesShowcaseContent
 import com.example.ui.components.EmergencyTutorialsAccordionList
 import com.example.ui.components.OwnerAdminPanelContent
 import com.example.ui.components.PlanCountdownBanner
@@ -112,6 +118,7 @@ import com.example.ui.theme.PanicCrimson
 import com.example.ui.theme.SafeEmerald
 import com.example.utils.AlertMonitorPrefs
 import com.example.utils.AppThemePrefs
+import com.example.utils.CommunityBadgesPrefs
 import com.example.utils.EmergencyActions
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
@@ -148,6 +155,8 @@ fun AccountNetworkScreen(
     adminActivationCodes: List<ActivationCodeEntry>,
     adminAllSponsors: List<NeighborhoodSponsor>,
     adminCameraInquiries: List<CameraInquiry> = emptyList(),
+    acceptedFamilyCount: Int = 0,
+    activeNeighborsCount: Long = 1L,
     isBusy: Boolean,
     onSubmitPlusPayment: (transferRef: String) -> Unit,
     onRedeemActivationCode: (code: String, onSuccess: () -> Unit) -> Unit,
@@ -222,9 +231,20 @@ fun AccountNetworkScreen(
     var planExpanded by remember(openPlansDirectly) { mutableStateOf(openPlansDirectly) }
     var adminExpanded by remember { mutableStateOf(false) }
     var inviteExpanded by remember { mutableStateOf(false) }
+    var badgesExpanded by remember { mutableStateOf(false) }
+    var badgesVersion by remember { mutableStateOf(0) }
     var cameraExpanded by remember { mutableStateOf(false) }
     var tutorialsExpanded by remember { mutableStateOf(false) }
     var moreToolsExpanded by remember(openPlansDirectly) { mutableStateOf(openPlansDirectly) }
+    val profileComplete = remember(profile) {
+        profile.fullName.isNotBlank() &&
+            profile.phone.isNotBlank() &&
+            profile.address.isNotBlank() &&
+            profile.barrioId.isNotBlank()
+    }
+    val badgesSnapshot = remember(profileComplete, acceptedFamilyCount, badgesVersion) {
+        CommunityBadgesPrefs.getSnapshot(context, profileComplete, acceptedFamilyCount)
+    }
     val updateScope = rememberCoroutineScope()
     var manualReleaseInfo by remember { mutableStateOf<AndroidReleaseInfo?>(null) }
     var isCheckingUpdate by remember { mutableStateOf(false) }
@@ -253,12 +273,18 @@ fun AccountNetworkScreen(
         ) {
         // 1. Perfil y Domicilio (editable)
         item {
+            val isDarkCard = MaterialTheme.colorScheme.background.luminance() < 0.25f
+            val sixDigitFamilyCode = remember(profile.inviteCode) {
+                profile.inviteCode.trim().takeIf { it.matches(Regex("^\\d{6}$")) }
+            }
             Card(
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                colors = CardDefaults.cardColors(
+                    containerColor = MaterialTheme.colorScheme.surface.copy(alpha = if (isDarkCard) 0.84f else 0.88f)
+                ),
                 shape = RoundedCornerShape(18.dp),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .border(1.dp, MaterialTheme.colorScheme.outline, RoundedCornerShape(18.dp))
+                    .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.78f), RoundedCornerShape(18.dp))
             ) {
                 Column(
                     modifier = Modifier.padding(16.dp),
@@ -287,6 +313,69 @@ fun AccountNetworkScreen(
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
+                    if (sixDigitFamilyCode != null) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .border(1.dp, CivicSky.copy(alpha = 0.35f), RoundedCornerShape(12.dp))
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "TU CÓDIGO FAMILIAR (6 DÍGITOS)",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = CivicSky
+                                    )
+                                    Text(
+                                        text = sixDigitFamilyCode,
+                                        style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                }
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    OutlinedButton(
+                                        onClick = {
+                                            if (EmergencyActions.copyTextToClipboard(context, "Código RedActiva", sixDigitFamilyCode)) {
+                                                onNotifyMessage("Código $sixDigitFamilyCode copiado.")
+                                            }
+                                        },
+                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                        modifier = Modifier
+                                            .defaultMinSize(minHeight = 48.dp)
+                                            .testTag("copy_invite_code_button")
+                                    ) {
+                                        Icon(Icons.Filled.ContentCopy, contentDescription = "Copiar código", modifier = Modifier.size(16.dp))
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                        Text("Copiar", maxLines = 1, softWrap = false)
+                                    }
+                                    OutlinedButton(
+                                        onClick = {
+                                            EmergencyActions.shareFamilyCode(context, sixDigitFamilyCode, profile.fullName)
+                                            val unlocked = CommunityBadgesPrefs.recordShare(context, profileComplete, acceptedFamilyCount)
+                                            badgesVersion += 1
+                                            unlocked.forEach { onNotifyMessage("🏅 Nueva insignia: $it") }
+                                        },
+                                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                        modifier = Modifier
+                                            .defaultMinSize(minHeight = 48.dp)
+                                            .testTag("share_invite_button")
+                                    ) {
+                                        Icon(Icons.Filled.Share, contentDescription = "Compartir código", modifier = Modifier.size(16.dp))
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                        Text("Enviar", maxLines = 1, softWrap = false)
+                                    }
+                                }
+                            }
+                        }
+                    }
                     OutlinedButton(
                         onClick = { showEditProfileDialog = true },
                         enabled = !isBusy,
@@ -305,8 +394,11 @@ fun AccountNetworkScreen(
                                 context = context,
                                 neighborCount = (barrioStats?.registeredCount ?: 1L).coerceAtLeast(1L),
                                 barrioName = profile.barrioName,
-                                familyCode = profile.inviteCode
+                                familyCode = sixDigitFamilyCode.orEmpty()
                             )
+                            val unlocked = CommunityBadgesPrefs.recordShare(context, profileComplete, acceptedFamilyCount)
+                            badgesVersion += 1
+                            unlocked.forEach { onNotifyMessage("🏅 Nueva insignia: $it") }
                         },
                         colors = ButtonDefaults.buttonColors(
                             containerColor = SafeEmerald,
@@ -526,67 +618,7 @@ fun AccountNetworkScreen(
             }
         }
 
-        // 5. Invitar Vecinos y Código Familiar (plegable con código visible)
-        item {
-            CollapsibleAccountSection(
-                icon = Icons.Filled.GroupAdd,
-                accent = CivicSky,
-                title = "Invitá a tu barrio o familia",
-                subtitle = "Tu código: ${profile.inviteCode}",
-                statusBadge = profile.inviteCode,
-                statusBadgeColor = CivicSky,
-                expanded = inviteExpanded,
-                onToggle = { inviteExpanded = !inviteExpanded }
-            ) {
-                Text(
-                    text = "Compartí tu código para sumar vecinos a tu barrio o vincularte con tu familia.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    OutlinedButton(
-                        onClick = {
-                            if (profile.inviteCode.isNotBlank()) {
-                                val copied = EmergencyActions.copyTextToClipboard(
-                                    context,
-                                    "Código RedActiva",
-                                    profile.inviteCode
-                                )
-                                if (copied) {
-                                    onNotifyMessage("Código ${profile.inviteCode} copiado al portapapeles.")
-                                }
-                            }
-                        },
-                        modifier = Modifier
-                            .weight(1f)
-                            .defaultMinSize(minHeight = 48.dp)
-                            .testTag("copy_invite_code_button")
-                    ) {
-                        Icon(Icons.Filled.ContentCopy, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("Copiar código", maxLines = 1, softWrap = false)
-                    }
-                    Button(
-                        onClick = {
-                            EmergencyActions.shareInviteCode(context, profile.inviteCode, profile.barrioName)
-                        },
-                        modifier = Modifier
-                            .weight(1f)
-                            .defaultMinSize(minHeight = 48.dp)
-                            .testTag("share_invite_button")
-                    ) {
-                        Icon(Icons.Filled.Share, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("Compartir", maxLines = 1, softWrap = false)
-                    }
-                }
-            }
-        }
-
-        // 6. Más herramientas (agrupa secciones secundarias sin eliminar nada)
+        // 5. Más herramientas (Planes, Vitrina de Insignias, tutoriales y consultas)
         item {
             val effectivePlan = remember(profile) { resolveEffectivePlan(profile) }
             val isPlus = effectivePlan.isPlusOrTrial
@@ -611,12 +643,29 @@ fun AccountNetworkScreen(
                 icon = Icons.Filled.Apps,
                 accent = CivicSky,
                 title = "Más herramientas",
-                subtitle = "Planes, tutoriales en video y consultas",
-                statusBadge = if (isPlus) planStatusBadge else "3 opciones",
+                subtitle = "Planes, insignias, tutoriales y consultas",
+                statusBadge = if (isPlus) planStatusBadge else "${badgesSnapshot.unlockedCount}/10 insig.",
                 statusBadgeColor = if (isPlus) SafeEmerald else CivicSky,
                 expanded = moreToolsExpanded,
                 onToggle = { moreToolsExpanded = !moreToolsExpanded }
             ) {
+                // Vitrina de Insignias + Resumen semanal (100% local, $0 Firebase)
+                CollapsibleAccountSection(
+                    icon = Icons.Filled.EmojiEvents,
+                    accent = CautionAmber,
+                    title = "Vitrina de insignias",
+                    subtitle = "Resumen semanal y tus 10 logros locales",
+                    statusBadge = "${badgesSnapshot.unlockedCount}/${badgesSnapshot.badges.size}",
+                    statusBadgeColor = CautionAmber,
+                    expanded = badgesExpanded,
+                    onToggle = { badgesExpanded = !badgesExpanded }
+                ) {
+                    BadgesShowcaseContent(
+                        snapshot = badgesSnapshot,
+                        activeNeighborsCount = activeNeighborsCount
+                    )
+                }
+
                 // Plan Vecino vs Plan Familia Plus
                 CollapsibleAccountSection(
                     icon = Icons.Filled.Star,
@@ -1358,14 +1407,22 @@ private fun CollapsibleAccountSection(
     onToggle: () -> Unit,
     content: @Composable () -> Unit
 ) {
+    val isDarkSection = MaterialTheme.colorScheme.background.luminance() < 0.25f
+    val chevronRotation by animateFloatAsState(
+        targetValue = if (expanded) 180f else 0f,
+        label = "chevron_rotation"
+    )
     Card(
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        colors = CardDefaults.cardColors(
+            containerColor = MaterialTheme.colorScheme.surface.copy(alpha = if (isDarkSection) 0.84f else 0.88f)
+        ),
         shape = RoundedCornerShape(18.dp),
         modifier = Modifier
             .fillMaxWidth()
+            .animateContentSize()
             .border(
                 width = 1.dp,
-                color = if (expanded) accent.copy(alpha = 0.6f) else MaterialTheme.colorScheme.outline,
+                color = if (expanded) accent.copy(alpha = 0.6f) else MaterialTheme.colorScheme.outline.copy(alpha = 0.78f),
                 shape = RoundedCornerShape(18.dp)
             )
     ) {
@@ -1427,9 +1484,10 @@ private fun CollapsibleAccountSection(
                         )
                     }
                     Icon(
-                        imageVector = if (expanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
+                        imageVector = Icons.Filled.ExpandMore,
                         contentDescription = if (expanded) "Contraer $title" else "Expandir $title",
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.rotate(chevronRotation)
                     )
                 }
             }
